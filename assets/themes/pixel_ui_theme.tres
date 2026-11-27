@@ -1,6 +1,6 @@
 [gd_resource type="Theme" format=3 uid="uid://bsmldhb3kllj0"]
 
-[ext_resource type="FontFile" uid="uid://bbcimmwosyxf1" path="res://assets/fonts/pixel_zh.ttf" id="1_bencf"]
+[ext_resource type="FontFile" path="res://assets/fonts/pixel_zh.res" id="1_bencf"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_bencf"]
 content_margin_left = 12.0

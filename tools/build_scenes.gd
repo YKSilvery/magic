@@ -79,6 +79,10 @@ func _save_pixel_ui_theme() -> void:
 		ff.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_DISABLED
 		ff.hinting = TextServer.HINTING_NONE
 		ff.oversampling = 1.0
+		# The project theme loads before the editor's first import of the source TTF.
+		var native_font := "res://assets/fonts/pixel_zh.res"
+		if ResourceSaver.save(ff, native_font, ResourceSaver.FLAG_COMPRESS) == OK:
+			pixel_font = ResourceLoader.load(native_font, "FontFile", ResourceLoader.CACHE_MODE_REPLACE)
 	if pixel_font != null:
 		theme.default_font = pixel_font
 	else:
