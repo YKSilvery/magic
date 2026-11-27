@@ -1,0 +1,75 @@
+class_name GameConfig
+extends Node
+
+# ==============================================================================
+# Centralized MVP Prototype Configuration
+# All prototype defaults are isolated here for easy tuning.
+# ==============================================================================
+
+# --- Pixelation & Camera ---
+const RENDER_WIDTH: int = 480
+const RENDER_HEIGHT: int = 270
+const CAMERA_PITCH_DEG: float = 38.0
+const CAMERA_ORTHO_SIZE: float = 16.5
+const CAMERA_ROTATE_SPEED: float = 1.8 # rad/s for Q/E
+const CAMERA_FOLLOW_SMOOTH: float = 10.0
+
+# --- Movement & Jump ---
+const BASE_GROUND_SPEED: float = 4.0 # m/s
+const GRAVITY: float = 9.8 # m/s^2
+const JUMP_CHARGE_MIN: float = 0.15 # s
+const JUMP_CHARGE_MAX: float = 1.0 # s
+const JUMP_H_BASE: float = 1.0
+const JUMP_H_CHARGE: float = 4.0 # H = 1 + 4q
+const JUMP_V_BASE: float = 2.0
+const JUMP_V_CHARGE: float = 3.5 # V = 2 + 3.5q
+const INTERACT_DISTANCE: float = 1.5 # m
+const KILL_PLANE_Y: float = -6.0
+const KILL_PLANE_MASS_PENALTY: float = 20.0 # kg
+const FALL_DAMAGE_HEIGHT_THRESHOLD: float = 3.2 # m
+const FALL_DAMAGE_PER_METER: float = 4.5 # kg per meter beyond threshold
+
+# --- Slime Stats (Merged Weight Limit: infinite volume, max carry mass scales with M) ---
+const SLIME_INITIAL_MASS: float = 100.0 # M0 kg
+const SLIME_MAX_MASS: float = 100.0 # recovery cap
+const SLIME_MAX_CARRY_RATIO: float = 0.60 # W_max = 0.60 * M (60 kg at 100 kg mass)
+const SLIME_VOLUME_PER_MASS: float = 0.20 # legacy constant kept for compatibility
+const SLIME_MIN_MOBILITY: float = 0.15
+const SLIME_BASE_RADIUS: float = 0.42 # m at M0
+
+# --- Fuel & Warp ---
+const INITIAL_CORE_FUEL: float = 1.0 # units (not enough to warp)
+const ALCHEMY_FUEL_COST: float = 0.1 # core fuel per completed craft
+const FUEL_MASS_PER_UNIT: float = 0.25 # kg
+const WARP_BASE_FUEL: float = 3.0 # F = ceil(3 + L / 50)
+const WARP_PAYLOAD_DIVISOR: float = 50.0
+const WARP_COUNTDOWN_SEC: float = 10.0 # uncancelable real game seconds
+const DEVICE_MAX_DURABILITY: float = 100.0
+const DEVICE_REPAIR_AMOUNT: float = 30.0
+
+# --- Collapse & Clock Presets ---
+# Fast playtest preset (default for MVP)
+const FAST_STABLE_SEC: float = 180.0
+const FAST_COLLAPSE_SEC: float = 90.0
+# Author pacing preset (1h stable + 20m collapse)
+const AUTHOR_STABLE_SEC: float = 3600.0
+const AUTHOR_COLLAPSE_SEC: float = 1200.0
+
+# --- Collapse Damage Rates ---
+const COLLAPSE_PLAYER_MASS_DPS: float = 1.0 # kg/s
+const COLLAPSE_PLAYER_MOBILITY_MULT: float = 0.8
+const COLLAPSE_DURABILITY_DPS: float = 5.0 # dur/s for world items, cargo, carried items, devices
+
+# --- Ship Interior Dimensions (centered at world origin) ---
+const SHIP_HALF_W: float = 2.5 # 5m x 5m interior
+const SHIP_HALF_D: float = 2.5
+const SHIP_HEIGHT: float = 3.0
+const SHIP_FLOOR_Y: float = 0.0
+
+# --- Buffs ---
+const MOSS_RAW_DURATION: float = 15.0
+const MOSS_RAW_H_MULT: float = 1.10
+const MOSS_RAW_V_MULT: float = 1.05
+const JUMP_POTION_DURATION: float = 60.0
+const JUMP_POTION_H_MULT: float = 1.30
+const JUMP_POTION_V_MULT: float = 1.15

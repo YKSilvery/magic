@@ -1,0 +1,192 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/hud.gd" id="1_0mwgc"]
+
+[node name="HUD" type="Control" unique_id=1776152048]
+layout_mode = 3
+anchors_preset = 0
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+script = ExtResource("1_0mwgc")
+
+[node name="TopLeftPanel" type="PanelContainer" parent="." unique_id=1717587301]
+layout_mode = 0
+offset_left = 12.0
+offset_top = 12.0
+offset_right = 12.0
+offset_bottom = 12.0
+
+[node name="VBox" type="VBoxContainer" parent="TopLeftPanel" unique_id=21076077]
+layout_mode = 2
+
+[node name="StatsLabel" type="Label" parent="TopLeftPanel/VBox" unique_id=290968083]
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+
+[node name="BuffLabel" type="Label" parent="TopLeftPanel/VBox" unique_id=582366078]
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+
+[node name="TopCenterBox" type="VBoxContainer" parent="." unique_id=1959712338]
+layout_mode = 0
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -280.0
+offset_top = 12.0
+offset_right = 280.0
+mouse_filter = 2
+
+[node name="ClockPanel" type="PanelContainer" parent="TopCenterBox" unique_id=2009164197]
+layout_mode = 2
+mouse_filter = 2
+
+[node name="VBox" type="VBoxContainer" parent="TopCenterBox/ClockPanel" unique_id=334146049]
+layout_mode = 2
+mouse_filter = 2
+
+[node name="WorldLabel" type="Label" parent="TopCenterBox/ClockPanel/VBox" unique_id=895366103]
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+horizontal_alignment = 1
+
+[node name="ClockLabel" type="Label" parent="TopCenterBox/ClockPanel/VBox" unique_id=520175953]
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+horizontal_alignment = 1
+
+[node name="CollapseBanner" type="Label" parent="TopCenterBox" unique_id=1088323260]
+visible = false
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.35, 0.55, 1)
+horizontal_alignment = 1
+
+[node name="WarpBanner" type="Label" parent="TopCenterBox" unique_id=1506527428]
+visible = false
+layout_mode = 2
+theme_override_colors/font_color = Color(0.35, 0.92, 1, 1)
+theme_override_font_sizes/font_size = 20
+horizontal_alignment = 1
+
+[node name="MilestoneBanner" type="PanelContainer" parent="TopCenterBox" unique_id=2009659643]
+visible = false
+layout_mode = 2
+
+[node name="HBox" type="HBoxContainer" parent="TopCenterBox/MilestoneBanner" unique_id=1527792715]
+layout_mode = 2
+
+[node name="@Label@2" type="Label" parent="TopCenterBox/MilestoneBanner/HBox" unique_id=115962044]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.55, 1, 0.65, 1)
+text = "★ 原型核心闭环已达成（已抵达世界 B）！可继续自由探索。"
+
+[node name="CloseButton" type="Button" parent="TopCenterBox/MilestoneBanner/HBox" unique_id=151915173]
+layout_mode = 2
+text = "知道了"
+
+[node name="TopRightPanel" type="PanelContainer" parent="." unique_id=1411336000]
+layout_mode = 0
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -450.0
+offset_top = 12.0
+offset_right = -12.0
+
+[node name="VBox" type="VBoxContainer" parent="TopRightPanel" unique_id=157473250]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="@Label@3" type="Label" parent="TopRightPanel/VBox" unique_id=1515771401]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "左键移动/交互 | 悬停查看(Shift详情) | 空格蓄力跳
+I储物 | C制作装备 | G便携捣药 | Q/E旋转 | Esc菜单"
+
+[node name="Buttons" type="HBoxContainer" parent="TopRightPanel/VBox" unique_id=605727790]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="InventoryButton" type="Button" parent="TopRightPanel/VBox/Buttons" unique_id=1033914515]
+custom_minimum_size = Vector2(92, 34)
+layout_mode = 2
+text = "储物 (I)"
+
+[node name="CraftButton" type="Button" parent="TopRightPanel/VBox/Buttons" unique_id=1371757434]
+custom_minimum_size = Vector2(92, 34)
+layout_mode = 2
+text = "制作 (C)"
+
+[node name="MortarButton" type="Button" parent="TopRightPanel/VBox/Buttons" unique_id=1211945531]
+custom_minimum_size = Vector2(92, 34)
+layout_mode = 2
+text = "捣药 (G)"
+
+[node name="RestartButton" type="Button" parent="TopRightPanel/VBox/Buttons" unique_id=2084294290]
+custom_minimum_size = Vector2(68, 34)
+layout_mode = 2
+text = "重开"
+
+[node name="BottomCenterBox" type="VBoxContainer" parent="." unique_id=207638601]
+layout_mode = 0
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -360.0
+offset_top = -125.0
+offset_right = 360.0
+offset_bottom = -14.0
+mouse_filter = 2
+theme_override_constants/separation = 8
+alignment = 2
+
+[node name="ToastLabel" type="Label" parent="BottomCenterBox" unique_id=1428421037]
+visible = false
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.92, 0.45, 1)
+theme_override_font_sizes/font_size = 16
+horizontal_alignment = 1
+
+[node name="Hotbar" type="HBoxContainer" parent="BottomCenterBox" unique_id=52235192]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 14
+alignment = 1
+
+[node name="GelButton" type="Button" parent="BottomCenterBox/Hotbar" unique_id=748893952]
+custom_minimum_size = Vector2(210, 40)
+layout_mode = 2
+text = "[1] 凝胶果 ×0 (+4kg)"
+
+[node name="PotionButton" type="Button" parent="BottomCenterBox/Hotbar" unique_id=772724746]
+custom_minimum_size = Vector2(230, 40)
+layout_mode = 2
+text = "[2] 轻跃苔 ×0 (15s微效)"
+
+[node name="DeathOverlay" type="PanelContainer" parent="." unique_id=366978782]
+visible = false
+layout_mode = 0
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -180.0
+offset_top = -85.0
+offset_right = 180.0
+offset_bottom = 85.0
+
+[node name="VBox" type="VBoxContainer" parent="DeathOverlay" unique_id=629065038]
+layout_mode = 2
+theme_override_constants/separation = 12
+alignment = 1
+
+[node name="@Label@4" type="Label" parent="DeathOverlay/VBox" unique_id=1786211579]
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.35, 0.35, 1)
+theme_override_font_sizes/font_size = 20
+text = "Slime 质量归零 — 探索失败"
+horizontal_alignment = 1
+
+[node name="RestartButton" type="Button" parent="DeathOverlay/VBox" unique_id=1444574221]
+layout_mode = 2
+text = "重新开始 (返回世界 A)"

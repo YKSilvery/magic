@@ -1,0 +1,370 @@
+@tool
+class_name CameraRig
+extends Node3D
+
+const OVERSCAN_PX: int = 2
+const OCCLUDER_FADE_ALPHA: float = 0.28
+const OCCLUDER_FADE_DURATION: float = 0.28
+const ShakeFXScript := preload("res://scripts/visual/shake_fx.gd")
+
+var camera: Camera3D
+var target: Node3D
+var persistent_base: PersistentBase
+var cargo_tracker: CargoTracker
+
+var yaw_angle: float = deg_to_rad(35.0)
+var _yaw_velocity: float = 0.0
+var pitch_deg: float = GameConfig.CAMERA_PITCH_DEG
+var base_ortho_size: float = GameConfig.CAMERA_ORTHO_SIZE
+var rotate_speed_mult: float = 1.0
+var pixel_snap_enabled: bool = true
+var current_overscan_px: int = OVERSCAN_PX
+var subpixel_offset: Vector2 = Vector2.ZERO
+var display_material: ShaderMaterial
+var _bound_viewport: SubViewport
+var _outline_viewport: SubViewport
+var _outline_camera: Camera3D
+var _occluded_meshes: Dictionary = {}
+var _shake_fx: RefCounted = null
+var _current_shake_offset: Vector2 = Vector2.ZERO
+
+func _ensure_shake_fx() -> RefCounted:
+	if _shake_fx == null:
+		_shake_fx = ShakeFXScript.new()
+	return _shake_fx
+
+func add_camera_shake(intensity: float, duration: float, frequency: float = 20.0, decay_power: float = 1.8) -> void:
+	_ensure_shake_fx().call("add_impulse", intensity, duration, frequency, decay_power, Vector2.ZERO)
+
+func set_continuous_camera_shake(channel: String, intensity: float, frequency: float = 22.0) -> void:
+	_ensure_shake_fx().call("set_continuous", channel, intensity, frequency)
+
+func clear_camera_shakes() -> void:
+	if _shake_fx != null:
+		_shake_fx.call("clear_all")
+	_current_shake_offset = Vector2.ZERO
+	_apply_camera_transform()
+
+func set_pitch_deg(p_deg: float) -> void:
+	pitch_deg = clampf(p_deg, 20.0, 70.0)
+	_apply_camera_transform()
+
+func set_base_ortho_size(p_size: float) -> void:
+	base_ortho_size = maxf(p_size, 1.0)
+	_sync_viewport_and_ortho_size()
+	_apply_camera_transform()
+
+func set_pixel_snap_enabled(enabled: bool) -> void:
+	pixel_snap_enabled = enabled
+	current_overscan_px = OVERSCAN_PX if (pixel_snap_enabled and not Engine.is_editor_hint()) else 0
+	_sync_viewport_and_ortho_size()
+	_apply_camera_transform()
+
+func bind_display(p_viewport: SubViewport, p_display_mat: ShaderMaterial) -> void:
+	_bound_viewport = p_viewport
+	display_material = p_display_mat
+	current_overscan_px = OVERSCAN_PX if (pixel_snap_enabled and not Engine.is_editor_hint()) else 0
+	_sync_viewport_and_ortho_size()
+	_apply_camera_transform()
+
+func bind_outline_mask(p_viewport: SubViewport, p_camera: Camera3D) -> void:
+	_outline_viewport = p_viewport
+	_outline_camera = p_camera
+	sync_outline_mask_camera()
+
+func sync_outline_mask_camera() -> void:
+	if camera == null or _outline_viewport == null or _outline_camera == null:
+		return
+	if not is_instance_valid(_outline_viewport) or not is_instance_valid(_outline_camera):
+		return
+	var target_size := _bound_viewport.size if (_bound_viewport != null and is_instance_valid(_bound_viewport)) else get_effective_viewport_size()
+	if _outline_viewport.size != target_size:
+		_outline_viewport.size = target_size
+	_outline_camera.projection = camera.projection
+	_outline_camera.keep_aspect = camera.keep_aspect
+	_outline_camera.size = camera.size
+	_outline_camera.near = camera.near
+	_outline_camera.far = camera.far
+	_outline_camera.h_offset = camera.h_offset
+	_outline_camera.v_offset = camera.v_offset
+	_outline_camera.global_transform = camera.global_transform
+
+func get_effective_viewport_size() -> Vector2i:
+	return Vector2i(
+		GameConfig.RENDER_WIDTH + current_overscan_px * 2,
+		GameConfig.RENDER_HEIGHT + current_overscan_px * 2
+	)
+
+func get_texel_world_size() -> float:
+	return base_ortho_size / float(GameConfig.RENDER_HEIGHT)
+
+func get_effective_ortho_size() -> float:
+	return base_ortho_size * float(GameConfig.RENDER_HEIGHT + current_overscan_px * 2) / float(GameConfig.RENDER_HEIGHT)
+
+static func compute_snapped_camera_state(unsnapped_pos: Vector3, cam_basis: Basis, texel_size: float) -> Dictionary:
+	if texel_size <= 0.000001:
+		return {"snapped_pos": unsnapped_pos, "subpixel_offset": Vector2.ZERO}
+	var right := cam_basis.x.normalized()
+	var up := cam_basis.y.normalized()
+	var back := cam_basis.z.normalized()
+	var proj_x := unsnapped_pos.dot(right)
+	var proj_y := unsnapped_pos.dot(up)
+	var proj_z := unsnapped_pos.dot(back)
+	var snapped_x := roundf(proj_x / texel_size) * texel_size
+	var snapped_y := roundf(proj_y / texel_size) * texel_size
+	var snapped_pos := right * snapped_x + up * snapped_y + back * proj_z
+	var rx := (proj_x - snapped_x) / texel_size
+	var ry := (proj_y - snapped_y) / texel_size
+	return {
+		"snapped_pos": snapped_pos,
+		"subpixel_offset": Vector2(rx, ry),
+	}
+
+func _sync_viewport_and_ortho_size() -> void:
+	var vp := _bound_viewport
+	if vp == null and get_parent() is SubViewport:
+		vp = get_parent() as SubViewport
+	if vp != null and not Engine.is_editor_hint():
+		var target_size := get_effective_viewport_size()
+		if vp.size != target_size:
+			vp.size = target_size
+	if camera != null:
+		camera.size = get_effective_ortho_size()
+	if display_material != null:
+		display_material.set_shader_parameter("visible_size", Vector2(float(GameConfig.RENDER_WIDTH), float(GameConfig.RENDER_HEIGHT)))
+		display_material.set_shader_parameter("overscan_px", float(current_overscan_px))
+		display_material.set_shader_parameter("subpixel_offset", subpixel_offset)
+	sync_outline_mask_camera()
+
+func _ready() -> void:
+	camera = get_node_or_null("OrthoCamera") as Camera3D
+	if camera == null:
+		camera = Camera3D.new()
+		camera.name = "OrthoCamera"
+		camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+		camera.size = GameConfig.CAMERA_ORTHO_SIZE
+		camera.near = 0.5
+		camera.far = 120.0
+		camera.current = true
+		add_child(camera)
+	base_ortho_size = camera.size if camera.size > 0.0 else GameConfig.CAMERA_ORTHO_SIZE
+	camera.current = true
+	current_overscan_px = OVERSCAN_PX if (pixel_snap_enabled and not Engine.is_editor_hint()) else 0
+	_sync_viewport_and_ortho_size()
+	_apply_camera_transform()
+
+func setup(p_target: Node3D, p_base: PersistentBase, p_tracker: CargoTracker) -> void:
+	target = p_target
+	persistent_base = p_base
+	cargo_tracker = p_tracker
+	if target != null:
+		global_position = target.global_position
+
+func _process(delta: float) -> void:
+	if Engine.is_editor_hint():
+		return
+	var rot_input := 0.0
+	if Input.is_key_pressed(KEY_Q):
+		rot_input -= 1.0
+	if Input.is_key_pressed(KEY_E):
+		rot_input += 1.0
+	_step_yaw_rotation(rot_input, delta)
+
+	if target != null and is_instance_valid(target):
+		global_position = global_position.lerp(target.global_position, clampf(GameConfig.CAMERA_FOLLOW_SMOOTH * delta, 0.0, 1.0))
+
+	if _shake_fx != null and bool(_shake_fx.call("is_active")):
+		_current_shake_offset = _shake_fx.call("update", delta)
+	else:
+		_current_shake_offset = Vector2.ZERO
+
+	_apply_camera_transform()
+	_update_roof_and_occluders(delta)
+
+func _step_yaw_rotation(rot_input: float, delta: float) -> void:
+	var target_vel := rot_input * GameConfig.CAMERA_ROTATE_SPEED * rotate_speed_mult
+	var smooth_rate := 12.0 if absf(rot_input) > 0.01 else 9.0
+	_yaw_velocity = lerpf(_yaw_velocity, target_vel, 1.0 - exp(-smooth_rate * maxf(delta, 0.0)))
+	if absf(rot_input) <= 0.01 and absf(_yaw_velocity) < 0.002:
+		_yaw_velocity = 0.0
+	if absf(_yaw_velocity) > 0.0:
+		yaw_angle += _yaw_velocity * maxf(delta, 0.0)
+
+func _apply_camera_transform() -> void:
+	if camera == null:
+		return
+	var pitch := deg_to_rad(pitch_deg)
+	var dist := 28.0
+	var horiz := cos(pitch) * dist
+	var vert := sin(pitch) * dist
+	var offset := Vector3(sin(yaw_angle) * horiz, vert, cos(yaw_angle) * horiz)
+	var unsnapped_world := global_position + offset
+	camera.position = offset
+	camera.look_at(global_position + Vector3(0.0, 0.4, 0.0), Vector3.UP)
+
+	if _current_shake_offset.length_squared() > 0.0:
+		var cam_basis := camera.global_transform.basis
+		unsnapped_world += cam_basis.x * _current_shake_offset.x + cam_basis.y * _current_shake_offset.y
+
+	if pixel_snap_enabled and not Engine.is_editor_hint():
+		var state := compute_snapped_camera_state(unsnapped_world, camera.global_transform.basis, get_texel_world_size())
+		camera.global_position = state["snapped_pos"]
+		subpixel_offset = state["subpixel_offset"]
+	else:
+		camera.global_position = unsnapped_world
+		subpixel_offset = Vector2.ZERO
+
+	if display_material != null:
+		display_material.set_shader_parameter("subpixel_offset", subpixel_offset)
+	sync_outline_mask_camera()
+
+func _update_roof_and_occluders(delta: float = 0.016) -> void:
+	if target == null or not is_instance_valid(target):
+		return
+
+	if persistent_base != null and cargo_tracker != null:
+		persistent_base.set_roof_transparent(cargo_tracker.is_player_inside_ship(target))
+
+	var space := get_world_3d().direct_space_state
+	if space == null:
+		return
+
+	var cam_pos := camera.global_position
+	var player_pos := target.global_position + Vector3(0, 0.45, 0)
+	var hit_meshes: Dictionary = {}
+
+	var exclude: Array[RID] = []
+	for _step in range(8):
+		var query := PhysicsRayQueryParameters3D.create(cam_pos, player_pos, (1 << 5), exclude)
+		var hit := space.intersect_ray(query)
+		if hit.is_empty():
+			break
+		var collider = hit["collider"]
+		exclude.append(hit["rid"])
+		if collider is Node and collider.has_meta("occluder_mesh"):
+			var mi = collider.get_meta("occluder_mesh")
+			if mi is MeshInstance3D:
+				hit_meshes[mi] = true
+
+	for mi in hit_meshes.keys():
+		if not _occluded_meshes.has(mi):
+			_set_mesh_occluded(mi, true)
+			_occluded_meshes[mi] = true
+
+	var to_restore: Array = []
+	for mi in _occluded_meshes.keys():
+		if not hit_meshes.has(mi):
+			to_restore.append(mi)
+	for mi in to_restore:
+		if is_instance_valid(mi):
+			_set_mesh_occluded(mi, false)
+		_occluded_meshes.erase(mi)
+
+func _set_mesh_occluded(mi: MeshInstance3D, occluded: bool) -> void:
+	set_mesh_camera_fade(mi, occluded, OCCLUDER_FADE_ALPHA)
+
+# Applies camera-only transparency/semi-transparency to a MeshInstance3D WITHOUT
+# affecting its cast shadow in the world. A lazy SHADOWS_ONLY sibling proxy keeps
+# casting the exact solid (un-faded) shadow while the camera-facing mesh fades.
+static func set_mesh_camera_fade(mi: MeshInstance3D, faded: bool, alpha_val: float = 0.28) -> void:
+	if mi == null or not is_instance_valid(mi):
+		return
+	if faded:
+		var proxy := _ensure_shadow_proxy(mi)
+		if proxy != null:
+			proxy.transform = mi.transform
+			proxy.visible = true
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_apply_fade_to_mesh_materials(mi, true, alpha_val)
+	else:
+		_apply_fade_to_mesh_materials(mi, false, 1.0)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		if mi.has_meta("_shadow_proxy"):
+			var proxy = mi.get_meta("_shadow_proxy")
+			if proxy is MeshInstance3D and is_instance_valid(proxy):
+				(proxy as MeshInstance3D).visible = false
+
+static func _ensure_shadow_proxy(mi: MeshInstance3D) -> MeshInstance3D:
+	if mi.has_meta("_shadow_proxy"):
+		var existing = mi.get_meta("_shadow_proxy")
+		if existing is MeshInstance3D and is_instance_valid(existing):
+			return existing as MeshInstance3D
+	var parent := mi.get_parent()
+	if parent == null or mi.mesh == null:
+		return null
+	var proxy := MeshInstance3D.new()
+	proxy.name = mi.name + "_ShadowProxy"
+	proxy.mesh = mi.mesh
+	proxy.transform = mi.transform
+	proxy.layers = mi.layers
+	proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	if mi.material_override != null:
+		proxy.material_override = _make_opaque_shadow_mat(mi.material_override)
+	for s in range(mi.mesh.get_surface_count()):
+		var smat := mi.get_surface_override_material(s)
+		if smat != null:
+			proxy.set_surface_override_material(s, _make_opaque_shadow_mat(smat))
+	parent.add_child(proxy)
+	mi.set_meta("_shadow_proxy", proxy)
+	return proxy
+
+static func _make_opaque_shadow_mat(mat: Material) -> Material:
+	var dup := mat.duplicate() as Material
+	if dup is ShaderMaterial:
+		(dup as ShaderMaterial).set_shader_parameter("alpha_override", 1.0)
+	elif dup is StandardMaterial3D:
+		var sm := dup as StandardMaterial3D
+		sm.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+		sm.albedo_color.a = 1.0
+	return dup
+
+static func _apply_fade_to_mesh_materials(mi: MeshInstance3D, faded: bool, alpha_val: float) -> void:
+	if mi.material_override != null:
+		_apply_occluded_to_material(mi.material_override, faded, alpha_val)
+	if mi.mesh != null:
+		for s in range(mi.mesh.get_surface_count()):
+			var smat := mi.get_surface_override_material(s)
+			if smat != null:
+				_apply_occluded_to_material(smat, faded, alpha_val)
+
+static func _apply_occluded_to_material(mat: Material, occluded: bool, alpha_val: float = 0.28) -> void:
+	if mat is StandardMaterial3D:
+		var sm := mat as StandardMaterial3D
+		if occluded:
+			sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			sm.albedo_color.a = alpha_val
+		else:
+			sm.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+			sm.albedo_color.a = 1.0
+	elif mat is ShaderMaterial:
+		var shm := mat as ShaderMaterial
+		shm.set_shader_parameter("alpha_override", alpha_val if occluded else 1.0)
+
+func raycast_from_viewport_pos(vp_pos: Vector2, collision_mask: int, include_areas: bool = false) -> Dictionary:
+	var space := get_world_3d().direct_space_state
+	if space == null or camera == null:
+		return {}
+	var origin := camera.project_ray_origin(vp_pos)
+	var dir := camera.project_ray_normal(vp_pos)
+	var query := PhysicsRayQueryParameters3D.create(origin, origin + dir * 120.0, collision_mask)
+	query.collide_with_areas = include_areas
+	query.collide_with_bodies = true
+	return space.intersect_ray(query)
+
+# Returns ONLY the single closest (front-most) object along the mouse ray, respecting wall/ground occlusion.
+func raycast_hover_frontmost(vp_pos: Vector2) -> Dictionary:
+	# Mask includes Ground(1), Walls(2), Player(3), PhysicalItems(4), Interactables/Hazards(5)
+	var mask := (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4)
+	return raycast_from_viewport_pos(vp_pos, mask, true)
+
+func raycast_horizontal_plane(vp_pos: Vector2, plane_y: float) -> Vector3:
+	if camera == null:
+		return Vector3.ZERO
+	var origin := camera.project_ray_origin(vp_pos)
+	var dir := camera.project_ray_normal(vp_pos)
+	if absf(dir.y) < 0.0001:
+		return global_position
+	var t := (plane_y - origin.y) / dir.y
+	if t < 0.0:
+		return global_position
+	return origin + dir * t

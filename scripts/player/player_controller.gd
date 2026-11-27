@@ -1,0 +1,1390 @@
+class_name PlayerController
+extends CharacterBody3D
+
+signal interact_target_reached(target: Node3D)
+signal jumped(charge_q: float)
+signal landed(fall_damage: float)
+signal position_reset()
+signal fell_to_kill_plane(damage: float)
+
+enum MoveState { IDLE, MOVING, CHARGING, AIRBORNE }
+
+# Layer 7 contains only the inside faces of the shoreline, extended above the lip.
+const SUNKEN_BANK_LAYER := 7
+const BUN_HEIGHT_PER_RADIUS := 1.54
+const PATH_DOT_SPACING := 0.58
+const PATH_DOT_START_OFFSET := 0.42
+const PATH_DOT_END_MARGIN := 0.30
+const PATH_DOT_MAX_COUNT := 260
+const UNGROUNDED_AIRBORNE_DELAY := 0.14
+const ATTACK_ANIM_DURATION := 0.28
+const EYE_L_BASE_POS := Vector3(-0.145, 0.35, 0.392)
+const EYE_R_BASE_POS := Vector3(0.145, 0.35, 0.392)
+
+@export_group("Slime Animation")
+@export_range(1.0, 60.0, 1.0) var anim_posterize_fps: float = 8.0
+@export_range(0.5, 8.0, 0.1) var idle_breath_speed: float = 2.6
+@export_range(0.0, 0.2, 0.005) var idle_breath_amp: float = 0.055
+
+var state: MoveState = MoveState.IDLE
+var slime_stats: SlimeStats
+var inventory: Inventory
+var camera_rig: CameraRig
+var nav_agent: NavigationAgent3D
+
+var _visual_root: Node3D
+var _body_mesh: MeshInstance3D
+var _body_material: ShaderMaterial
+var _shadow_caster: MeshInstance3D
+var _eye_l: MeshInstance3D
+var _eye_r: MeshInstance3D
+var _col_shape: CollisionShape3D
+var _charge_arrow: Node3D
+var _charge_shaft: MeshInstance3D
+var _charge_head: MeshInstance3D
+var _charge_core_mat: ShaderMaterial
+var _charge_glow_mat: ShaderMaterial
+var _move_marker: MeshInstance3D
+var _move_marker_mat: ShaderMaterial
+var _path_dots: MultiMeshInstance3D
+var _world_controller: WorldController = null
+var _art_style_controller: ArtStyleController = null
+
+var _move_target_pos: Vector3 = Vector3.ZERO
+var _nav_waypoints: PackedVector3Array = PackedVector3Array()
+var _nav_wp_idx: int = 0
+var _path_dot_positions: PackedVector3Array = PackedVector3Array()
+var _path_dot_consumed_idx: int = 0
+var _stuck_timer: float = 0.0
+var _last_progress_pos: Vector3 = Vector3.ZERO
+var _charge_time: float = 0.0
+var _charge_cancelled: bool = false
+var _aim_dir: Vector3 = Vector3(0, 0, 1)
+var _pending_interact_target: Node3D = null
+var _last_safe_pos: Vector3 = Vector3(0, 0.2, 0.8)
+var _air_peak_y: float = 0.0
+var _was_on_floor: bool = true
+var _ungrounded_time: float = 0.0
+var _jelly_squash: float = 0.0
+var _walk_bob: float = 0.0
+var _anim_clock: float = 0.0
+var _last_anim_step: int = -1
+var _anim_force_snap: bool = true
+var _attack_anim_active: bool = false
+var _attack_anim_time: float = 0.0
+var _visual_ground_y_offset: float = 0.0
+var _move_marker_breath_time: float = 0.0
+
+var _water_density: float = SlimeStats.GEL_RELATIVE_DENSITY
+var _refresh_water_path: bool = false
+# Fraction of the buoyant gel body below the local waterline.
+var _immersion: float = 0.0
+var _surface_float: bool = false
+var _paddling_ashore: bool = false
+var _stroke_speed := 0.0
+
+var input_locked_by_ui: bool = false
+
+func _ready() -> void:
+	add_to_group("player")
+	collision_layer = (1 << 2)
+	collision_mask = (1 << 0) | (1 << 1) | (1 << 3)
+	floor_max_angle = deg_to_rad(46.0)
+	floor_snap_length = 0.25
+
+	if get_node_or_null("VisualRoot") != null:
+		_bind_existing_scene_nodes()
+	else:
+		_build_slime_visuals()
+		_build_charge_arrow()
+		_build_nav_agent()
+	_ensure_path_dots()
+	_configure_move_marker_visuals()
+	_configure_charge_arrow_visuals()
+	_anim_force_snap = true
+	_step_posterized_animation(0.0)
+
+func _bind_existing_scene_nodes() -> void:
+	_col_shape = get_node_or_null("CollisionShape3D") as CollisionShape3D
+	_visual_root = get_node_or_null("VisualRoot") as Node3D
+	if _visual_root != null:
+		_body_mesh = _visual_root.get_node_or_null("BodyMesh") as MeshInstance3D
+		_shadow_caster = _visual_root.get_node_or_null("ShadowCaster") as MeshInstance3D
+		_apply_bun_shape_and_toon_visuals()
+	_charge_arrow = get_node_or_null("ChargeArrow") as Node3D
+	if _charge_arrow != null:
+		_charge_arrow.visible = false
+		_charge_shaft = _charge_arrow.get_node_or_null("Shaft") as MeshInstance3D
+		_charge_head = _charge_arrow.get_node_or_null("Head") as MeshInstance3D
+	_move_marker = get_node_or_null("MoveMarker") as MeshInstance3D
+	if _move_marker != null:
+		_move_marker.visible = false
+		_move_marker.top_level = true
+	nav_agent = get_node_or_null("NavigationAgent3D") as NavigationAgent3D
+	if nav_agent == null:
+		_build_nav_agent()
+	else:
+		nav_agent.path_desired_distance = 0.85
+		nav_agent.target_desired_distance = 0.65
+
+func _ensure_path_dots() -> void:
+	_path_dots = get_node_or_null("PathDots") as MultiMeshInstance3D
+	if _path_dots == null:
+		_path_dots = MultiMeshInstance3D.new()
+		_path_dots.name = "PathDots"
+		add_child(_path_dots)
+	_path_dots.top_level = true
+	_path_dots.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_path_dots.visible = false
+
+	var dot_mesh := PlaneMesh.new()
+	dot_mesh.size = Vector2(0.36, 0.36)
+	var mm := _path_dots.multimesh
+	if mm == null:
+		mm = MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.instance_count = PATH_DOT_MAX_COUNT
+		mm.visible_instance_count = 0
+		_path_dots.multimesh = mm
+	mm.mesh = dot_mesh
+
+	var mat := _create_world_glow_material(0)
+	mat.set_shader_parameter("glow_color", Color(1.0, 1.0, 1.0, 1.0))
+	mat.set_shader_parameter("core_radius", 0.34)
+	mat.set_shader_parameter("edge_softness", 0.05)
+	mat.set_shader_parameter("core_alpha", 0.96)
+	mat.set_shader_parameter("glow_strength", 0.44)
+	_path_dots.material_override = mat
+
+func _configure_move_marker_visuals() -> void:
+	if _move_marker == null:
+		return
+	var ring_mesh := PlaneMesh.new()
+	ring_mesh.size = Vector2(0.86, 0.86)
+	_move_marker.mesh = ring_mesh
+	_move_marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_move_marker.top_level = true
+	_move_marker.scale = Vector3.ONE
+
+	_move_marker_mat = _create_world_glow_material(1)
+	_move_marker_mat.set_shader_parameter("glow_color", Color(1.0, 1.0, 1.0, 1.0))
+	_move_marker_mat.set_shader_parameter("ring_radius", 0.56)
+	_move_marker_mat.set_shader_parameter("ring_thickness", 0.085)
+	_move_marker_mat.set_shader_parameter("edge_softness", 0.035)
+	_move_marker_mat.set_shader_parameter("core_alpha", 0.96)
+	_move_marker_mat.set_shader_parameter("glow_strength", 0.46)
+	_move_marker_mat.set_shader_parameter("glow_falloff", 5.0)
+	_move_marker_mat.set_shader_parameter("pulse_alpha", 1.0)
+	_move_marker.material_override = _move_marker_mat
+
+func _configure_charge_arrow_visuals() -> void:
+	if _charge_arrow == null:
+		return
+	_charge_core_mat = _create_world_glow_material(2)
+	_charge_core_mat.set_shader_parameter("glow_color", Color(1.0, 1.0, 1.0, 1.0))
+	_charge_core_mat.set_shader_parameter("core_alpha", 0.96)
+	_charge_core_mat.set_shader_parameter("glow_strength", 1.0)
+	_charge_core_mat.set_shader_parameter("pulse_alpha", 1.0)
+
+	_charge_glow_mat = _create_world_glow_material(2)
+	_charge_glow_mat.set_shader_parameter("glow_color", Color(1.0, 1.0, 1.0, 1.0))
+	_charge_glow_mat.set_shader_parameter("core_alpha", 0.22)
+	_charge_glow_mat.set_shader_parameter("glow_strength", 0.44)
+	_charge_glow_mat.set_shader_parameter("pulse_alpha", 1.0)
+
+	if _charge_shaft != null:
+		_charge_shaft.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_charge_shaft.material_override = _charge_core_mat
+		var shaft_glow := _charge_shaft.get_node_or_null("ShaftGlow") as MeshInstance3D
+		if shaft_glow == null:
+			shaft_glow = MeshInstance3D.new()
+			shaft_glow.name = "ShaftGlow"
+			_charge_shaft.add_child(shaft_glow)
+		shaft_glow.mesh = _charge_shaft.mesh
+		shaft_glow.scale = Vector3(1.55, 1.65, 1.04)
+		shaft_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		shaft_glow.material_override = _charge_glow_mat
+
+	if _charge_head != null:
+		_charge_head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_charge_head.material_override = _charge_core_mat
+		var head_glow := _charge_head.get_node_or_null("HeadGlow") as MeshInstance3D
+		if head_glow == null:
+			head_glow = MeshInstance3D.new()
+			head_glow.name = "HeadGlow"
+			_charge_head.add_child(head_glow)
+		head_glow.mesh = _charge_head.mesh
+		head_glow.scale = Vector3(1.26, 1.24, 1.75)
+		head_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		head_glow.material_override = _charge_glow_mat
+
+static func _create_world_glow_material(p_shape_mode: int) -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	if p_shape_mode == 2:
+		mat.shader = preload("res://shaders/ui_world_glow.gdshader")
+	else:
+		mat.shader = preload("res://shaders/navigation_glow.gdshader")
+		# Draw after transparent world geometry. The outline-mask viewport clears at 50.
+		mat.render_priority = 48 + p_shape_mode
+	mat.set_shader_parameter("shape_mode", p_shape_mode)
+	return mat
+
+func _resolve_world_refs() -> void:
+	if not is_inside_tree():
+		return
+	var parent := get_parent()
+	if parent == null:
+		return
+	if _world_controller == null or not is_instance_valid(_world_controller):
+		_world_controller = parent.get_node_or_null("Systems/WorldController") as WorldController
+		if _world_controller != null:
+			_world_controller.world_loaded.connect(_on_water_world_loaded)
+	if _art_style_controller == null or not is_instance_valid(_art_style_controller):
+		_art_style_controller = parent.get_node_or_null("ArtStyleController") as ArtStyleController
+
+func _get_visual_ground_y_offset_at(wx: float, wz: float) -> float:
+	if absf(wx) < GameConfig.SHIP_HALF_W and absf(wz) < GameConfig.SHIP_HALF_D:
+		return 0.0
+	_resolve_world_refs()
+	if _world_controller == null or not is_instance_valid(_world_controller):
+		return 0.0
+	if _world_controller.get_turf_at(Vector3(wx, 0.0, wz)) == TurfMap.TurfType.DIRT:
+		var step_h: float = 0.06
+		if _world_controller.art_style != null:
+			step_h = _world_controller.art_style.grass_step_height
+		elif _art_style_controller != null:
+			step_h = _art_style_controller.grass_step_height
+		return -step_h
+	return 0.0
+
+func setup(p_stats: SlimeStats, p_inv: Inventory, p_cam: CameraRig) -> void:
+	slime_stats = p_stats
+	inventory = p_inv
+	camera_rig = p_cam
+	if not slime_stats.mass_changed.is_connected(_on_mass_changed):
+		slime_stats.mass_changed.connect(_on_mass_changed)
+	if inventory != null and not inventory.inventory_changed.is_connected(_update_water_density):
+		inventory.inventory_changed.connect(_update_water_density)
+	_update_water_density()
+	_apply_size_from_mass()
+
+func get_body_height() -> float:
+	var body_scale := slime_stats.get_size_scale() if slime_stats != null else 1.0
+	return GameConfig.SLIME_BASE_RADIUS * BUN_HEIGHT_PER_RADIUS * body_scale
+
+func can_float_in_water() -> bool:
+	return _water_density < 1.0
+
+func _update_water_density() -> void:
+	var could_float := can_float_in_water()
+	var load_mass := inventory.get_total_mass() if inventory != null else 0.0
+	_water_density = slime_stats.get_relative_water_density(load_mass)
+	if can_float_in_water():
+		set_collision_mask_value(SUNKEN_BANK_LAYER, false)
+	if could_float != can_float_in_water():
+		_refresh_water_path = true
+
+func get_hover_info(detailed: bool) -> Dictionary:
+	if slime_stats == null or inventory == null:
+		return {"title": "Slime", "body": "", "accent": Color(0.28, 0.88, 0.62)}
+	var carry_w := inventory.get_total_mass()
+	var wmax := inventory.get_max_carry_mass()
+	var mob := slime_stats.get_total_move_mult(carry_w)
+	if not detailed:
+		return {
+			"title": "Slime（主角）",
+			"body": "质量 %.1f / %.0f kg | 负重 %.1f / %.1f kg" % [
+				slime_stats.mass, slime_stats.max_mass, carry_w, wmax
+			],
+			"accent": Color(0.28, 0.88, 0.62),
+		}
+	return {
+		"title": "Slime（主角状态详情）",
+		"body": "质量(生命)：%.1f / %.0f kg\n携带负重：%.2f / %.1f kg（体积无限）\n当前机动倍率：%.2f×" % [
+			slime_stats.mass, slime_stats.max_mass, carry_w, wmax, mob
+		],
+		"accent": Color(0.28, 0.88, 0.62),
+	}
+
+func reset_position(pos: Vector3 = Vector3(0, 0.15, 0.8)) -> void:
+	global_position = pos
+	position_reset.emit()
+	velocity = Vector3.ZERO
+	state = MoveState.IDLE
+	_pending_interact_target = null
+	_move_target_pos = pos
+	_nav_waypoints.clear()
+	_nav_wp_idx = 0
+	_stuck_timer = 0.0
+	_ungrounded_time = 0.0
+	_charge_time = 0.0
+	_charge_cancelled = false
+	_visual_ground_y_offset = 0.0
+	_move_marker_breath_time = 0.0
+	_attack_anim_active = false
+	_attack_anim_time = 0.0
+	_jelly_squash = 0.0
+	_anim_force_snap = true
+	if _charge_arrow != null:
+		_charge_arrow.visible = false
+	if _move_marker != null:
+		_move_marker.visible = false
+		_move_marker.scale = Vector3.ONE
+	_clear_path_dots()
+	_reset_water_contact()
+	_last_safe_pos = pos
+	_air_peak_y = pos.y
+	_apply_size_from_mass()
+
+func receive_direct_damage(amount: float, source: String) -> void:
+	if slime_stats != null:
+		slime_stats.apply_damage(amount, true, source)
+
+func stop_movement() -> void:
+	_pending_interact_target = null
+	_nav_waypoints.clear()
+	_nav_wp_idx = 0
+	_stuck_timer = 0.0
+	if _move_marker != null:
+		_move_marker.visible = false
+	_clear_path_dots()
+	if state == MoveState.MOVING:
+		state = MoveState.IDLE
+	if is_on_floor() or _immersion > 0.0:
+		velocity.x = 0.0
+		velocity.z = 0.0
+	if nav_agent != null:
+		nav_agent.target_position = global_position
+
+func cancel_charge() -> void:
+	if state == MoveState.CHARGING:
+		state = MoveState.IDLE
+		_charge_time = 0.0
+		_charge_cancelled = true
+		if _charge_arrow != null:
+			_charge_arrow.visible = false
+
+func _on_water_world_loaded(_world: WorldDefinition) -> void:
+	_reset_water_contact()
+
+func _reset_water_contact() -> void:
+	_immersion = 0.0
+	_surface_float = false
+	_paddling_ashore = false
+	_stroke_speed = 0.0
+	set_collision_mask_value(SUNKEN_BANK_LAYER, false)
+
+func _nav_ground_point(nav_map: RID, pos: Vector3) -> Vector3:
+	# Project a surface click vertically onto the submerged navmesh to preserve its XZ.
+	if is_instance_valid(_world_controller) and _world_controller.get_water_depth_at(pos) > 0.0:
+		var column := Vector3(pos.x, WorldController.WATER_LEVEL, pos.z)
+		var hit := NavigationServer3D.map_get_closest_point_to_segment(nav_map, column + Vector3.UP * 4.0, column + Vector3.DOWN * 5.0, true)
+		if _horiz_dist(hit, pos) < 0.02:
+			return hit
+	return pos
+
+func _compute_nav_waypoints(target_pos: Vector3) -> void:
+	_query_nav_waypoints(target_pos)
+	if get_collision_mask_value(SUNKEN_BANK_LAYER):
+		_end_path_at_bank()
+
+func _end_path_at_bank() -> void:
+	var previous := global_position
+	for i in range(_nav_wp_idx, _nav_waypoints.size()):
+		var next := _nav_waypoints[i]
+		var length := _horiz_dist(previous, next)
+		# Subdivide long nav segments so an intervening strip of land also blocks the path.
+		var samples := maxi(1, ceili(length / 0.25))
+		for j in range(1, samples + 1):
+			var progress := float(j) / samples
+			if _world_controller.get_water_depth_at(previous.lerp(next, progress)) > 0.0:
+				continue
+			var clearance := _col_shape.position.y + length / samples
+			var last_wet := previous.lerp(next, maxf(progress - clearance / maxf(length, 0.001), 0.0))
+			_move_target_pos = Vector3(last_wet.x, _world_controller.get_ground_height_at(last_wet), last_wet.z)
+			_nav_waypoints.resize(i + 1)
+			_nav_waypoints[i] = _move_target_pos
+			_pending_interact_target = null
+			return
+		previous = next
+
+func _query_nav_waypoints(target_pos: Vector3) -> void:
+	_nav_waypoints.clear()
+	_nav_wp_idx = 0
+	if nav_agent != null and nav_agent.is_inside_tree():
+		var nav_map := nav_agent.get_navigation_map()
+		if nav_map.is_valid():
+			_resolve_world_refs()
+			var start_pt := NavigationServer3D.map_get_closest_point(nav_map, _nav_ground_point(nav_map, global_position))
+			var end_pt := NavigationServer3D.map_get_closest_point(nav_map, _nav_ground_point(nav_map, target_pos))
+			if _pending_interact_target == null and _horiz_dist(end_pt, target_pos) <= 5.0:
+				_move_target_pos = Vector3(end_pt.x, _sample_ground_y(end_pt.x, end_pt.z, target_pos.y), end_pt.z)
+			var queried := NavigationServer3D.map_get_path(nav_map, start_pt, end_pt, true)
+			if queried.size() >= 2:
+				_nav_waypoints = queried
+				_nav_wp_idx = 1
+				# Skip any initial waypoint already horizontally at our feet
+				while _nav_wp_idx < _nav_waypoints.size() - 1 and _horiz_dist(global_position, _nav_waypoints[_nav_wp_idx]) <= 0.30:
+					_nav_wp_idx += 1
+				return
+	_nav_waypoints.append(global_position)
+	_nav_waypoints.append(target_pos)
+	_nav_wp_idx = 1
+
+func _sample_ground_y(wx: float, wz: float, fallback_y: float) -> float:
+	if not is_inside_tree():
+		return fallback_y
+	var space := get_world_3d().direct_space_state
+	if space == null:
+		return fallback_y
+	var q := PhysicsRayQueryParameters3D.create(
+		Vector3(wx, fallback_y + 5.0, wz),
+		Vector3(wx, fallback_y - 5.0, wz),
+		(1 << 0)
+	)
+	var hit := space.intersect_ray(q)
+	if not hit.is_empty():
+		return (hit["position"] as Vector3).y
+	return fallback_y
+
+func _path_display_height(pos: Vector3) -> float:
+	_resolve_world_refs()
+	if can_float_in_water() and is_instance_valid(_world_controller) and _world_controller.get_water_depth_at(pos) > 0.0:
+		return WorldController.WATER_LEVEL
+	return _sample_ground_y(pos.x, pos.z, pos.y) + _get_visual_ground_y_offset_at(pos.x, pos.z)
+
+func _update_move_marker_position(pos: Vector3) -> void:
+	if _move_marker != null:
+		_move_marker.global_position = Vector3(pos.x, _path_display_height(pos) + 0.05, pos.z)
+
+func command_move_to(world_pos: Vector3) -> void:
+	if slime_stats != null and slime_stats.is_dead:
+		return
+	if state == MoveState.CHARGING or state == MoveState.AIRBORNE:
+		return
+	_pending_interact_target = null
+	_move_target_pos = world_pos
+	_stuck_timer = 0.0
+	_last_progress_pos = global_position
+	_compute_nav_waypoints(world_pos)
+	state = MoveState.MOVING
+	if _move_marker != null:
+		_update_move_marker_position(_move_target_pos)
+		_move_marker_breath_time = 0.0
+		_move_marker.scale = Vector3.ONE
+		_move_marker.visible = true
+	_rebuild_path_dots_from_waypoints()
+
+func _get_interact_reach(target: Node3D) -> float:
+	var bonus := 0.0
+	if target != null and is_instance_valid(target) and target.has_meta("interact_radius_bonus"):
+		bonus = float(target.get_meta("interact_radius_bonus", 0.0))
+	return GameConfig.INTERACT_DISTANCE + bonus
+
+func _get_interact_target_point(target: Node3D) -> Vector3:
+	if target == null or not is_instance_valid(target):
+		return Vector3.ZERO
+	if target is FallenTreeLog:
+		var fl := target as FallenTreeLog
+		var a := Vector2(fl.global_position.x, fl.global_position.z)
+		var d_xz := Vector2(fl.fall_dir.x, fl.fall_dir.z)
+		if d_xz.length_squared() < 0.0001:
+			d_xz = Vector2(1.0, 0.0)
+		else:
+			d_xz = d_xz.normalized()
+		var b := a + d_xz * fl.log_length
+		var p := Vector2(global_position.x, global_position.z)
+		var ab := b - a
+		var t := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 0.0001), 0.0, 1.0)
+		var closest := a + ab * t
+		return Vector3(closest.x, fl.global_position.y, closest.y)
+	return target.global_position
+
+func command_interact_with(target: Node3D) -> void:
+	if slime_stats != null and slime_stats.is_dead:
+		return
+	if state == MoveState.CHARGING or state == MoveState.AIRBORNE:
+		return
+	if target == null or not is_instance_valid(target):
+		return
+	var tgt_p := _get_interact_target_point(target)
+	var dist := _horiz_dist(global_position, tgt_p)
+	if dist <= _get_interact_reach(target):
+		stop_movement()
+		interact_target_reached.emit(target)
+		return
+	_pending_interact_target = target
+	_move_target_pos = tgt_p
+	_stuck_timer = 0.0
+	_last_progress_pos = global_position
+	_compute_nav_waypoints(tgt_p)
+	state = MoveState.MOVING
+	if _move_marker != null:
+		_update_move_marker_position(_move_target_pos)
+		_move_marker_breath_time = 0.0
+		_move_marker.scale = Vector3.ONE
+		_move_marker.visible = true
+	_rebuild_path_dots_from_waypoints()
+
+func handle_space_pressed(aim_world_pos: Vector3) -> void:
+	if input_locked_by_ui or (slime_stats != null and slime_stats.is_dead):
+		return
+	if state == MoveState.AIRBORNE or not (is_on_floor() or _surface_float):
+		return
+	stop_movement()
+	state = MoveState.CHARGING
+	_charge_time = 0.0
+	_charge_cancelled = false
+	_update_aim_from_world_pos(aim_world_pos)
+	if _charge_arrow != null:
+		_charge_arrow.visible = true
+
+func handle_space_released() -> void:
+	if _charge_cancelled:
+		_charge_cancelled = false
+		return
+	if state != MoveState.CHARGING:
+		return
+	if _charge_arrow != null:
+		_charge_arrow.visible = false
+	var q := clampf(
+		(_charge_time - GameConfig.JUMP_CHARGE_MIN) / maxf(GameConfig.JUMP_CHARGE_MAX - GameConfig.JUMP_CHARGE_MIN, 0.01),
+		0.0,
+		1.0
+	)
+	var carry_w := inventory.get_total_mass() if inventory != null else 0.0
+	var h_mult := slime_stats.get_jump_h_mult(carry_w) if slime_stats != null else 1.0
+	var v_mult := slime_stats.get_jump_v_mult(carry_w) if slime_stats != null else 1.0
+
+	var h_speed := (GameConfig.JUMP_H_BASE + GameConfig.JUMP_H_CHARGE * q) * h_mult
+	var v_speed := (GameConfig.JUMP_V_BASE + GameConfig.JUMP_V_CHARGE * q) * v_mult
+
+	# Water resists the initial stroke as well as subsequent motion through it.
+	h_speed *= lerpf(1.0, 0.74, _immersion)
+	v_speed *= lerpf(1.0, 0.78, _immersion)
+	# A charged push from the bed can clear a one-block submerged step.
+	_stroke_speed = 0.0
+	if _immersion >= 0.98 and is_on_floor():
+		_stroke_speed = h_speed
+		v_speed = maxf(v_speed, lerpf(1.4, 4.4, q))
+	velocity = Vector3(_aim_dir.x * h_speed, v_speed, _aim_dir.z * h_speed)
+	state = MoveState.AIRBORNE
+	_ungrounded_time = UNGROUNDED_AIRBORNE_DELAY
+	_air_peak_y = global_position.y
+	_jelly_squash = -0.32
+	_anim_force_snap = true
+	jumped.emit(q)
+
+func update_charge_aim(aim_world_pos: Vector3) -> void:
+	if state == MoveState.CHARGING:
+		_update_aim_from_world_pos(aim_world_pos)
+
+func _update_aim_from_world_pos(aim_world_pos: Vector3) -> void:
+	var d := Vector3(aim_world_pos.x - global_position.x, 0.0, aim_world_pos.z - global_position.z)
+	if d.length() > 0.05:
+		_aim_dir = d.normalized()
+
+func _process(delta: float) -> void:
+	if _move_marker != null and _move_marker.visible:
+		_move_marker_breath_time += delta
+		var wave := sin(_move_marker_breath_time * 4.2)
+		var breath_scale := 1.0 + wave * 0.14
+		_move_marker.scale = Vector3(breath_scale, 1.0, breath_scale)
+		if _move_marker_mat != null:
+			_move_marker_mat.set_shader_parameter("pulse_alpha", 0.92 + wave * 0.08)
+
+	_step_posterized_animation(delta)
+
+func _physics_process(delta: float) -> void:
+	if slime_stats != null and slime_stats.is_dead:
+		if _charge_arrow != null:
+			_charge_arrow.visible = false
+		if _move_marker != null:
+			_move_marker.visible = false
+		_clear_path_dots()
+		return
+
+	if _refresh_water_path:
+		_refresh_water_path = false
+		if state == MoveState.MOVING:
+			_update_move_marker_position(_move_target_pos)
+			_rebuild_path_dots_from_waypoints()
+	if _update_water_physics(delta):
+		_ungrounded_time = 0.0
+	elif not is_on_floor():
+		_ungrounded_time += delta
+		velocity.y -= GameConfig.GRAVITY * delta
+		if global_position.y > _air_peak_y:
+			_air_peak_y = global_position.y
+		# Only switch to AIRBORNE after sustained ungrounded time (prevents 1-frame Jolt sphere jitter cancelling clicks)
+		if state != MoveState.AIRBORNE and _ungrounded_time >= UNGROUNDED_AIRBORNE_DELAY and not _following_water_path():
+			_clear_path_dots()
+			if _move_marker != null:
+				_move_marker.visible = false
+			state = MoveState.AIRBORNE
+	else:
+		_ungrounded_time = 0.0
+		# Small downward stick force keeps sphere collider locked to flat ground and small steps
+		if state != MoveState.AIRBORNE and velocity.y <= 0.0:
+			velocity.y = -0.5
+
+	match state:
+		MoveState.CHARGING:
+			velocity.x = 0.0
+			velocity.z = 0.0
+			_charge_time = minf(_charge_time + delta, GameConfig.JUMP_CHARGE_MAX)
+			_update_charge_arrow_visual()
+		MoveState.AIRBORNE:
+			pass
+		MoveState.MOVING:
+			_process_navigation(delta)
+		MoveState.IDLE:
+			velocity.x = move_toward(velocity.x, 0.0, 18.0 * delta)
+			velocity.z = move_toward(velocity.z, 0.0, 18.0 * delta)
+
+	_paddle_over_bank_lip()
+	var hvel := Vector2(velocity.x, velocity.z)
+	if _visual_root != null:
+		if state == MoveState.CHARGING:
+			_visual_root.rotation.y = atan2(_aim_dir.x, _aim_dir.z)
+		elif hvel.length() > 0.15:
+			_visual_root.rotation.y = atan2(velocity.x, velocity.z)
+
+	move_and_slide()
+
+	for i in range(get_slide_collision_count()):
+		var col := get_slide_collision(i)
+		var collider := col.get_collider()
+		if collider is PhysicalItem:
+			var push_dir := -col.get_normal()
+			push_dir.y = 0.0
+			if push_dir.length() > 0.01:
+				(collider as PhysicalItem).apply_central_impulse(push_dir.normalized() * 1.15)
+
+	var now_on_floor := is_on_floor()
+	if now_on_floor:
+		_ungrounded_time = 0.0
+		if state == MoveState.AIRBORNE:
+			var drop_h := _air_peak_y - global_position.y
+			var fall_dmg := 0.0
+			if drop_h > GameConfig.FALL_DAMAGE_HEIGHT_THRESHOLD:
+				fall_dmg = (drop_h - GameConfig.FALL_DAMAGE_HEIGHT_THRESHOLD) * GameConfig.FALL_DAMAGE_PER_METER
+				slime_stats.apply_damage(fall_dmg, true, "高处坠落")
+			_jelly_squash = clampf(0.22 + drop_h * 0.08, 0.18, 0.42)
+			_anim_force_snap = true
+			state = MoveState.IDLE
+			velocity.x = 0.0
+			velocity.z = 0.0
+			landed.emit(fall_dmg)
+		if global_position.y > -1.0:
+			_last_safe_pos = global_position
+		_air_peak_y = global_position.y
+	_was_on_floor = now_on_floor
+
+	if global_position.y < GameConfig.KILL_PLANE_Y:
+		_handle_kill_plane()
+
+	if state == MoveState.MOVING:
+		_update_visible_path_dots()
+
+	_update_jelly_animation(delta)
+
+func _update_water_physics(delta: float) -> bool:
+	_resolve_world_refs()
+	_immersion = 0.0
+	_surface_float = false
+	if not is_instance_valid(_world_controller) or slime_stats == null:
+		return false
+	var depth := _world_controller.get_water_depth_at(global_position)
+	if depth <= 0.0:
+		return false
+
+	var draft := GameConfig.SLIME_BASE_RADIUS * slime_stats.get_size_scale()
+	_immersion = clampf((WorldController.WATER_LEVEL - global_position.y) / draft, 0.0, 1.0)
+	if _immersion <= 0.0:
+		return false
+	# Activate only after entering the water. Keep it on during rock landings
+	# and jumps, including the airborne part of a stroke near the bank.
+	if not can_float_in_water() and not get_collision_mask_value(SUNKEN_BANK_LAYER):
+		set_collision_mask_value(SUNKEN_BANK_LAYER, true)
+		if state == MoveState.MOVING:
+			_end_path_at_bank()
+			_update_move_marker_position(_move_target_pos)
+			_rebuild_path_dots_from_waypoints()
+	# Net weight after displacement. Resistance opposes motion on both the rise and the descent.
+	var buoyant_accel := GameConfig.GRAVITY * (_immersion / _water_density - 1.0)
+	# Keep very small differences around neutral density perceptible in a short pond crossing.
+	if _water_density > 1.0:
+		buoyant_accel = minf(buoyant_accel, -0.9)
+	elif can_float_in_water() and global_position.y < WorldController.WATER_LEVEL - draft - 0.12:
+		buoyant_accel = maxf(buoyant_accel, 0.9)
+	velocity.y += buoyant_accel * delta
+	# Stronger resistance on fast entry cushions plunges. Steady bottom travel stays responsive.
+	var vertical_drag := 2.35 + 3.5 * maxf(-velocity.y - 0.6, 0.0)
+	if state == MoveState.AIRBORNE and velocity.y > 0.0:
+		vertical_drag = 1.25
+	velocity.y *= exp(-vertical_drag * _immersion * delta)
+	_surface_float = can_float_in_water() and depth > draft * _water_density and global_position.y >= WorldController.WATER_LEVEL - draft - 0.12
+	if state == MoveState.AIRBORNE:
+		if _stroke_speed > 0.0 and velocity.y > 0.0:
+			# Sustain the kicked direction over the lip after colliding with a vertical riser.
+			_stroke_speed *= exp(-0.50 * _immersion * delta)
+			velocity.x = _aim_dir.x * _stroke_speed
+			velocity.z = _aim_dir.z * _stroke_speed
+		else:
+			var drag := exp(-1.65 * _immersion * delta)
+			velocity.x *= drag
+			velocity.z *= drag
+		if velocity.y <= 0.0 and _immersion >= 0.6:
+			state = MoveState.IDLE
+			_jelly_squash = 0.15
+			_anim_force_snap = true
+			landed.emit(0.0)
+	return true
+
+func _following_water_path() -> bool:
+	if state != MoveState.MOVING or not is_instance_valid(_world_controller):
+		return false
+	# Maintain the clicked path while stepping off a low pond rim, or while
+	# the buoyant body clears the last few centimetres of the waterline.
+	return _paddling_ashore or (global_position.y <= WorldController.WATER_LEVEL + 0.36 and _world_controller.get_water_depth_at(global_position) > 0.0)
+
+func _paddle_over_bank_lip() -> void:
+	var was_paddling := _paddling_ashore
+	_paddling_ashore = false
+	if state != MoveState.MOVING or not can_float_in_water() or not (_surface_float or was_paddling):
+		return
+	var direction := Vector3(velocity.x, 0.0, velocity.z).normalized()
+	if direction == Vector3.ZERO or _world_controller.get_water_depth_at(global_position) <= 0.0:
+		return
+	var ahead := global_position + direction * (_col_shape.position.y + 0.20)
+	if _world_controller.get_water_depth_at(ahead) > 0.0:
+		return
+	var ground := _world_controller.get_ground_height_at(ahead)
+	if ground > WorldController.WATER_LEVEL + 0.40:
+		return
+	# Lift the character with a stroke only at the land/water contact. Its
+	# sphere still sweeps against the shelf, rocks and overhangs in move_and_slide.
+	_paddling_ashore = true
+	velocity.y = maxf(velocity.y, clampf((ground + 0.07 - global_position.y) * 8.0, 0.0, 2.5))
+
+func _process_navigation(delta: float) -> void:
+	if _pending_interact_target != null:
+		if not is_instance_valid(_pending_interact_target):
+			stop_movement()
+			return
+		var tgt_pt := _get_interact_target_point(_pending_interact_target)
+		var dist_t := _horiz_dist(global_position, tgt_pt)
+		if dist_t <= _get_interact_reach(_pending_interact_target):
+			var tgt := _pending_interact_target
+			stop_movement()
+			interact_target_reached.emit(tgt)
+			return
+		if _horiz_dist(_move_target_pos, tgt_pt) > 0.35:
+			_move_target_pos = tgt_pt
+			_compute_nav_waypoints(_move_target_pos)
+			_rebuild_path_dots_from_waypoints()
+			if _move_marker != null:
+				_update_move_marker_position(_move_target_pos)
+
+	var dist_goal := _horiz_dist(global_position, _move_target_pos)
+	if dist_goal <= 0.28:
+		if _pending_interact_target != null and is_instance_valid(_pending_interact_target):
+			var tgt2 := _pending_interact_target
+			stop_movement()
+			interact_target_reached.emit(tgt2)
+			return
+		stop_movement()
+		return
+
+	# Advance along XZ waypoints (immune to NavMesh vertical voxel height offset)
+	while _nav_wp_idx < _nav_waypoints.size() - 1 and _horiz_dist(global_position, _nav_waypoints[_nav_wp_idx]) <= 0.38:
+		_nav_wp_idx += 1
+
+	var steer_pt := _move_target_pos
+	if _nav_wp_idx < _nav_waypoints.size():
+		steer_pt = _nav_waypoints[_nav_wp_idx]
+
+	var dir := Vector3(steer_pt.x - global_position.x, 0.0, steer_pt.z - global_position.z)
+	if dir.length() < 0.05:
+		if _nav_wp_idx < _nav_waypoints.size() - 1:
+			_nav_wp_idx += 1
+			return
+		stop_movement()
+		return
+
+	var carry_w := inventory.get_total_mass() if inventory != null else 0.0
+	var speed := GameConfig.BASE_GROUND_SPEED * (slime_stats.get_total_move_mult(carry_w) if slime_stats != null else 1.0)
+	speed *= lerpf(1.0, 0.65, _immersion)
+	dir = _apply_local_obstacle_avoidance(dir.normalized(), dist_goal)
+	velocity.x = dir.x * speed
+	velocity.z = dir.z * speed
+	_walk_bob += delta * maxf(speed * 2.4, 3.0)
+
+	# Stuck detection so blocked clicks stop cleanly instead of sliding forever
+	if _horiz_dist(global_position, _last_progress_pos) > 0.08:
+		_last_progress_pos = global_position
+		_stuck_timer = 0.0
+	else:
+		_stuck_timer += delta
+		if _stuck_timer > 0.70:
+			stop_movement()
+
+func _apply_local_obstacle_avoidance(desired_dir: Vector3, dist_to_goal: float) -> Vector3:
+	if dist_to_goal <= 0.55 or not is_inside_tree():
+		return desired_dir
+	var space := get_world_3d().direct_space_state
+	if space == null:
+		return desired_dir
+
+	var probe_len := minf(1.15, dist_to_goal - 0.15)
+	if probe_len <= 0.35:
+		return desired_dir
+
+	var origin := global_position + Vector3(0.0, 0.30, 0.0)
+	var mask := (1 << 1) | (1 << 3)
+	var exclude: Array[RID] = [get_rid()]
+	if _pending_interact_target is CollisionObject3D and is_instance_valid(_pending_interact_target):
+		exclude.append((_pending_interact_target as CollisionObject3D).get_rid())
+
+	var q_fwd := PhysicsRayQueryParameters3D.create(origin, origin + desired_dir * probe_len, mask, exclude)
+	var hit_fwd := space.intersect_ray(q_fwd)
+	if hit_fwd.is_empty():
+		return desired_dir
+
+	# Forward path has a small collider; probe left and right whiskers to smoothly sidestep it
+	for angle_deg in [38.0, 72.0]:
+		var rad := deg_to_rad(angle_deg)
+		var dir_l := desired_dir.rotated(Vector3.UP, rad)
+		var dir_r := desired_dir.rotated(Vector3.UP, -rad)
+		var hit_l := space.intersect_ray(PhysicsRayQueryParameters3D.create(origin, origin + dir_l * probe_len, mask, exclude))
+		var hit_r := space.intersect_ray(PhysicsRayQueryParameters3D.create(origin, origin + dir_r * probe_len, mask, exclude))
+		if hit_l.is_empty() and hit_r.is_empty():
+			# Pick the side closer to the obstacle's tangent / away from hit normal
+			var n: Vector3 = hit_fwd["normal"]
+			n.y = 0.0
+			return dir_l if dir_l.dot(n) >= dir_r.dot(n) else dir_r
+		elif hit_l.is_empty():
+			return dir_l
+		elif hit_r.is_empty():
+			return dir_r
+
+	return desired_dir
+
+func _clear_path_dots() -> void:
+	_path_dot_positions.clear()
+	_path_dot_consumed_idx = 0
+	if _path_dots == null:
+		return
+	_path_dots.visible = false
+	if _path_dots.multimesh != null:
+		_path_dots.multimesh.visible_instance_count = 0
+
+func _get_active_path_points() -> PackedVector3Array:
+	var pts := PackedVector3Array()
+	pts.append(global_position)
+	if _nav_waypoints.size() >= 2 and _nav_wp_idx < _nav_waypoints.size():
+		for i in range(_nav_wp_idx, _nav_waypoints.size()):
+			var wp := _nav_waypoints[i]
+			pts.append(wp)
+	else:
+		pts.append(_move_target_pos)
+	return pts
+
+func _rebuild_path_dots_from_waypoints() -> void:
+	_path_dot_positions.clear()
+	_path_dot_consumed_idx = 0
+	if _path_dots == null or _path_dots.multimesh == null or state != MoveState.MOVING:
+		_clear_path_dots()
+		return
+
+	var pts := _get_active_path_points()
+	if pts.size() < 2:
+		_clear_path_dots()
+		return
+
+	var total_len := 0.0
+	for i in range(pts.size() - 1):
+		total_len += _horiz_dist(pts[i], pts[i + 1])
+
+	if total_len <= PATH_DOT_START_OFFSET + PATH_DOT_END_MARGIN:
+		_clear_path_dots()
+		return
+
+	var next_sample_dist := PATH_DOT_START_OFFSET
+	var max_sample_dist := total_len - PATH_DOT_END_MARGIN
+	var accum := 0.0
+
+	for i in range(pts.size() - 1):
+		var a := pts[i]
+		var b := pts[i + 1]
+		var seg_len := _horiz_dist(a, b)
+		if seg_len <= 0.001:
+			continue
+		while next_sample_dist <= accum + seg_len and next_sample_dist <= max_sample_dist and _path_dot_positions.size() < PATH_DOT_MAX_COUNT:
+			var t := (next_sample_dist - accum) / seg_len
+			var p := a.lerp(b, t)
+			var ground_y := _path_display_height(p)
+			_path_dot_positions.append(Vector3(p.x, ground_y + 0.05, p.z))
+			next_sample_dist += PATH_DOT_SPACING
+		accum += seg_len
+		if _path_dot_positions.size() >= PATH_DOT_MAX_COUNT:
+			break
+
+	_update_visible_path_dots()
+
+func _update_visible_path_dots() -> void:
+	if _path_dots == null or _path_dots.multimesh == null:
+		return
+	if state != MoveState.MOVING or _path_dot_positions.is_empty():
+		_path_dots.visible = false
+		_path_dots.multimesh.visible_instance_count = 0
+		return
+
+	# Consume dots that the player has reached or passed, keeping remaining dots fixed in world space
+	var total := _path_dot_positions.size()
+	while _path_dot_consumed_idx < total:
+		var dot_p := _path_dot_positions[_path_dot_consumed_idx]
+		if _horiz_dist(global_position, dot_p) <= 0.50:
+			_path_dot_consumed_idx += 1
+		elif _path_dot_consumed_idx + 1 < total:
+			var next_p := _path_dot_positions[_path_dot_consumed_idx + 1]
+			var seg := Vector2(next_p.x - dot_p.x, next_p.z - dot_p.z)
+			var to_player := Vector2(global_position.x - dot_p.x, global_position.z - dot_p.z)
+			if seg.length_squared() > 0.001 and to_player.dot(seg) > 0.0 and _horiz_dist(global_position, next_p) < _horiz_dist(global_position, dot_p):
+				_path_dot_consumed_idx += 1
+			else:
+				break
+		else:
+			break
+
+	var mm := _path_dots.multimesh
+	var remaining := total - _path_dot_consumed_idx
+	if remaining <= 0:
+		_path_dots.visible = false
+		mm.visible_instance_count = 0
+		return
+
+	for i in range(remaining):
+		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, _path_dot_positions[_path_dot_consumed_idx + i]))
+	mm.visible_instance_count = remaining
+	_path_dots.visible = true
+
+func _handle_kill_plane() -> void:
+	if slime_stats == null or slime_stats.is_dead:
+		return
+	slime_stats.apply_damage(GameConfig.KILL_PLANE_MASS_PENALTY, true, "坠入深渊")
+	fell_to_kill_plane.emit(GameConfig.KILL_PLANE_MASS_PENALTY)
+	if not slime_stats.is_dead:
+		global_position = _last_safe_pos + Vector3(0, 0.25, 0)
+		position_reset.emit()
+		_reset_water_contact()
+		velocity = Vector3.ZERO
+		state = MoveState.IDLE
+		_ungrounded_time = 0.0
+		_clear_path_dots()
+		_air_peak_y = global_position.y
+
+func _on_mass_changed(_new_m: float, _old_m: float) -> void:
+	_apply_size_from_mass()
+	_update_water_density()
+
+func _apply_size_from_mass() -> void:
+	if _col_shape == null or slime_stats == null:
+		return
+	var sc := slime_stats.get_size_scale()
+	var r := GameConfig.SLIME_BASE_RADIUS * sc
+	var sphere := _col_shape.shape as SphereShape3D
+	if sphere != null:
+		sphere.radius = r
+	_col_shape.position.y = r
+	if _visual_root != null:
+		_visual_root.scale = Vector3.ONE * sc
+
+func _update_jelly_animation(delta: float) -> void:
+	if _visual_root == null:
+		return
+	var base_sc := slime_stats.get_size_scale() if slime_stats != null else 1.0
+	var target_ground_y: float = 0.0
+	if is_on_floor() and state != MoveState.AIRBORNE:
+		target_ground_y = _get_visual_ground_y_offset_at(global_position.x, global_position.z)
+	_visual_ground_y_offset = lerpf(_visual_ground_y_offset, target_ground_y, minf(1.0, delta * 18.0))
+	_visual_root.position = Vector3(0.0, _visual_ground_y_offset, 0.0)
+	_visual_root.scale = Vector3.ONE * base_sc
+
+func _step_posterized_animation(delta: float) -> void:
+	if _body_mesh == null:
+		return
+	_anim_clock += maxf(delta, 0.0)
+	_jelly_squash = move_toward(_jelly_squash, 0.0, delta * 2.2)
+
+	if _attack_anim_active:
+		_attack_anim_time += maxf(delta, 0.0)
+		if _attack_anim_time >= ATTACK_ANIM_DURATION:
+			_attack_anim_active = false
+			_attack_anim_time = 0.0
+			_anim_force_snap = true
+
+	var fps := maxf(anim_posterize_fps, 1.0)
+	var step_idx := int(floor(_anim_clock * fps))
+	if step_idx != _last_anim_step or _anim_force_snap:
+		_last_anim_step = step_idx
+		_anim_force_snap = false
+		var q_time := float(step_idx) / fps
+		_apply_posterized_pose(q_time)
+
+func _apply_posterized_pose(q_time: float) -> void:
+	if _body_mesh == null:
+		return
+
+	var sy := 1.0
+	var sxz := 1.0
+	var tilt_x := 0.0
+	var tilt_z := 0.0
+	var local_offset := Vector3.ZERO
+	var eye_squint_y := 1.0
+
+	var horiz_speed := Vector2(velocity.x, velocity.z).length()
+
+	if _attack_anim_active:
+		var p := clampf(_attack_anim_time / ATTACK_ANIM_DURATION, 0.0, 1.0)
+		if p < 0.35:
+			var t := p / 0.35
+			local_offset.z = lerpf(0.18, 0.36, t)
+			sy = lerpf(1.16, 0.80, t)
+			sxz = lerpf(0.90, 1.18, t)
+			tilt_x = lerpf(0.18, 0.26, t)
+			eye_squint_y = 0.78
+		else:
+			var t := (p - 0.35) / 0.65
+			var rebound := sin(t * PI) * 0.14
+			local_offset.z = lerpf(0.36, 0.0, t)
+			sy = lerpf(0.80, 1.0, t) + rebound
+			sxz = lerpf(1.18, 1.0, t) - rebound * 0.55
+			tilt_x = lerpf(0.26, 0.0, t)
+			eye_squint_y = lerpf(0.82, 1.0, t)
+	elif state == MoveState.CHARGING:
+		var q := clampf(_charge_time / GameConfig.JUMP_CHARGE_MAX, 0.0, 1.0)
+		var wobble := sin(q_time * 14.0) * 0.03 * q
+		sy = 1.0 - q * 0.34 + wobble
+		sxz = 1.0 + q * 0.26 - wobble * 0.55
+		eye_squint_y = lerpf(1.0, 0.74, q)
+	elif state == MoveState.AIRBORNE:
+		var air_stretch := clampf(velocity.y * 0.045, -0.14, 0.24)
+		sy = 1.0 + air_stretch - _jelly_squash * 0.6
+		sxz = 1.0 - air_stretch * 0.52 + _jelly_squash * 0.35
+		tilt_x = clampf(-velocity.y * 0.035, -0.18, 0.18)
+	elif _surface_float:
+		var wave := sin(q_time * 3.1)
+		sy = 1.0 - 0.055 * wave - _jelly_squash
+		sxz = 1.0 + 0.035 * wave + 0.55 * _jelly_squash
+		local_offset.y = 0.045 * wave
+		tilt_z = 0.052 * cos(q_time * 2.4)
+		tilt_x = 0.03 * wave + 0.028 * horiz_speed
+	elif state == MoveState.MOVING or horiz_speed >= 0.08:
+		var w := sin(_walk_bob)
+		var hop := maxf(0.0, w)
+		sy = 1.0 + w * 0.10 - _jelly_squash
+		sxz = 1.0 - w * 0.055 + _jelly_squash * 0.55
+		local_offset.y = hop * 0.055
+		tilt_x = 0.09 + hop * 0.05
+		tilt_z = cos(_walk_bob * 0.5) * 0.055
+	else:
+		# Idle breathing: volume-preserving bun pulse with flat bottom flush at y = 0.0
+		var breath := sin(q_time * idle_breath_speed)
+		sy = 1.0 + breath * idle_breath_amp - _jelly_squash
+		sxz = 1.0 - breath * idle_breath_amp * 0.55 + _jelly_squash * 0.55
+		local_offset = Vector3.ZERO
+		eye_squint_y = 1.0 + breath * 0.06
+
+	sy = clampf(sy, 0.55, 1.45)
+	sxz = clampf(sxz, 0.65, 1.45)
+
+	var body_scale := Vector3(sxz, sy, sxz)
+	var body_rot := Vector3(tilt_x, 0.0, tilt_z)
+	_body_mesh.scale = body_scale
+	_body_mesh.position = local_offset
+	_body_mesh.rotation = body_rot
+
+	if _shadow_caster != null:
+		_shadow_caster.scale = body_scale
+		_shadow_caster.position = local_offset
+		_shadow_caster.rotation = body_rot
+
+	var eye_sy := clampf(eye_squint_y, 0.65, 1.15)
+	if _eye_l != null:
+		_eye_l.position = local_offset + Vector3(EYE_L_BASE_POS.x * sxz, EYE_L_BASE_POS.y * sy, EYE_L_BASE_POS.z * sxz)
+		_eye_l.scale = Vector3(1.0, eye_sy, 1.0)
+	if _eye_r != null:
+		_eye_r.position = local_offset + Vector3(EYE_R_BASE_POS.x * sxz, EYE_R_BASE_POS.y * sy, EYE_R_BASE_POS.z * sxz)
+		_eye_r.scale = Vector3(1.0, eye_sy, 1.0)
+
+func play_attack_anim(target_world_pos: Vector3 = Vector3.ZERO) -> void:
+	if target_world_pos != Vector3.ZERO:
+		var dir := target_world_pos - global_position
+		dir.y = 0.0
+		if dir.length() > 0.01:
+			dir = dir.normalized()
+			if _visual_root != null:
+				_visual_root.rotation.y = atan2(dir.x, dir.z)
+	# Avoid double-restarting on the exact same strike frame if both interaction_controller and game_root invoke it
+	if _attack_anim_active and _attack_anim_time < 0.02:
+		return
+	_attack_anim_active = true
+	_attack_anim_time = 0.0
+	_jelly_squash = 0.0
+	_anim_force_snap = false
+	var fps := maxf(anim_posterize_fps, 1.0)
+	_last_anim_step = int(floor(_anim_clock * fps))
+	_apply_posterized_pose(float(_last_anim_step) / fps)
+
+func play_attack_lunge(target_world_pos: Vector3) -> void:
+	play_attack_anim(target_world_pos)
+
+func _update_charge_arrow_visual() -> void:
+	if _charge_arrow == null or _charge_shaft == null or _charge_head == null:
+		return
+	var q := clampf(
+		(_charge_time - GameConfig.JUMP_CHARGE_MIN) / maxf(GameConfig.JUMP_CHARGE_MAX - GameConfig.JUMP_CHARGE_MIN, 0.01),
+		0.0,
+		1.0
+	)
+	var arrow_len := lerpf(0.6, 2.8, q)
+	_charge_arrow.position.y = _visual_ground_y_offset
+	_charge_arrow.rotation.y = atan2(_aim_dir.x, _aim_dir.z)
+	_charge_shaft.scale = Vector3(1.0, 1.0, arrow_len)
+	_charge_shaft.position = Vector3(0, 0.14, arrow_len * 0.5 + 0.3)
+	_charge_head.position = Vector3(0, 0.14, arrow_len + 0.42)
+	if _charge_core_mat != null:
+		_charge_core_mat.set_shader_parameter("pulse_alpha", lerpf(0.92, 1.0, q))
+	if _charge_glow_mat != null:
+		var glow_pulse := lerpf(0.72, 1.25, q) + sin(_charge_time * 9.0) * 0.10 * q
+		_charge_glow_mat.set_shader_parameter("pulse_alpha", glow_pulse)
+
+func _build_slime_visuals() -> void:
+	_col_shape = CollisionShape3D.new()
+	_col_shape.name = "CollisionShape3D"
+	var sph := SphereShape3D.new()
+	sph.radius = GameConfig.SLIME_BASE_RADIUS
+	_col_shape.shape = sph
+	_col_shape.position = Vector3(0, GameConfig.SLIME_BASE_RADIUS, 0)
+	add_child(_col_shape)
+
+	_visual_root = Node3D.new()
+	_visual_root.name = "VisualRoot"
+	add_child(_visual_root)
+
+	_body_mesh = MeshInstance3D.new()
+	_body_mesh.name = "BodyMesh"
+	_visual_root.add_child(_body_mesh)
+
+	_shadow_caster = MeshInstance3D.new()
+	_shadow_caster.name = "ShadowCaster"
+	_shadow_caster.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	_visual_root.add_child(_shadow_caster)
+
+	var eye_mat := StandardMaterial3D.new()
+	eye_mat.albedo_color = Color(0.06, 0.10, 0.12, 1.0)
+	eye_mat.roughness = 0.25
+	for side_cfg in [["EyeL", -0.145], ["EyeR", 0.145]]:
+		var eye := MeshInstance3D.new()
+		eye.name = String(side_cfg[0])
+		var em := SphereMesh.new()
+		em.radius = 0.058
+		em.height = 0.116
+		eye.mesh = em
+		eye.position = Vector3(float(side_cfg[1]), 0.35, 0.392)
+		eye.material_override = eye_mat
+		_visual_root.add_child(eye)
+
+	_apply_bun_shape_and_toon_visuals()
+
+	_move_marker = MeshInstance3D.new()
+	_move_marker.name = "MoveMarker"
+	_move_marker.visible = false
+	_move_marker.top_level = true
+	_move_marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_move_marker)
+
+func _apply_bun_shape_and_toon_visuals() -> void:
+	if _visual_root == null:
+		return
+	var bun_mesh := build_slime_bun_mesh(GameConfig.SLIME_BASE_RADIUS)
+	if _body_mesh != null:
+		_body_mesh.mesh = bun_mesh
+		_body_mesh.position = Vector3.ZERO
+		if _body_mesh.material_override is ShaderMaterial and ((_body_mesh.material_override as ShaderMaterial).shader != null) and (_body_mesh.material_override as ShaderMaterial).shader.resource_path.ends_with("slime_toon.gdshader"):
+			_body_material = (_body_mesh.material_override as ShaderMaterial).duplicate() as ShaderMaterial
+		else:
+			_body_material = _create_slime_toon_material()
+		_body_mesh.material_override = _body_material
+
+	if _shadow_caster != null:
+		_shadow_caster.mesh = build_slime_bun_mesh(GameConfig.SLIME_BASE_RADIUS * 0.95, 20, 6, 10)
+		_shadow_caster.position = Vector3.ZERO
+		_shadow_caster.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+
+	# Keep eyes snugly nestled on the front face of the plump bun silhouette
+	_eye_l = _visual_root.get_node_or_null("EyeL") as MeshInstance3D
+	if _eye_l != null:
+		_eye_l.position = EYE_L_BASE_POS
+	_eye_r = _visual_root.get_node_or_null("EyeR") as MeshInstance3D
+	if _eye_r != null:
+		_eye_r.position = EYE_R_BASE_POS
+
+func set_slime_base_color(col: Color) -> void:
+	if _body_material != null:
+		_body_material.set_shader_parameter("base_color", col)
+
+static func _create_slime_toon_material() -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/slime_toon.gdshader") as Shader
+	mat.set_shader_parameter("base_color", Color(0.28, 0.88, 0.62, 1.0))
+	mat.set_shader_parameter("shadow_tint", Color(0.14, 0.50, 0.58, 1.0))
+	mat.set_shader_parameter("shadow_hue_shift", 0.58)
+	mat.set_shader_parameter("terminator", 0.08)
+	mat.set_shader_parameter("softness", 0.032)
+	mat.set_shader_parameter("top_gradient_tint", Color(0.58, 1.0, 0.74, 1.0))
+	mat.set_shader_parameter("bottom_gradient_tint", Color(0.16, 0.68, 0.52, 1.0))
+	mat.set_shader_parameter("ground_bounce_color", Color(0.56, 0.86, 0.34, 1.0))
+	mat.set_shader_parameter("ground_bounce_strength", 0.36)
+	mat.set_shader_parameter("sky_tint", Color(0.76, 0.96, 1.0, 1.0))
+	mat.set_shader_parameter("rim_color", Color(0.84, 1.0, 0.90, 1.0))
+	mat.set_shader_parameter("rim_strength", 0.42)
+	mat.set_shader_parameter("spec_strength", 0.72)
+	return mat
+
+# Procedural gravity-settled steamed-bun / dome ArrayMesh ("馒头形"):
+# - Flattened, softly-rounded resting bottom sitting flush on y = 0.0
+# - Plump wider lower-middle belly pulled gently outward by gravity
+# - Smoothly curved, slightly narrower rounded dome top
+# - Clean smooth outward normals & UV.y running 0.0 (bottom) -> 1.0 (crown)
+static func build_slime_bun_mesh(base_radius: float = GameConfig.SLIME_BASE_RADIUS, radial_segs: int = 28, bot_rings: int = 8, top_rings: int = 12) -> ArrayMesh:
+	var r_max: float = base_radius * 1.14
+	var total_h: float = base_radius * BUN_HEIGHT_PER_RADIUS
+	var h_bot: float = total_h * 0.28
+	var h_top: float = total_h - h_bot
+	var bot_exp: float = 2.0 / 3.4
+
+	# Build 2D revolved profile points (r, y) from bottom center (0, 0) to top apex (0, total_h)
+	var prof_r: PackedFloat32Array = PackedFloat32Array()
+	var prof_y: PackedFloat32Array = PackedFloat32Array()
+
+	for i in range(bot_rings):
+		var t: float = float(i) / float(bot_rings)
+		var phi: float = lerpf(-PI * 0.5, 0.0, t)
+		var c: float = maxf(cos(phi), 0.0)
+		var s: float = maxf(-sin(phi), 0.0)
+		prof_r.append(r_max * pow(c, bot_exp) if i > 0 else 0.0)
+		prof_y.append(h_bot * (1.0 - pow(s, bot_exp)) if i > 0 else 0.0)
+
+	for i in range(top_rings + 1):
+		var t: float = float(i) / float(top_rings)
+		var phi: float = lerpf(0.0, PI * 0.5, t)
+		var c: float = maxf(cos(phi), 0.0)
+		var s: float = sin(phi)
+		var r_val: float = r_max * c * (1.0 - 0.14 * s * s) if i < top_rings else 0.0
+		var y_val: float = h_bot + h_top * s if i < top_rings else total_h
+		prof_r.append(r_val)
+		prof_y.append(y_val)
+
+	var ring_count: int = prof_r.size()
+	var prof_nr: PackedFloat32Array = PackedFloat32Array()
+	var prof_ny: PackedFloat32Array = PackedFloat32Array()
+	prof_nr.resize(ring_count)
+	prof_ny.resize(ring_count)
+
+	for i in range(ring_count):
+		if i == 0:
+			prof_nr[i] = 0.0
+			prof_ny[i] = -1.0
+		elif i == ring_count - 1:
+			prof_nr[i] = 0.0
+			prof_ny[i] = 1.0
+		else:
+			var dr: float = prof_r[i + 1] - prof_r[i - 1]
+			var dy: float = prof_y[i + 1] - prof_y[i - 1]
+			var n2 := Vector2(dy, -dr).normalized()
+			prof_nr[i] = n2.x
+			prof_ny[i] = n2.y
+
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var indices := PackedInt32Array()
+
+	var stride: int = radial_segs + 1
+	for i in range(ring_count):
+		var r_val: float = prof_r[i]
+		var y_val: float = prof_y[i]
+		var nr: float = prof_nr[i]
+		var ny: float = prof_ny[i]
+		var v_coord: float = clampf(y_val / maxf(total_h, 0.0001), 0.0, 1.0)
+		for s in range(stride):
+			var u_coord: float = float(s) / float(radial_segs)
+			var ang: float = u_coord * TAU
+			var ca: float = cos(ang)
+			var sa: float = sin(ang)
+			verts.append(Vector3(r_val * ca, y_val, r_val * sa))
+			norms.append(Vector3(nr * ca, ny, nr * sa).normalized())
+			uvs.append(Vector2(u_coord, v_coord))
+
+	for i in range(ring_count - 1):
+		var row0: int = i * stride
+		var row1: int = (i + 1) * stride
+		for s in range(radial_segs):
+			var i00: int = row0 + s
+			var i01: int = row0 + s + 1
+			var i10: int = row1 + s
+			var i11: int = row1 + s + 1
+			if i > 0:
+				indices.append(i00)
+				indices.append(i01)
+				indices.append(i11)
+			if i < ring_count - 2:
+				indices.append(i00)
+				indices.append(i11)
+				indices.append(i10)
+
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = indices
+
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+func _build_charge_arrow() -> void:
+	_charge_arrow = Node3D.new()
+	_charge_arrow.name = "ChargeArrow"
+	_charge_arrow.visible = false
+	_charge_shaft = MeshInstance3D.new()
+	_charge_shaft.name = "Shaft"
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.18, 0.06, 1.0)
+	_charge_shaft.mesh = bm
+	_charge_shaft.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_charge_arrow.add_child(_charge_shaft)
+	_charge_head = MeshInstance3D.new()
+	_charge_head.name = "Head"
+	var pm := PrismMesh.new()
+	pm.size = Vector3(0.42, 0.42, 0.08)
+	_charge_head.mesh = pm
+	_charge_head.rotation_degrees = Vector3(90, 0, 0)
+	_charge_head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_charge_arrow.add_child(_charge_head)
+	add_child(_charge_arrow)
+
+func _build_nav_agent() -> void:
+	nav_agent = NavigationAgent3D.new()
+	nav_agent.name = "NavigationAgent3D"
+	nav_agent.path_desired_distance = 0.3
+	nav_agent.target_desired_distance = 0.3
+	nav_agent.path_max_distance = 1.5
+	add_child(nav_agent)
+
+func _horiz_dist(a: Vector3, b: Vector3) -> float:
+	return Vector2(a.x - b.x, a.z - b.z).length()

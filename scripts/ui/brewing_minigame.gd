@@ -1,0 +1,1461 @@
+class_name BrewingMinigame
+extends Control
+
+const _UIPanelStyle = preload("res://scripts/ui/ui_panel_style.gd")
+const _InventoryGridWidget = preload("res://scripts/ui/inventory_grid_widget.gd")
+
+const POUND_MIN_VEL_Y: float = 210.0
+const POUND_COOLDOWN_SEC: float = 0.22
+const POUND_VEL_SCALE: float = 0.022
+const POUND_MIN_CHUNK: float = 10.0
+const POUND_MAX_CHUNK: float = 22.0
+const HORIZ_GRIND_PX_SCALE: float = 0.011
+const HORIZ_GRIND_MAX_RATE: float = 13.0 # Progress/sec cap so rapid horizontal grinding never outpaces pounding
+
+signal craft_completed(recipe_id: String, yield_count: int, output_id: String)
+signal repair_requested()
+signal mortar_sfx(kind: String)
+signal status_message(msg: String)
+signal drop_requested(stack_index: int, count: int)
+signal closed()
+
+var inventory: Inventory
+var persistent_base: PersistentBase
+var warp_controller: WarpController = null
+
+# Mode: "station" (ship alchemy table) or "portable" (wooden bowl / stone mortar)
+var _mode: String = "station"
+var _mortar_tool: ItemInstance = null
+var _station_bowl_contents: Dictionary = {} # { item_id: float_units } for station or non-container mortar
+
+# UI nodes
+var _main_frame: PanelContainer
+var _inv_grid_widget: Control
+var _title_lbl: Label
+var _mode_info_lbl: Label
+var _recipe_list: VBoxContainer
+var _alchemy_box: VBoxContainer
+var _recipe_title_lbl: Label
+var _recipe_desc_lbl: Label
+var _bowl_status_lbl: Label
+var _progress_bar: ProgressBar
+var _status_lbl: Label
+var _start_btn: Button
+var _stop_btn: Button
+var _store_box: HBoxContainer
+var _container_opt: OptionButton
+var _store_btn: Button
+var _take_solid_btn: Button
+var _empty_bowl_btn: Button
+var _repair_btn: Button
+var _overflow_lbl: Label
+
+# 3D-in-2D SubViewport Stage
+var _stage_holder: Control
+var _vp_container: SubViewportContainer
+var _viewport: SubViewport
+var _scene_root: Node3D
+var _camera: Camera3D
+var _bowl_mat: ShaderMaterial
+var _bowl_front_mat: ShaderMaterial
+var _liquid_mesh: MeshInstance3D
+var _liquid_mat: ShaderMaterial
+var _pestle_node: Node3D
+var _ingredients_parent: Node3D
+var _fx_parent: Node3D
+
+# Active grinding state
+var _selected_recipe: Dictionary = {}
+var _active_recipe: Dictionary = {}
+var _mystery_mode: bool = false
+var _active_recipe_is_locked: bool = false
+var _active_inputs: Array[ItemInstance] = []
+var _is_grinding: bool = false
+var _progress: float = 0.0 # 0..100
+var _produced_this_batch: float = 0.0
+var _overflow_this_batch: float = 0.0
+var _pestle_pos_3d: Vector3 = Vector3(0.0, 1.55, 0.0)
+var _pestle_target_3d: Vector3 = Vector3(0.0, 1.55, 0.0)
+var _pestle_grabbed: bool = false
+var _prev_mouse_pos: Vector2 = Vector2.ZERO
+var _pound_cooldown: float = 0.0
+var _grind_sfx_cd: float = 0.0
+var _grind_agitate_cd: float = 0.0
+var _horiz_gain_budget: float = 3.5
+var _impact_flash: float = 0.0
+var _overflow_flash: float = 0.0
+var _ingredient_bodies: Array[RigidBody3D] = []
+var _fx_particles: Array[Dictionary] = [] # { "node": MeshInstance3D, "vel": Vector3, "life": float }
+var _container_refs: Array[ItemInstance] = []
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	visible = false
+	_build_ui()
+
+func setup(p_inv: Inventory, p_base: PersistentBase, p_warp: WarpController = null) -> void:
+	inventory = p_inv
+	persistent_base = p_base
+	warp_controller = p_warp
+	if inventory != null and not inventory.inventory_changed.is_connected(_on_inventory_changed):
+		inventory.inventory_changed.connect(_on_inventory_changed)
+	if _inv_grid_widget != null and inventory != null:
+		_inv_grid_widget.setup(inventory, warp_controller)
+
+func _on_inventory_changed() -> void:
+	if _inv_grid_widget != null:
+		_inv_grid_widget.refresh()
+
+func open_panel() -> void:
+	open_station_panel()
+
+func open_station_panel() -> void:
+	_mode = "station"
+	_mortar_tool = null
+	_open_common()
+
+func open_portable_panel(tool_inst: ItemInstance) -> void:
+	if tool_inst == null:
+		return
+	_mode = "portable"
+	_mortar_tool = tool_inst
+	_open_common()
+
+func _open_common() -> void:
+	if _is_grinding or not _active_inputs.is_empty():
+		_stop_and_return_active_inputs(true)
+	_is_grinding = false
+	_pestle_grabbed = false
+	_mystery_mode = false
+	_active_recipe = {}
+	_active_recipe_is_locked = false
+	_progress = 0.0
+	_produced_this_batch = 0.0
+	_overflow_this_batch = 0.0
+	_impact_flash = 0.0
+	_overflow_flash = 0.0
+	_clear_3d_ingredients()
+	var recipes := RecipeUnlockManager.get_unlocked_mortar_recipes()
+	if (_selected_recipe.is_empty() or not RecipeUnlockManager.is_unlocked(String(_selected_recipe.get("id", "")))) and not recipes.is_empty():
+		_selected_recipe = recipes[0]
+	elif recipes.is_empty():
+		_selected_recipe = {}
+	_rebuild_recipe_list()
+	_refresh_ui()
+	if _inv_grid_widget != null:
+		_inv_grid_widget.refresh()
+	_reset_pestle_pos()
+	visible = true
+
+func _reset_pestle_pos() -> void:
+	_pestle_pos_3d = Vector3(0.0, 1.55, 0.0)
+	_pestle_target_3d = _pestle_pos_3d
+	if _pestle_node != null:
+		_pestle_node.position = _pestle_pos_3d
+		_pestle_node.rotation = Vector3(0.0, 0.0, -0.18)
+
+func close_panel() -> void:
+	if _is_grinding or not _active_inputs.is_empty():
+		_stop_and_return_active_inputs(false)
+	_is_grinding = false
+	_pestle_grabbed = false
+	_mystery_mode = false
+	_active_recipe = {}
+	_active_recipe_is_locked = false
+	_clear_3d_ingredients()
+	visible = false
+
+func force_interrupt() -> void:
+	close_panel()
+
+func _is_dual_container_tool() -> bool:
+	if _mode != "portable" or _mortar_tool == null:
+		return false
+	var def := _mortar_tool.get_def()
+	return def != null and def.is_container
+
+func _get_active_efficiency() -> float:
+	if _mode == "portable" and _mortar_tool != null:
+		var def := _mortar_tool.get_def()
+		if def != null:
+			return maxf(0.10, def.mortar_efficiency)
+	return 1.0
+
+func _get_active_bowl_contents() -> Dictionary:
+	if _is_dual_container_tool():
+		return _mortar_tool.contents
+	return _station_bowl_contents
+
+func _get_active_bowl_capacity() -> float:
+	if _is_dual_container_tool():
+		return _mortar_tool.get_container_capacity()
+	return 8.0
+
+func _get_bowl_total_units() -> float:
+	var total := 0.0
+	for v in _get_active_bowl_contents().values():
+		total += float(v)
+	return total
+
+func _process(delta: float) -> void:
+	if not visible:
+		return
+	if _pound_cooldown > 0.0:
+		_pound_cooldown = maxf(0.0, _pound_cooldown - delta)
+	if _grind_sfx_cd > 0.0:
+		_grind_sfx_cd = maxf(0.0, _grind_sfx_cd - delta)
+	if _grind_agitate_cd > 0.0:
+		_grind_agitate_cd = maxf(0.0, _grind_agitate_cd - delta)
+	_horiz_gain_budget = minf(3.5, _horiz_gain_budget + HORIZ_GRIND_MAX_RATE * delta)
+	if _impact_flash > 0.0:
+		_impact_flash = maxf(0.0, _impact_flash - delta * 3.0)
+	if _overflow_flash > 0.0:
+		_overflow_flash = maxf(0.0, _overflow_flash - delta * 1.4)
+		if _overflow_lbl != null:
+			_overflow_lbl.visible = _overflow_flash > 0.05
+			_overflow_lbl.modulate.a = clampf(_overflow_flash, 0.0, 1.0)
+	elif _overflow_lbl != null and _overflow_lbl.visible:
+		_overflow_lbl.visible = false
+
+	# Smoothly drive 3D pestle toward target
+	if _pestle_node != null:
+		var prev_x := _pestle_pos_3d.x
+		_pestle_pos_3d = _pestle_pos_3d.lerp(_pestle_target_3d, minf(1.0, delta * 26.0))
+		_pestle_node.position = _pestle_pos_3d
+		var tilt_z := clampf((_pestle_pos_3d.x - prev_x) * -6.0 - 0.14, -0.55, 0.45)
+		_pestle_node.rotation = Vector3(0.0, 0.0, lerpf(_pestle_node.rotation.z, tilt_z, minf(1.0, delta * 16.0)))
+
+	# Keep 3D ingredients firmly inside bowl & scale down as grinding progresses
+	var rem_scale := clampf(1.0 - (_progress / 100.0) * 0.72, 0.25, 1.0)
+	for rb in _ingredient_bodies:
+		if not is_instance_valid(rb):
+			continue
+		# Clamp linear velocity so ingredients never launch out of the mortar
+		var lv := rb.linear_velocity
+		lv.x = clampf(lv.x, -1.75, 1.75)
+		lv.y = clampf(lv.y, -5.5, 2.0)
+		lv.z = 0.0
+		if rb.position.y > 1.02 and lv.y > 0.0:
+			lv.y *= 0.25
+		if absf(rb.position.x) > 0.84:
+			rb.position.x = clampf(rb.position.x, -0.84, 0.84)
+			lv.x *= -0.2
+		rb.linear_velocity = lv
+		if rb.position.y < -0.5 or rb.position.y > 2.65 or Vector2(rb.position.x, rb.position.z).length() > 1.15:
+			rb.position = Vector3(randf_range(-0.35, 0.35), 0.58, 0.0)
+			rb.linear_velocity = Vector3.ZERO
+		var vis := rb.get_node_or_null("Visual") as Node3D
+		if vis != null:
+			vis.scale = vis.scale.lerp(Vector3.ONE * 1.35 * rem_scale, minf(1.0, delta * 8.0))
+
+	# Update 3D splash / overflow particles with gravity
+	for i in range(_fx_particles.size() - 1, -1, -1):
+		var p := _fx_particles[i]
+		var n: Node3D = p["node"]
+		var vel: Vector3 = p["vel"]
+		vel.y -= 9.5 * delta
+		p["vel"] = vel
+		p["life"] = float(p["life"]) - delta
+		if is_instance_valid(n):
+			n.position += vel * delta
+		if float(p["life"]) <= 0.0:
+			if is_instance_valid(n):
+				n.queue_free()
+			_fx_particles.remove_at(i)
+
+func _build_ui() -> void:
+	var dim := ColorRect.new()
+	dim.color = Color(0.03, 0.04, 0.07, 0.86)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(dim)
+
+	var frame := PanelContainer.new()
+	_main_frame = frame
+	frame.anchor_left = 0.03
+	frame.anchor_top = 0.03
+	frame.anchor_right = 0.97
+	frame.anchor_bottom = 0.97
+	_UIPanelStyle.apply_pixel_theme_overrides(self)
+	_UIPanelStyle.apply_chamfer_panel(frame, 5, 4, Color(0.08, 0.10, 0.14, 0.94), Color(1.0, 1.0, 1.0, 0.96), 0.0, 0.0)
+	add_child(frame)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 18)
+	margin.add_theme_constant_override("margin_right", 18)
+	margin.add_theme_constant_override("margin_top", 14)
+	margin.add_theme_constant_override("margin_bottom", 14)
+	frame.add_child(margin)
+
+	var root_v := VBoxContainer.new()
+	root_v.add_theme_constant_override("separation", 10)
+	margin.add_child(root_v)
+
+	# Header
+	var header := HBoxContainer.new()
+	root_v.add_child(header)
+
+	_title_lbl = Label.new()
+	_title_lbl.text = "捣药与炼药"
+	_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_title_lbl.add_theme_font_size_override("font_size", 32)
+	header.add_child(_title_lbl)
+
+	_repair_btn = Button.new()
+	_repair_btn.text = "修理炼药台 (+30耐久)"
+	_repair_btn.custom_minimum_size = Vector2(240, 46)
+	_repair_btn.add_theme_font_size_override("font_size", 21)
+	_repair_btn.pressed.connect(func(): repair_requested.emit())
+	header.add_child(_repair_btn)
+
+	var close_btn := Button.new()
+	close_btn.text = "关闭 (Esc)"
+	close_btn.custom_minimum_size = Vector2(150, 46)
+	close_btn.add_theme_font_size_override("font_size", 21)
+	close_btn.pressed.connect(func():
+		close_panel()
+		closed.emit()
+	)
+	header.add_child(close_btn)
+
+	_mode_info_lbl = Label.new()
+	_mode_info_lbl.add_theme_font_size_override("font_size", 20)
+	_mode_info_lbl.add_theme_color_override("font_color", Color(0.84, 0.92, 1.0))
+	root_v.add_child(_mode_info_lbl)
+
+	root_v.add_child(HSeparator.new())
+
+	# Split body: narrow inventory strip + recipes + 3D mortar viewport
+	var body := HBoxContainer.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 14)
+	root_v.add_child(body)
+
+	var inv_strip_panel := PanelContainer.new()
+	inv_strip_panel.custom_minimum_size = Vector2(104, 0)
+	inv_strip_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_UIPanelStyle.apply_chamfer_panel(inv_strip_panel, 4, 4, Color(0.09, 0.11, 0.16, 0.92), Color(1.0, 1.0, 1.0, 0.90), 10.0, 10.0)
+	body.add_child(inv_strip_panel)
+
+	var inv_strip_v := VBoxContainer.new()
+	inv_strip_v.add_theme_constant_override("separation", 6)
+	inv_strip_panel.add_child(inv_strip_v)
+
+	var inv_strip_lbl := Label.new()
+	inv_strip_lbl.text = "背包"
+	inv_strip_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	inv_strip_lbl.add_theme_font_size_override("font_size", 20)
+	inv_strip_v.add_child(inv_strip_lbl)
+
+	_inv_grid_widget = _InventoryGridWidget.new()
+	_inv_grid_widget.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_inv_grid_widget.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_inv_grid_widget.configure(1, 68, _main_frame, false)
+	_inv_grid_widget.item_dragged_outside.connect(func(stack_index: int, count: int):
+		drop_requested.emit(stack_index, count)
+	)
+	_inv_grid_widget.item_dropped_at.connect(_on_grid_item_dropped_at)
+	inv_strip_v.add_child(_inv_grid_widget)
+	if inventory != null:
+		_inv_grid_widget.setup(inventory, warp_controller)
+
+	var left_panel := PanelContainer.new()
+	left_panel.custom_minimum_size = Vector2(360, 0)
+	_UIPanelStyle.apply_chamfer_panel(left_panel, 4, 4, Color(0.09, 0.11, 0.16, 0.92), Color(1.0, 1.0, 1.0, 0.90), 16.0, 14.0)
+	body.add_child(left_panel)
+
+	var left_v := VBoxContainer.new()
+	left_v.add_theme_constant_override("separation", 10)
+	left_panel.add_child(left_v)
+
+	var lt := Label.new()
+	lt.text = "捣药配方"
+	lt.add_theme_font_size_override("font_size", 24)
+	left_v.add_child(lt)
+
+	_recipe_list = VBoxContainer.new()
+	_recipe_list.add_theme_constant_override("separation", 8)
+	left_v.add_child(_recipe_list)
+
+	left_v.add_child(HSeparator.new())
+
+	_alchemy_box = VBoxContainer.new()
+	_alchemy_box.add_theme_constant_override("separation", 8)
+	left_v.add_child(_alchemy_box)
+
+	# Right workspace
+	var right_v := VBoxContainer.new()
+	right_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right_v.add_theme_constant_override("separation", 10)
+	body.add_child(right_v)
+
+	_recipe_title_lbl = Label.new()
+	_recipe_title_lbl.add_theme_font_size_override("font_size", 25)
+	right_v.add_child(_recipe_title_lbl)
+
+	_recipe_desc_lbl = Label.new()
+	_recipe_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
+	_recipe_desc_lbl.add_theme_font_size_override("font_size", 20)
+	right_v.add_child(_recipe_desc_lbl)
+
+	_bowl_status_lbl = Label.new()
+	_bowl_status_lbl.add_theme_font_size_override("font_size", 20)
+	_bowl_status_lbl.add_theme_color_override("font_color", Color(0.55, 0.96, 0.85))
+	right_v.add_child(_bowl_status_lbl)
+
+	# 3D-in-2D SubViewport Stage (Kingdom: Two Crowns pixelated 3D-on-2D-plane vessel!)
+	_stage_holder = Control.new()
+	_stage_holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_stage_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right_v.add_child(_stage_holder)
+
+	var stage_bg := ColorRect.new()
+	stage_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	stage_bg.color = Color(0.08, 0.10, 0.14)
+	stage_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stage_holder.add_child(stage_bg)
+
+	_vp_container = SubViewportContainer.new()
+	_vp_container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_vp_container.stretch = true
+	_vp_container.stretch_shrink = 7
+	_vp_container.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	var pix_shader := load("res://shaders/pixelate_3d_ui.gdshader") as Shader
+	if pix_shader != null:
+		var smat := ShaderMaterial.new()
+		smat.shader = pix_shader
+		smat.set_shader_parameter("color_steps", 12.0)
+		smat.set_shader_parameter("enable_outline", true)
+		_vp_container.material = smat
+	_vp_container.mouse_filter = Control.MOUSE_FILTER_STOP
+	_vp_container.gui_input.connect(_on_viewport_input)
+	_stage_holder.add_child(_vp_container)
+
+	_viewport = SubViewport.new()
+	_viewport.own_world_3d = true
+	_viewport.transparent_bg = true
+	_viewport.handle_input_locally = false
+	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_viewport.msaa_3d = Viewport.MSAA_DISABLED
+	_vp_container.add_child(_viewport)
+
+	_build_3d_mortar_stage()
+
+	_overflow_lbl = Label.new()
+	_overflow_lbl.text = "容器已满 · 溢出损失！"
+	_overflow_lbl.anchor_left = 0.0
+	_overflow_lbl.anchor_right = 1.0
+	_overflow_lbl.anchor_top = 0.0
+	_overflow_lbl.offset_top = 12
+	_overflow_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_overflow_lbl.add_theme_font_size_override("font_size", 26)
+	_overflow_lbl.add_theme_color_override("font_color", Color(1.0, 0.35, 0.30))
+	_overflow_lbl.visible = false
+	_overflow_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stage_holder.add_child(_overflow_lbl)
+
+	# Progress bar row
+	var prog_row := HBoxContainer.new()
+	prog_row.add_theme_constant_override("separation", 12)
+	right_v.add_child(prog_row)
+
+	var pl := Label.new()
+	pl.text = "捣药进度："
+	pl.add_theme_font_size_override("font_size", 21)
+	prog_row.add_child(pl)
+
+	_progress_bar = ProgressBar.new()
+	_progress_bar.min_value = 0.0
+	_progress_bar.max_value = 100.0
+	_progress_bar.custom_minimum_size = Vector2(0, 36)
+	_progress_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	prog_row.add_child(_progress_bar)
+
+	_start_btn = Button.new()
+	_start_btn.text = "投入原料 · 开始捣药"
+	_start_btn.custom_minimum_size = Vector2(246, 46)
+	_start_btn.add_theme_font_size_override("font_size", 21)
+	_start_btn.pressed.connect(_on_start_grinding)
+	prog_row.add_child(_start_btn)
+
+	_stop_btn = Button.new()
+	_stop_btn.text = "停止并取出余料"
+	_stop_btn.custom_minimum_size = Vector2(180, 46)
+	_stop_btn.add_theme_font_size_override("font_size", 20)
+	_stop_btn.disabled = true
+	_stop_btn.pressed.connect(func(): _stop_and_return_active_inputs(false))
+	prog_row.add_child(_stop_btn)
+
+	# Container storage row
+	_store_box = HBoxContainer.new()
+	_store_box.add_theme_constant_override("separation", 10)
+	right_v.add_child(_store_box)
+
+	var sl := Label.new()
+	sl.text = "装入容器："
+	sl.add_theme_font_size_override("font_size", 20)
+	_store_box.add_child(sl)
+
+	_container_opt = OptionButton.new()
+	_container_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_container_opt.custom_minimum_size = Vector2(220, 44)
+	_container_opt.add_theme_font_size_override("font_size", 20)
+	_store_box.add_child(_container_opt)
+
+	_store_btn = Button.new()
+	_store_btn.text = "倒入选中容器"
+	_store_btn.custom_minimum_size = Vector2(168, 44)
+	_store_btn.add_theme_font_size_override("font_size", 20)
+	_store_btn.pressed.connect(_on_store_into_container)
+	_store_box.add_child(_store_btn)
+
+	_take_solid_btn = Button.new()
+	_take_solid_btn.text = "收起燃料"
+	_take_solid_btn.custom_minimum_size = Vector2(126, 44)
+	_take_solid_btn.add_theme_font_size_override("font_size", 20)
+	_take_solid_btn.pressed.connect(_on_take_solid_fuel)
+	_store_box.add_child(_take_solid_btn)
+
+	_empty_bowl_btn = Button.new()
+	_empty_bowl_btn.text = "倒空碗内"
+	_empty_bowl_btn.custom_minimum_size = Vector2(120, 44)
+	_empty_bowl_btn.add_theme_font_size_override("font_size", 20)
+	_empty_bowl_btn.pressed.connect(_on_empty_bowl)
+	_store_box.add_child(_empty_bowl_btn)
+
+	_status_lbl = Label.new()
+	_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
+	_status_lbl.add_theme_font_size_override("font_size", 20)
+	_status_lbl.add_theme_color_override("font_color", Color(0.95, 0.88, 0.50))
+	right_v.add_child(_status_lbl)
+
+func _build_3d_mortar_stage() -> void:
+	_scene_root = Node3D.new()
+	_viewport.add_child(_scene_root)
+
+	var wenv := WorldEnvironment.new()
+	var env := Environment.new()
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.68, 0.74, 0.82)
+	env.ambient_light_energy = 0.95
+	wenv.environment = env
+	_scene_root.add_child(wenv)
+
+	var light := DirectionalLight3D.new()
+	light.rotation_degrees = Vector3(-35.0, 22.0, 0.0)
+	light.light_energy = 1.15
+	light.shadow_enabled = true
+	_scene_root.add_child(light)
+
+	# Pure Orthographic 2D-plane camera (Kingdom: Two Crowns 3D-projected-to-2D look!)
+	_camera = Camera3D.new()
+	_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	_camera.size = 3.1
+	_camera.position = Vector3(0.0, 0.98, 6.0)
+	_camera.rotation = Vector3.ZERO
+	_scene_root.add_child(_camera)
+
+	# Flat 2D-plane table strip at bottom (binary 2-tone cel shaded)
+	var table_mat := ItemMeshBuilder.make_toon_material(Color(0.24, 0.18, 0.14), Color.BLACK, 0.0, 0.08, 0.08)
+	_add_static_box(_scene_root, Vector3(0.0, -0.22, -0.35), Vector3(7.5, 0.44, 0.8), table_mat)
+
+	# 2D-cutaway U-shaped 3D Mortar Bowl (objects sit on z=0 plane inside!)
+	_bowl_mat = ItemMeshBuilder.make_toon_material(Color(0.38, 0.44, 0.52), Color.BLACK, 0.0, 0.22, 0.18)
+	_bowl_front_mat = ItemMeshBuilder.make_toon_material(Color(0.22, 0.26, 0.34), Color.BLACK, 0.0, 0.10, 0.10)
+
+	# Bowl back interior plate (behind z = -0.32 so 3D objects pop cleanly in front)
+	var back_mi := MeshInstance3D.new()
+	var back_m := BoxMesh.new(); back_m.size = Vector3(2.20, 1.02, 0.10)
+	back_mi.mesh = back_m
+	back_mi.position = Vector3(0.0, 0.56, -0.36)
+	back_mi.material_override = _bowl_front_mat
+	_scene_root.add_child(back_mi)
+
+	# Bowl bottom floor & angled left/right containment walls on z=0 physics plane
+	_add_static_box(_scene_root, Vector3(0.0, 0.08, 0.0), Vector3(2.10, 0.18, 0.80), _bowl_mat)
+	var left_wall := StaticBody3D.new()
+	left_wall.position = Vector3(-1.12, 0.58, 0.0)
+	left_wall.rotation = Vector3(0.0, 0.0, 0.18)
+	var lcol := CollisionShape3D.new(); var lbs := BoxShape3D.new(); lbs.size = Vector3(0.20, 1.08, 0.80); lcol.shape = lbs
+	left_wall.add_child(lcol)
+	var lmi := MeshInstance3D.new(); var lbm := BoxMesh.new(); lbm.size = Vector3(0.20, 1.08, 0.65); lmi.mesh = lbm; lmi.material_override = _bowl_mat
+	left_wall.add_child(lmi)
+	_scene_root.add_child(left_wall)
+
+	var right_wall := StaticBody3D.new()
+	right_wall.position = Vector3(1.12, 0.58, 0.0)
+	right_wall.rotation = Vector3(0.0, 0.0, -0.18)
+	var rcol := CollisionShape3D.new(); var rbs := BoxShape3D.new(); rbs.size = Vector3(0.20, 1.08, 0.80); rcol.shape = rbs
+	right_wall.add_child(rcol)
+	var rmi := MeshInstance3D.new(); var rbm := BoxMesh.new(); rbm.size = Vector3(0.20, 1.08, 0.65); rmi.mesh = rbm; rmi.material_override = _bowl_mat
+	right_wall.add_child(rmi)
+	_scene_root.add_child(right_wall)
+
+	# Rising 2D-plane liquid fill inside the bowl (behind ingredients at z = -0.18)
+	_liquid_mesh = MeshInstance3D.new()
+	_liquid_mesh.mesh = _build_trapezoid_liquid_mesh(0.92, 0.96, 0.20, 0.24)
+	_liquid_mat = ItemMeshBuilder.make_toon_alpha_material(Color(0.2, 0.9, 0.7, 0.86), Color(0.1, 0.4, 0.3), 0.35, 0.45, 0.28)
+	_liquid_mesh.material_override = _liquid_mat
+	_liquid_mesh.visible = false
+	_scene_root.add_child(_liquid_mesh)
+
+	# 3D Pestle (moves strictly in the 2D z=0 plane!) with 2-tone cel shading
+	_pestle_node = Node3D.new()
+	_pestle_node.name = "PestleNode"
+	_pestle_node.position = _pestle_pos_3d
+	_scene_root.add_child(_pestle_node)
+
+	var pestle_shader := load("res://shaders/pestle_toon.gdshader") as Shader
+	var handle_mat := ShaderMaterial.new()
+	handle_mat.shader = pestle_shader
+	handle_mat.set_shader_parameter("base_color", Color(0.76, 0.56, 0.36, 1.0))
+	handle_mat.set_shader_parameter("top_tint", Color(0.90, 0.72, 0.50, 1.0))
+	handle_mat.set_shader_parameter("bottom_tint", Color(0.54, 0.36, 0.22, 1.0))
+	handle_mat.set_shader_parameter("shadow_tint", Color(0.42, 0.28, 0.30, 1.0))
+	handle_mat.set_shader_parameter("terminator", 0.08)
+	handle_mat.set_shader_parameter("softness", 0.035)
+	handle_mat.set_shader_parameter("rim_color", Color(1.0, 0.90, 0.72, 1.0))
+	handle_mat.set_shader_parameter("rim_strength", 0.36)
+	handle_mat.set_shader_parameter("spec_strength", 0.34)
+
+	var head_mat := ShaderMaterial.new()
+	head_mat.shader = pestle_shader
+	head_mat.set_shader_parameter("base_color", Color(0.84, 0.80, 0.72, 1.0))
+	head_mat.set_shader_parameter("top_tint", Color(0.94, 0.90, 0.84, 1.0))
+	head_mat.set_shader_parameter("bottom_tint", Color(0.64, 0.60, 0.54, 1.0))
+	head_mat.set_shader_parameter("shadow_tint", Color(0.42, 0.44, 0.54, 1.0))
+	head_mat.set_shader_parameter("terminator", 0.08)
+	head_mat.set_shader_parameter("softness", 0.035)
+	head_mat.set_shader_parameter("rim_color", Color(1.0, 0.96, 0.86, 1.0))
+	head_mat.set_shader_parameter("rim_strength", 0.32)
+	head_mat.set_shader_parameter("spec_strength", 0.42)
+
+	var handle := MeshInstance3D.new()
+	handle.name = "HandleMesh"
+	var hm := CylinderMesh.new(); hm.top_radius = 0.11; hm.bottom_radius = 0.16; hm.height = 1.45
+	handle.mesh = hm
+	handle.position = Vector3(0.0, 0.55, 0.0)
+	handle.material_override = handle_mat
+	_pestle_node.add_child(handle)
+
+	var head := MeshInstance3D.new()
+	head.name = "HeadMesh"
+	var hsp := SphereMesh.new(); hsp.radius = 0.22; hsp.height = 0.40
+	head.mesh = hsp
+	head.position = Vector3(0.0, -0.15, 0.0)
+	head.material_override = head_mat
+	_pestle_node.add_child(head)
+
+	_ingredients_parent = Node3D.new()
+	_ingredients_parent.name = "Ingredients3D"
+	_scene_root.add_child(_ingredients_parent)
+
+	_fx_parent = Node3D.new()
+	_fx_parent.name = "FX3D"
+	_scene_root.add_child(_fx_parent)
+
+func _add_static_box(parent: Node3D, pos: Vector3, sz: Vector3, mat: Material) -> void:
+	var sb := StaticBody3D.new()
+	sb.position = pos
+	var col := CollisionShape3D.new()
+	var bs := BoxShape3D.new(); bs.size = sz
+	col.shape = bs
+	sb.add_child(col)
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new(); bm.size = sz
+	mi.mesh = bm
+	mi.material_override = mat
+	sb.add_child(mi)
+	parent.add_child(sb)
+
+func _clear_3d_ingredients() -> void:
+	_ingredient_bodies.clear()
+	if _ingredients_parent != null:
+		for c in _ingredients_parent.get_children():
+			c.queue_free()
+
+func _spawn_single_3d_ingredient(item_id: String, idx: int) -> void:
+	if _ingredients_parent == null:
+		return
+	var rb := RigidBody3D.new()
+	rb.mass = 1.35
+	rb.gravity_scale = 2.8
+	rb.linear_damp = 2.4
+	rb.angular_damp = 2.2
+	# Constrain movement strictly to the 2D XY plane (z = 0) while allowing full 3D tumbling!
+	rb.axis_lock_linear_z = true
+	var pm := PhysicsMaterial.new()
+	pm.bounce = 0.06
+	pm.friction = 0.88
+	rb.physics_material_override = pm
+
+	var col := CollisionShape3D.new()
+	var sp := SphereShape3D.new(); sp.radius = 0.22
+	col.shape = sp
+	col.position = Vector3(0.0, 0.16, 0.0)
+	rb.add_child(col)
+
+	var vis := ItemMeshBuilder.build_item_visual(item_id, 1.45)
+	vis.name = "Visual"
+	rb.add_child(vis)
+
+	# Drop from gently above the bowl so they visibly fall under gravity without bouncing out!
+	var ox := (float(idx % 3) - 1.0) * 0.34 + randf_range(-0.06, 0.06)
+	rb.position = Vector3(ox, 1.45 + float(idx % 4) * 0.24, 0.0)
+	rb.angular_velocity = Vector3(randf_range(-2.2, 2.2), randf_range(-2.2, 2.2), randf_range(-2.2, 2.2))
+	_ingredients_parent.add_child(rb)
+	_ingredient_bodies.append(rb)
+
+func _spawn_3d_ingredients_for_recipe(recipe: Dictionary) -> void:
+	_clear_3d_ingredients()
+	var inputs: Array = recipe.get("inputs", [])
+	var idx := 0
+	for inp in inputs:
+		var iid := String(inp["item_id"])
+		var cnt := maxi(int(inp.get("count", 1)), 1)
+		for _c in range(cnt):
+			_spawn_single_3d_ingredient(iid, idx)
+			idx += 1
+
+func _agitate_3d_ingredients(is_pound: bool, dir_x: float) -> void:
+	if not is_pound:
+		if _grind_agitate_cd > 0.0:
+			return
+		_grind_agitate_cd = 0.07
+	for rb in _ingredient_bodies:
+		if not is_instance_valid(rb):
+			continue
+		if is_pound:
+			rb.apply_central_impulse(Vector3(randf_range(-0.48, 0.48), randf_range(0.55, 1.05), 0.0))
+			rb.angular_velocity += Vector3(randf_range(-2.6, 2.6), randf_range(-2.6, 2.6), randf_range(-2.6, 2.6))
+		else:
+			rb.apply_central_impulse(Vector3(dir_x * 0.22 + randf_range(-0.08, 0.08), randf_range(0.04, 0.14), 0.0))
+			rb.angular_velocity += Vector3(0.0, 0.0, -dir_x * 1.4)
+
+func _spawn_3d_fx(origin: Vector3, col: Color, count: int) -> void:
+	if _fx_parent == null:
+		return
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = col
+	mat.emission_enabled = true
+	mat.emission = col * 0.6
+	var sm := SphereMesh.new(); sm.radius = 0.055; sm.height = 0.11
+	for _i in range(count):
+		var mi := MeshInstance3D.new()
+		mi.mesh = sm
+		mi.material_override = mat
+		mi.position = origin + Vector3(randf_range(-0.22, 0.22), randf_range(0.0, 0.12), randf_range(-0.22, 0.22))
+		_fx_parent.add_child(mi)
+		_fx_particles.append({
+			"node": mi,
+			"vel": Vector3(randf_range(-1.8, 1.8), randf_range(1.8, 4.2), randf_range(-1.4, 1.4)),
+			"life": randf_range(0.28, 0.58),
+		})
+
+func _build_trapezoid_liquid_mesh(bottom_half_w: float, top_half_w: float, height: float, depth: float) -> ArrayMesh:
+	var bw := maxf(0.05, bottom_half_w)
+	var tw := maxf(0.05, top_half_w)
+	var h := maxf(0.01, height)
+	var hz := maxf(0.01, depth * 0.5)
+
+	var bfl := Vector3(-bw, 0.0, hz)
+	var bfr := Vector3(bw, 0.0, hz)
+	var tfr := Vector3(tw, h, hz)
+	var tfl := Vector3(-tw, h, hz)
+	var bbl := Vector3(-bw, 0.0, -hz)
+	var bbr := Vector3(bw, 0.0, -hz)
+	var tbr := Vector3(tw, h, -hz)
+	var tbl := Vector3(-tw, h, -hz)
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var add_quad := func(a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: Vector3) -> void:
+		st.set_normal(n)
+		st.add_vertex(a)
+		st.set_normal(n)
+		st.add_vertex(b)
+		st.set_normal(n)
+		st.add_vertex(c)
+		st.set_normal(n)
+		st.add_vertex(a)
+		st.set_normal(n)
+		st.add_vertex(c)
+		st.set_normal(n)
+		st.add_vertex(d)
+
+	# Front (+Z)
+	add_quad.call(bfl, tfl, tfr, bfr, Vector3(0.0, 0.0, 1.0))
+	# Back (-Z)
+	add_quad.call(bbr, tbr, tbl, bbl, Vector3(0.0, 0.0, -1.0))
+	# Top (+Y)
+	add_quad.call(tfl, tbl, tbr, tfr, Vector3(0.0, 1.0, 0.0))
+	# Bottom (-Y)
+	add_quad.call(bbl, bfl, bfr, bbr, Vector3(0.0, -1.0, 0.0))
+	# Left slanted wall
+	var n_left := Vector3(-h, -(tw - bw), 0.0).normalized()
+	add_quad.call(bbl, tbl, tfl, bfl, n_left)
+	# Right slanted wall
+	var n_right := Vector3(h, -(tw - bw), 0.0).normalized()
+	add_quad.call(bfr, tfr, tbr, bbr, n_right)
+
+	return st.commit()
+
+func _update_3d_bowl_visuals() -> void:
+	if _bowl_mat == null or _liquid_mesh == null:
+		return
+	var is_wood := (_mode == "portable" and _mortar_tool != null and (_mortar_tool.item_id == "wood_bowl" or _mortar_tool.item_id == "reinforced_bowl"))
+	var bowl_col := Color(0.58, 0.40, 0.22, 1.0) if is_wood else Color(0.38, 0.44, 0.52, 1.0)
+	var front_col := Color(0.32, 0.22, 0.13, 1.0) if is_wood else Color(0.20, 0.24, 0.32, 1.0)
+	_bowl_mat.set_shader_parameter("albedo_color", bowl_col)
+	_bowl_front_mat.set_shader_parameter("albedo_color", front_col)
+
+	var bowl_dict := _get_active_bowl_contents()
+	var cap := maxf(0.1, _get_active_bowl_capacity())
+	var used := _get_bowl_total_units()
+	var fill_ratio := clampf(used / cap, 0.0, 1.0)
+	if fill_ratio > 0.005:
+		_liquid_mesh.visible = true
+		var h := maxf(0.06, 0.80 * fill_ratio)
+		var y_bot := 0.17
+		var y_top := y_bot + h
+		var inner_half_w := func(y: float) -> float:
+			return 1.12 - (0.10 / cos(0.18)) + (y - 0.58) * tan(0.18) - 0.02
+		var bot_hw: float = inner_half_w.call(y_bot)
+		var top_hw: float = inner_half_w.call(y_top)
+		_liquid_mesh.mesh = _build_trapezoid_liquid_mesh(bot_hw, top_hw, h, 0.24)
+		_liquid_mesh.scale = Vector3.ONE
+		_liquid_mesh.position = Vector3(0.0, y_bot, -0.18)
+		var lcol := _blend_bowl_color(bowl_dict)
+		_liquid_mat.set_shader_parameter("albedo_color", lcol)
+		_liquid_mat.set_shader_parameter("emission_color", Color(lcol.r, lcol.g, lcol.b, 1.0))
+		_liquid_mat.set_shader_parameter("emission_strength", 0.35)
+	else:
+		_liquid_mesh.visible = false
+
+func _on_grid_item_dropped_at(info: Dictionary, global_pos: Vector2) -> void:
+	if inventory == null:
+		return
+	var over_bowl := (_vp_container != null and _vp_container.get_global_rect().has_point(global_pos)) \
+		or (_stage_holder != null and _stage_holder.get_global_rect().has_point(global_pos))
+	if not over_bowl:
+		return
+	if _mode == "station" and persistent_base != null and persistent_base.is_device_broken("alchemy_station"):
+		status_message.emit("炼药台已损坏，请先修理后再投入原料。")
+		return
+	if _mode == "portable" and (_mortar_tool == null or _mortar_tool.durability <= 0.001 or inventory.stacks.find(_mortar_tool) < 0):
+		status_message.emit("当前捣药工具已损坏，无法投入原料。")
+		return
+
+	var stack_idx := int(info.get("stack_index", -1))
+	if stack_idx < 0 or stack_idx >= inventory.stacks.size():
+		return
+	var stack_inst := inventory.stacks[stack_idx]
+	var def := stack_inst.get_def()
+	if def == null or def.is_container or def.is_mortar_tool or def.category == "station":
+		status_message.emit("该物品不能作为原料投入捣药碗")
+		return
+
+	var was_empty := _active_inputs.is_empty()
+	var taken := inventory.take_one_unit_from_stack(stack_idx)
+	if taken == null:
+		return
+	_active_inputs.append(taken)
+	_spawn_single_3d_ingredient(taken.item_id, _active_inputs.size() - 1)
+	_is_grinding = true
+	if was_empty:
+		_progress = 0.0
+		_produced_this_batch = 0.0
+		_overflow_this_batch = 0.0
+	_evaluate_active_inputs_recipe()
+	_rebuild_recipe_list()
+	_refresh_ui()
+
+func _evaluate_active_inputs_recipe() -> void:
+	if _active_inputs.is_empty():
+		_mystery_mode = false
+		_active_recipe = {}
+		_active_recipe_is_locked = false
+		return
+
+	var present_ids: Dictionary = {}
+	for inst in _active_inputs:
+		if inst != null and not inst.item_id.is_empty():
+			present_ids[inst.item_id] = true
+
+	for r in ItemDatabase.get_mortar_recipes():
+		var req_ids: Dictionary = {}
+		for inp in r.get("inputs", []):
+			req_ids[String(inp["item_id"])] = true
+		if req_ids.size() == present_ids.size():
+			var all_match := true
+			for k in req_ids.keys():
+				if not present_ids.has(k):
+					all_match = false
+					break
+			if all_match:
+				if RecipeUnlockManager.is_unlocked(String(r["id"])):
+					_mystery_mode = false
+					_active_recipe = r
+					_selected_recipe = r
+					_active_recipe_is_locked = false
+				else:
+					_mystery_mode = true
+					_active_recipe = r
+					_active_recipe_is_locked = true
+				return
+
+	_mystery_mode = true
+	_active_recipe = {}
+	_active_recipe_is_locked = false
+
+func _rebuild_recipe_list() -> void:
+	for c in _recipe_list.get_children():
+		c.queue_free()
+	for r in RecipeUnlockManager.get_unlocked_mortar_recipes():
+		var btn := Button.new()
+		var can: bool = inventory != null and inventory.has_ingredients(r["inputs"])
+		var selected: bool = (not _mystery_mode) and (not _selected_recipe.is_empty() and String(_selected_recipe.get("id", "")) == String(r["id"]))
+		var prefix := "▶ " if selected else "  "
+		btn.text = "%s%s %s" % [prefix, r["name"], "[可捣]" if can else "[缺料]"]
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.custom_minimum_size = Vector2(0, 46)
+		btn.add_theme_font_size_override("font_size", 21)
+		btn.disabled = _is_grinding or not _active_inputs.is_empty()
+		btn.pressed.connect(func():
+			if _is_grinding or not _active_inputs.is_empty():
+				return
+			_selected_recipe = r
+			_rebuild_recipe_list()
+			_refresh_ui()
+		)
+		_recipe_list.add_child(btn)
+
+	if _mystery_mode:
+		var mbtn := Button.new()
+		mbtn.text = "▶ ？？？"
+		mbtn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		mbtn.custom_minimum_size = Vector2(0, 46)
+		mbtn.add_theme_font_size_override("font_size", 21)
+		mbtn.add_theme_color_override("font_color", Color(0.88, 0.62, 1.0))
+		mbtn.disabled = true
+		_recipe_list.add_child(mbtn)
+
+	for c in _alchemy_box.get_children():
+		c.queue_free()
+	if _mode == "station":
+		var at := Label.new()
+		at.text = "炼药台进阶精炼"
+		at.add_theme_font_size_override("font_size", 23)
+		at.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
+		_alchemy_box.add_child(at)
+		for ar in ItemDatabase.get_alchemy_recipes():
+			var gel_have := inventory.get_total_container_content("gel_paste") if inventory != null else 0.0
+			var fuel_have := persistent_base.core_fuel_units if persistent_base != null else 0.0
+			var st_broken: bool = persistent_base != null and persistent_base.is_device_broken("alchemy_station")
+			var can_ref := (not _is_grinding) and (not st_broken) and gel_have + 0.0001 >= float(ar["requires_gel_units"]) and fuel_have + 0.0001 >= float(ar["core_fuel_cost"])
+			var b := Button.new()
+			b.text = "%s\n需:容器凝胶%.1f + 核心燃料%.1f" % [ar["name"], float(ar["requires_gel_units"]), float(ar["core_fuel_cost"])]
+			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			b.custom_minimum_size = Vector2(0, 62)
+			b.add_theme_font_size_override("font_size", 19)
+			b.disabled = not can_ref
+			b.pressed.connect(func(): _on_alchemy_refine(ar))
+			_alchemy_box.add_child(b)
+	else:
+		var tip := Label.new()
+		tip.autowrap_mode = TextServer.AUTOWRAP_WORD
+		tip.add_theme_font_size_override("font_size", 18)
+		tip.add_theme_color_override("font_color", Color(0.85, 0.78, 0.56))
+		tip.text = "便携捣药提示：\n• 木碗兼具容器，碗内原有液体会与新产物永久混合\n• 超出容量的部分将溢出损失\n• 捣药持续消耗耐久，精炼需返回飞船炼药台"
+		_alchemy_box.add_child(tip)
+
+func _refresh_ui() -> void:
+	if inventory == null:
+		return
+	var eff_pct := int(round(_get_active_efficiency() * 100.0))
+	if _mode == "station":
+		_title_lbl.text = "飞船炼药台 · 3D 捣药与精炼"
+		var dur := persistent_base.alchemy_durability if persistent_base != null else 100.0
+		var broken: bool = persistent_base != null and persistent_base.is_device_broken("alchemy_station")
+		_mode_info_lbl.text = "装置：飞船炼药台 | 耐久 %d%% %s | 捣药效率：%d%% | 独立石研钵（不损工具耐久）" % [
+			int(round(dur)), "[已损坏]" if broken else "", eff_pct
+		]
+		_repair_btn.visible = true
+		_repair_btn.disabled = (dur >= 99.9)
+	else:
+		var tdef := _mortar_tool.get_def() if _mortar_tool != null else null
+		var tname := tdef.display_name if tdef != null else "便携捣药碗"
+		var tdur := _mortar_tool.durability if _mortar_tool != null else 0.0
+		_title_lbl.text = "便携捣药（3D）：%s" % tname
+		_mode_info_lbl.text = "工具：%s | 当前耐久：%d%% | 捣药效率：%d%% | 捣药将持续消耗工具耐久" % [
+			tname, int(round(tdur)), eff_pct
+		]
+		_repair_btn.visible = false
+
+	if _mystery_mode:
+		_recipe_title_lbl.text = "当前配方：？？？"
+		var counts: Dictionary = {}
+		for inst in _active_inputs:
+			if inst != null:
+				counts[inst.item_id] = int(counts.get(inst.item_id, 0)) + 1
+		var mat_parts: Array[String] = []
+		for iid in counts.keys():
+			var idef := ItemDatabase.get_item(String(iid))
+			var iname := idef.display_name if idef != null else String(iid)
+			mat_parts.append("%s ×%d" % [iname, int(counts[iid])])
+		_recipe_desc_lbl.text = "碗内材料：%s\n说明：尝试拖动药杵下砸或推磨，观察是否能产生反应。" % (" + ".join(mat_parts))
+	elif not _selected_recipe.is_empty():
+		_recipe_title_lbl.text = "当前配方：%s" % _selected_recipe["name"]
+		var parts: Array[String] = []
+		for inp in _selected_recipe["inputs"]:
+			var idef := ItemDatabase.get_item(String(inp["item_id"]))
+			var iname := idef.display_name if idef != null else String(inp["item_id"])
+			var have: int = inventory.get_item_count(String(inp["item_id"]))
+			parts.append("%s ×%d (拥有 %d)" % [iname, int(inp["count"]), have])
+		_recipe_desc_lbl.text = "原料：%s\n说明：%s" % [" + ".join(parts), String(_selected_recipe["description"])]
+	else:
+		_recipe_title_lbl.text = "请选择左侧配方或拖入原料"
+		_recipe_desc_lbl.text = ""
+
+	var bowl_dict := _get_active_bowl_contents()
+	var used := _get_bowl_total_units()
+	var cap := _get_active_bowl_capacity()
+	var summary := "空"
+	if used > 0.001:
+		var segs: Array[String] = []
+		for cid in bowl_dict.keys():
+			var amt := float(bowl_dict[cid])
+			if amt <= 0.001:
+				continue
+			var cid_str := String(cid)
+			var cdef := ItemDatabase.get_item(cid_str)
+			var cname := "未知药液" if not RecipeUnlockManager.is_product_known(cid_str) else (cdef.display_name if cdef != null else cid_str)
+			segs.append("%s %.2f" % [cname, amt])
+		var mix_tag := " [混合·不可分离]" if segs.size() > 1 else ""
+		summary = " + ".join(segs) + mix_tag
+	var bowl_owner := "木碗自身容器" if _is_dual_container_tool() else "研钵碗内"
+	_bowl_status_lbl.text = "%s (%.2f / %.1f)：%s" % [bowl_owner, used, cap, summary]
+
+	_progress_bar.value = _progress
+
+	var station_broken: bool = (_mode == "station" and persistent_base != null and persistent_base.is_device_broken("alchemy_station"))
+	var tool_broken: bool = (_mode == "portable" and (_mortar_tool == null or _mortar_tool.durability <= 0.001 or inventory.stacks.find(_mortar_tool) < 0))
+	var can_start: bool = (not _is_grinding) and _active_inputs.is_empty() and (not station_broken) and (not tool_broken) and (not _selected_recipe.is_empty()) and inventory.has_ingredients(_selected_recipe["inputs"])
+	_start_btn.disabled = not can_start
+	_start_btn.text = "捣药进行中 (%.0f%%)" % _progress if _is_grinding else "投入原料 · 开始捣药"
+	if _stop_btn != null:
+		_stop_btn.disabled = (not _is_grinding) and _active_inputs.is_empty()
+
+	_container_opt.clear()
+	_container_refs.clear()
+	for c in inventory.get_containers():
+		if _is_dual_container_tool() and c == _mortar_tool:
+			continue
+		var cdef := c.get_def()
+		var cname := cdef.display_name if cdef != null else c.item_id
+		_container_refs.append(c)
+		_container_opt.add_item("%s (%.1f/%.1f %s)" % [cname, c.get_contents_total_units(), c.get_container_capacity(), c.get_contents_summary()])
+
+	var has_contents := used > 0.001
+	var has_fuel := float(bowl_dict.get("fuel", 0.0)) >= 0.999
+	_store_btn.disabled = (not has_contents) or _container_refs.is_empty()
+	_take_solid_btn.visible = has_fuel
+	_take_solid_btn.disabled = not has_fuel
+	_empty_bowl_btn.disabled = not has_contents
+
+	if _is_grinding:
+		_status_lbl.text = "按住拖动 3D【药杵】：快速【向下砸】大块推进，在碗底【左右推磨】稳定推进，3D 原料随重力落底被捣碎！"
+	elif tool_broken:
+		_status_lbl.text = "当前捣药工具已损坏！请重新制作木碗或使用飞船炼药台。"
+	elif station_broken:
+		_status_lbl.text = "炼药台已损坏，请先点击右上角「修理炼药台」。"
+	elif has_contents and not _is_dual_container_tool():
+		_status_lbl.text = "成品正留在碗内！请选择下方容器装入（或收起固体燃料）；若无容器请按 C 制作木碗或晶石药瓶。"
+	elif _is_dual_container_tool() and has_contents:
+		_status_lbl.text = "产物已直接留在木碗内（可关闭后在背包直接饮用，或倒入其他容器；继续捣药将与现有内容物混合）。"
+	else:
+		_status_lbl.text = "选择左侧配方，点击「投入原料 · 开始捣药」，3D 原料将落入碗底，拖动药杵下砸或推磨。"
+
+	_update_3d_bowl_visuals()
+
+func _on_start_grinding() -> void:
+	if _is_grinding or not _active_inputs.is_empty() or _selected_recipe.is_empty() or inventory == null:
+		return
+	if _mode == "station" and persistent_base != null and persistent_base.is_device_broken("alchemy_station"):
+		return
+	if _mode == "portable" and (_mortar_tool == null or _mortar_tool.durability <= 0.001):
+		return
+	var inputs: Array = _selected_recipe.get("inputs", [])
+	if not inventory.has_ingredients(inputs):
+		return
+
+	_active_inputs.clear()
+	for inp in inputs:
+		var iid := String(inp["item_id"])
+		var cnt := maxi(int(inp.get("count", 1)), 1)
+		for _c in range(cnt):
+			var taken := inventory.take_one_unit_for_brewing(iid)
+			if taken != null:
+				_active_inputs.append(taken)
+
+	if _active_inputs.is_empty():
+		return
+
+	_is_grinding = true
+	_progress = 0.0
+	_produced_this_batch = 0.0
+	_overflow_this_batch = 0.0
+	_spawn_3d_ingredients_for_recipe(_selected_recipe)
+	_evaluate_active_inputs_recipe()
+	_rebuild_recipe_list()
+	_refresh_ui()
+
+func _return_surviving_active_inputs() -> int:
+	var returned := 0
+	if inventory != null:
+		for inst in _active_inputs:
+			if inst != null and inst.durability > 0.001:
+				inventory.add_item(inst.item_id, 1, inst.durability)
+				returned += 1
+	_active_inputs.clear()
+	return returned
+
+func _stop_and_return_active_inputs(silent: bool = false) -> void:
+	var was_grinding := _is_grinding
+	var out_id := String(_active_recipe.get("output_id", ""))
+	var was_locked := _active_recipe_is_locked
+	var returned := _return_surviving_active_inputs()
+	_is_grinding = false
+	_pestle_grabbed = false
+	_mystery_mode = false
+	_active_recipe = {}
+	_active_recipe_is_locked = false
+	_clear_3d_ingredients()
+	if not silent and was_grinding:
+		var odef := ItemDatabase.get_item(out_id) if not out_id.is_empty() else null
+		var oname := "未知药液" if (was_locked or (not out_id.is_empty() and not RecipeUnlockManager.is_product_known(out_id))) else (odef.display_name if odef != null else out_id)
+		if _produced_this_batch > 0.001:
+			status_message.emit("已停止捣药！碗内已保留 %.2f 份 %s，%d 份剩余原料已按当前耐久退回背包。" % [_produced_this_batch, oname, returned])
+		else:
+			status_message.emit("已停止捣药，%d 份原料已退回背包。" % returned)
+		_rebuild_recipe_list()
+		_refresh_ui()
+
+func _on_alchemy_refine(ar: Dictionary) -> void:
+	if _is_grinding or inventory == null or persistent_base == null:
+		return
+	if persistent_base.is_device_broken("alchemy_station"):
+		return
+	var need_gel := float(ar["requires_gel_units"])
+	var need_fuel := float(ar["core_fuel_cost"])
+	if persistent_base.core_fuel_units + 0.0001 < need_fuel:
+		return
+	if not inventory.consume_container_content("gel_paste", need_gel):
+		return
+	persistent_base.consume_core_fuel(need_fuel)
+	var out_id := String(ar["output_id"])
+	var out_units := float(ar["output_units"])
+	_add_to_station_bowl(out_id, out_units)
+	mortar_sfx.emit("complete")
+	_spawn_3d_fx(Vector3(0, 0.7, 0), Color(0.22, 1.0, 0.78), 14)
+	status_message.emit("炼药台精炼完成！+%.1f 精炼凝胶药剂已注入炼药碗，请装入容器。" % out_units)
+	_rebuild_recipe_list()
+	_refresh_ui()
+
+func _add_to_station_bowl(content_id: String, amount: float) -> Dictionary:
+	var cap := 8.0
+	var used := 0.0
+	for v in _station_bowl_contents.values():
+		used += float(v)
+	var space := maxf(0.0, cap - used)
+	var added := minf(space, amount)
+	var overflow := maxf(0.0, amount - added)
+	if added > 0.0001:
+		_station_bowl_contents[content_id] = float(_station_bowl_contents.get(content_id, 0.0)) + added
+	return {"added": added, "overflow": overflow}
+
+func _advance_grinding(delta_progress: float, is_pound: bool, dir_x: float = 0.0) -> void:
+	if not _is_grinding or delta_progress <= 0.0:
+		return
+	if _active_inputs.is_empty():
+		_is_grinding = false
+		_mystery_mode = false
+		_active_recipe = {}
+		_active_recipe_is_locked = false
+		_clear_3d_ingredients()
+		_rebuild_recipe_list()
+		_refresh_ui()
+		return
+
+	# Always agitate 3D ingredients and play feedback SFX/FX
+	if _active_recipe.is_empty():
+		_agitate_3d_ingredients(is_pound, dir_x)
+		var neutral_col := Color(0.72, 0.76, 0.82)
+		if is_pound:
+			_impact_flash = 1.0
+			mortar_sfx.emit("pound")
+			_spawn_3d_fx(Vector3(_pestle_pos_3d.x, 0.45, 0.0), neutral_col, 6)
+		elif _grind_sfx_cd <= 0.0:
+			_grind_sfx_cd = 0.22
+			mortar_sfx.emit("grind")
+			_spawn_3d_fx(Vector3(_pestle_pos_3d.x, 0.38, 0.0), neutral_col, 3)
+		if _status_lbl != null:
+			_status_lbl.text = "碗内材料组合未形成有效反应，无法捣出产物（可点击「停止并取出余料」取回材料）。"
+		return
+
+	var eff := _get_active_efficiency()
+	var work_req := maxf(20.0, float(_active_recipe.get("work_required", 100.0)))
+	var pct_gain := clampf((delta_progress * eff / work_req) * 100.0, 0.0, 100.0 - _progress)
+	if pct_gain <= 0.0001:
+		return
+
+	var req_map: Dictionary = {}
+	for inp in _active_recipe.get("inputs", []):
+		req_map[String(inp["item_id"])] = float(maxi(int(inp.get("count", 1)), 1))
+
+	var actual_map: Dictionary = {}
+	for inst in _active_inputs:
+		if inst != null:
+			actual_map[inst.item_id] = float(actual_map.get(inst.item_id, 0.0)) + 1.0
+
+	var max_pct_from_inputs := 100.0
+	for inst in _active_inputs:
+		if inst != null:
+			var rate := float(req_map.get(inst.item_id, 1.0)) / maxf(1.0, float(actual_map.get(inst.item_id, 0.0)))
+			max_pct_from_inputs = minf(max_pct_from_inputs, inst.durability / maxf(0.0001, rate))
+
+	if max_pct_from_inputs <= 0.0001:
+		_return_surviving_active_inputs()
+		_is_grinding = false
+		_pestle_grabbed = false
+		_clear_3d_ingredients()
+		_evaluate_active_inputs_recipe()
+		_rebuild_recipe_list()
+		_refresh_ui()
+		return
+
+	var effective_pct_gain := minf(pct_gain, max_pct_from_inputs)
+	if effective_pct_gain <= 0.0001:
+		return
+
+	for inst in _active_inputs:
+		if inst != null:
+			var rate := float(req_map.get(inst.item_id, 1.0)) / maxf(1.0, float(actual_map.get(inst.item_id, 0.0)))
+			inst.durability = maxf(0.0, inst.durability - effective_pct_gain * rate)
+
+	_progress = minf(100.0, _progress + effective_pct_gain)
+	var active_recipe_id := String(_active_recipe["id"])
+	var out_id := String(_active_recipe["output_id"])
+	var out_units := float(_active_recipe["output_units"])
+	var produced_delta := out_units * (effective_pct_gain / 100.0)
+	_produced_this_batch += produced_delta
+
+	var ovf := 0.0
+	if _is_dual_container_tool():
+		var res := _mortar_tool.add_to_container(out_id, produced_delta)
+		ovf = float(res["overflow"])
+		inventory.inventory_changed.emit()
+	else:
+		var res2 := _add_to_station_bowl(out_id, produced_delta)
+		ovf = float(res2["overflow"])
+
+	if ovf > 0.0001:
+		_overflow_this_batch += ovf
+		_overflow_flash = 1.0
+		_spawn_3d_fx(Vector3(randf_range(-0.9, 0.9), 1.05, 0.4), Color(1.0, 0.35, 0.28), 8)
+
+	var broke := false
+	if _mode == "portable" and _mortar_tool != null:
+		var wear := float(_active_recipe.get("bowl_wear", 8.0)) * (effective_pct_gain / 100.0)
+		broke = inventory.damage_instance(_mortar_tool, wear)
+
+	_agitate_3d_ingredients(is_pound, dir_x)
+	var odef := ItemDatabase.get_item(out_id)
+	var fx_col := odef.color if odef != null else Color.WHITE
+	if is_pound:
+		_impact_flash = 1.0
+		mortar_sfx.emit("pound")
+		_spawn_3d_fx(Vector3(_pestle_pos_3d.x, 0.45, 0.0), fx_col, 10)
+	elif _grind_sfx_cd <= 0.0:
+		_grind_sfx_cd = 0.22
+		mortar_sfx.emit("grind")
+		_spawn_3d_fx(Vector3(_pestle_pos_3d.x, 0.38, 0.0), fx_col, 4)
+
+	if broke:
+		_return_surviving_active_inputs()
+		_is_grinding = false
+		_pestle_grabbed = false
+		_mortar_tool = null
+		_clear_3d_ingredients()
+		_evaluate_active_inputs_recipe()
+		status_message.emit("木碗耐久耗尽碎裂了！捣药中断，剩余原料已退回背包。")
+		_rebuild_recipe_list()
+		_refresh_ui()
+		return
+
+	var any_depleted := false
+	for inst in _active_inputs:
+		if inst == null or inst.durability <= 0.001:
+			any_depleted = true
+			break
+
+	var is_unknown := _active_recipe_is_locked or not RecipeUnlockManager.is_product_known(out_id)
+	var oname := "未知药液" if is_unknown else (odef.display_name if odef != null else out_id)
+	if _progress >= 99.95:
+		_return_surviving_active_inputs()
+		_progress = 100.0
+		_is_grinding = false
+		_pestle_grabbed = false
+		_clear_3d_ingredients()
+		_evaluate_active_inputs_recipe()
+		mortar_sfx.emit("complete")
+		if _overflow_this_batch > 0.01:
+			status_message.emit("捣药完成！产出 %s（容器已满，溢出损失 %.2f）" % [oname, _overflow_this_batch])
+		else:
+			status_message.emit("捣药完成！产出 %.2f 份 %s" % [_produced_this_batch, oname])
+		craft_completed.emit(active_recipe_id, int(round(_produced_this_batch)), out_id)
+		_rebuild_recipe_list()
+	elif any_depleted:
+		_return_surviving_active_inputs()
+		_is_grinding = false
+		_pestle_grabbed = false
+		_clear_3d_ingredients()
+		_evaluate_active_inputs_recipe()
+		mortar_sfx.emit("complete")
+		status_message.emit("原料耐久耗尽，捣药停止！已产出 %.2f 份 %s，剩余原料已退回背包" % [_produced_this_batch, oname])
+		_rebuild_recipe_list()
+	_refresh_ui()
+
+func _on_store_into_container() -> void:
+	if _container_refs.is_empty():
+		return
+	var sel := _container_opt.selected
+	if sel < 0 or sel >= _container_refs.size():
+		return
+	var target := _container_refs[sel]
+	var src := _get_active_bowl_contents()
+	if src.is_empty():
+		return
+
+	var total_added := 0.0
+	var total_ovf := 0.0
+	var keys := src.keys()
+	for cid in keys:
+		var amt := float(src[cid])
+		if amt <= 0.001:
+			continue
+		var res := target.add_to_container(String(cid), amt)
+		total_added += float(res["added"])
+		total_ovf += float(res["overflow"])
+		src.erase(cid)
+
+	inventory.inventory_changed.emit()
+	var tdef := target.get_def()
+	var tname := tdef.display_name if tdef != null else target.item_id
+	if total_ovf > 0.01:
+		status_message.emit("已装入 %s（%.2f 份，超出容量溢出 %.2f 份）" % [tname, total_added, total_ovf])
+	else:
+		status_message.emit("已将 %.2f 份产物装入 %s！" % [total_added, tname])
+	_rebuild_recipe_list()
+	_refresh_ui()
+
+func _on_take_solid_fuel() -> void:
+	var src := _get_active_bowl_contents()
+	var amt := float(src.get("fuel", 0.0))
+	var whole := int(floor(amt + 0.0001))
+	if whole <= 0:
+		return
+	var added := inventory.add_item("fuel", whole, 100.0)
+	if added <= 0:
+		status_message.emit("负重不足，无法收起跃迁燃料！")
+		return
+	var left := amt - float(added)
+	if left <= 0.001:
+		src.erase("fuel")
+	else:
+		src["fuel"] = left
+	inventory.inventory_changed.emit()
+	status_message.emit("已收起跃迁燃料 ×%d！" % added)
+	_rebuild_recipe_list()
+	_refresh_ui()
+
+func _on_empty_bowl() -> void:
+	var src := _get_active_bowl_contents()
+	src.clear()
+	if _is_dual_container_tool():
+		inventory.inventory_changed.emit()
+	status_message.emit("已倒空碗内所有内容物。")
+	_rebuild_recipe_list()
+	_refresh_ui()
+
+func _ray_to_plane_z0(screen_pos: Vector2) -> Vector3:
+	if _camera == null or _vp_container == null:
+		return Vector3(0, 1.2, 0)
+	var shrink := float(maxi(_vp_container.stretch_shrink, 1))
+	var vp_pos := screen_pos / shrink
+	var orig := _camera.project_ray_origin(vp_pos)
+	var dir := _camera.project_ray_normal(vp_pos)
+	if absf(dir.z) < 0.0001:
+		return Vector3(clampf(orig.x, -0.88, 0.88), clampf(orig.y, 0.34, 2.15), 0.0)
+	var t := (0.0 - orig.z) / dir.z
+	var pt := orig + dir * t
+	pt.x = clampf(pt.x, -0.88, 0.88)
+	pt.y = clampf(pt.y, 0.34, 2.15)
+	pt.z = 0.0
+	return pt
+
+func _on_viewport_input(event: InputEvent) -> void:
+	if not visible:
+		return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		var mb := event as InputEventMouseButton
+		if mb.pressed:
+			_pestle_grabbed = true
+			_prev_mouse_pos = mb.position
+			_pestle_target_3d = _ray_to_plane_z0(mb.position)
+		else:
+			_pestle_grabbed = false
+	elif event is InputEventMouseMotion and _pestle_grabbed:
+		var mm := event as InputEventMouseMotion
+		var prev_x := _pestle_target_3d.x
+		_pestle_target_3d = _ray_to_plane_z0(mm.position)
+		var vel := mm.velocity
+		var in_bowl := _pestle_target_3d.y <= 0.92 and absf(_pestle_target_3d.x) <= 0.85
+
+		if _is_grinding:
+			# 1. Downward Pound (下砸): fast downward velocity into the bowl (clearly fastest method)
+			if in_bowl and vel.y > POUND_MIN_VEL_Y and _pound_cooldown <= 0.0:
+				_pound_cooldown = POUND_COOLDOWN_SEC
+				var chunk := clampf(vel.y * POUND_VEL_SCALE, POUND_MIN_CHUNK, POUND_MAX_CHUNK)
+				_advance_grinding(chunk, true, 0.0)
+			# 2. Horizontal Grind (推磨): steady side-to-side rubbing, rate-capped below downward pounding
+			elif in_bowl and absf(vel.x) > 35.0 and _horiz_gain_budget > 0.001:
+				var dx_px := absf(mm.position.x - _prev_mouse_pos.x)
+				var raw_gain := dx_px * HORIZ_GRIND_PX_SCALE
+				var gain := minf(raw_gain, _horiz_gain_budget)
+				if gain > 0.001:
+					_horiz_gain_budget = maxf(0.0, _horiz_gain_budget - gain)
+					_advance_grinding(gain, false, signf(_pestle_target_3d.x - prev_x))
+		_prev_mouse_pos = mm.position
+
+func _blend_bowl_color(dict: Dictionary) -> Color:
+	var total := 0.0
+	var r := 0.0
+	var g := 0.0
+	var b := 0.0
+	for cid in dict.keys():
+		var amt := float(dict[cid])
+		if amt <= 0.001:
+			continue
+		var def := ItemDatabase.get_item(String(cid))
+		var col := def.color if def != null else Color.WHITE
+		r += col.r * amt
+		g += col.g * amt
+		b += col.b * amt
+		total += amt
+	if total <= 0.0001:
+		return Color(0.25, 0.30, 0.36, 0.0)
+	return Color(r / total, g / total, b / total, 0.88)

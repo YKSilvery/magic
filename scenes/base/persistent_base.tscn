@@ -1,0 +1,364 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/world/persistent_base.gd" id="1_onmjf"]
+[ext_resource type="Shader" path="res://shaders/light_metal_base.gdshader" id="2_qkg6w"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_q622b"]
+size = Vector3(5.5, 0.22, 5.5)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_tsesb"]
+render_priority = 0
+shader = ExtResource("2_qkg6w")
+shader_parameter/albedo_color = Color(0.75, 0.8, 0.86, 1)
+shader_parameter/seam_color = Color(0.5, 0.57, 0.66, 1)
+shader_parameter/sheen_color = null
+shader_parameter/panel_scale = 0.9
+shader_parameter/seam_strength = 0.46
+shader_parameter/bevel_strength = 0.2
+shader_parameter/rivet_strength = 0.15
+shader_parameter/metallic_sheen = 0.52
+shader_parameter/alpha_override = null
+shader_parameter/lit_base_color = null
+shader_parameter/lit_highlight_color = null
+
+[sub_resource type="BoxMesh" id="BoxMesh_jrviw"]
+size = Vector3(5.5, 0.22, 5.5)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_ccigy"]
+size = Vector3(5.26, 3, 0.26)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_74aef"]
+render_priority = 0
+shader = ExtResource("2_qkg6w")
+shader_parameter/albedo_color = Color(0.86, 0.89, 0.92, 1)
+shader_parameter/seam_color = Color(0.55, 0.61, 0.69, 1)
+shader_parameter/sheen_color = null
+shader_parameter/panel_scale = 0.8
+shader_parameter/seam_strength = 0.44
+shader_parameter/bevel_strength = 0.24
+shader_parameter/rivet_strength = 0.28
+shader_parameter/metallic_sheen = 0.64
+shader_parameter/alpha_override = null
+shader_parameter/lit_base_color = null
+shader_parameter/lit_highlight_color = null
+
+[sub_resource type="BoxMesh" id="BoxMesh_v4rfl"]
+size = Vector3(5.26, 3, 0.26)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_oey25"]
+size = Vector3(0.26, 3, 5)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_q3c10"]
+render_priority = 0
+shader = ExtResource("2_qkg6w")
+shader_parameter/albedo_color = Color(0.86, 0.89, 0.92, 1)
+shader_parameter/seam_color = Color(0.55, 0.61, 0.69, 1)
+shader_parameter/sheen_color = null
+shader_parameter/panel_scale = 0.8
+shader_parameter/seam_strength = 0.44
+shader_parameter/bevel_strength = 0.24
+shader_parameter/rivet_strength = 0.28
+shader_parameter/metallic_sheen = 0.64
+shader_parameter/alpha_override = null
+shader_parameter/lit_base_color = null
+shader_parameter/lit_highlight_color = null
+
+[sub_resource type="BoxMesh" id="BoxMesh_7243r"]
+size = Vector3(0.26, 3, 5)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_50cbp"]
+size = Vector3(0.26, 3, 5)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_mi57t"]
+render_priority = 0
+shader = ExtResource("2_qkg6w")
+shader_parameter/albedo_color = Color(0.86, 0.89, 0.92, 1)
+shader_parameter/seam_color = Color(0.55, 0.61, 0.69, 1)
+shader_parameter/sheen_color = null
+shader_parameter/panel_scale = 0.8
+shader_parameter/seam_strength = 0.44
+shader_parameter/bevel_strength = 0.24
+shader_parameter/rivet_strength = 0.28
+shader_parameter/metallic_sheen = 0.64
+shader_parameter/alpha_override = null
+shader_parameter/lit_base_color = null
+shader_parameter/lit_highlight_color = null
+
+[sub_resource type="BoxMesh" id="BoxMesh_2omx8"]
+size = Vector3(0.26, 3, 5)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_hswq6"]
+size = Vector3(1.5, 3, 0.26)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_t7dwa"]
+render_priority = 0
+shader = ExtResource("2_qkg6w")
+shader_parameter/albedo_color = Color(0.86, 0.89, 0.92, 1)
+shader_parameter/seam_color = Color(0.55, 0.61, 0.69, 1)
+shader_parameter/sheen_color = null
+shader_parameter/panel_scale = 0.8
+shader_parameter/seam_strength = 0.44
+shader_parameter/bevel_strength = 0.24
+shader_parameter/rivet_strength = 0.28
+shader_parameter/metallic_sheen = 0.64
+shader_parameter/alpha_override = null
+shader_parameter/lit_base_color = null
+shader_parameter/lit_highlight_color = null
+
+[sub_resource type="BoxMesh" id="BoxMesh_wij38"]
+size = Vector3(1.5, 3, 0.26)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_r34y1"]
+size = Vector3(1.5, 3, 0.26)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_no0yk"]
+render_priority = 0
+shader = ExtResource("2_qkg6w")
+shader_parameter/albedo_color = Color(0.86, 0.89, 0.92, 1)
+shader_parameter/seam_color = Color(0.55, 0.61, 0.69, 1)
+shader_parameter/sheen_color = null
+shader_parameter/panel_scale = 0.8
+shader_parameter/seam_strength = 0.44
+shader_parameter/bevel_strength = 0.24
+shader_parameter/rivet_strength = 0.28
+shader_parameter/metallic_sheen = 0.64
+shader_parameter/alpha_override = null
+shader_parameter/lit_base_color = null
+shader_parameter/lit_highlight_color = null
+
+[sub_resource type="BoxMesh" id="BoxMesh_e75ey"]
+size = Vector3(1.5, 3, 0.26)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_vuv6q"]
+render_priority = 0
+shader = ExtResource("2_qkg6w")
+shader_parameter/albedo_color = Color(0.4, 0.46, 0.54, 1)
+shader_parameter/seam_color = Color(0.24, 0.29, 0.36, 1)
+shader_parameter/sheen_color = null
+shader_parameter/panel_scale = 1.25
+shader_parameter/seam_strength = 0.42
+shader_parameter/bevel_strength = 0.22
+shader_parameter/rivet_strength = 0.35
+shader_parameter/metallic_sheen = 0.76
+shader_parameter/alpha_override = null
+shader_parameter/lit_base_color = null
+shader_parameter/lit_highlight_color = null
+
+[sub_resource type="BoxMesh" id="BoxMesh_nxa8d"]
+size = Vector3(0.42, 3.16, 0.42)
+
+[sub_resource type="BoxMesh" id="BoxMesh_31c6x"]
+size = Vector3(0.42, 3.16, 0.42)
+
+[sub_resource type="BoxMesh" id="BoxMesh_piqu2"]
+size = Vector3(0.42, 3.16, 0.42)
+
+[sub_resource type="BoxMesh" id="BoxMesh_qv3n6"]
+size = Vector3(0.42, 3.16, 0.42)
+
+[sub_resource type="BoxMesh" id="BoxMesh_unu30"]
+size = Vector3(2.55, 0.3, 0.42)
+
+[sub_resource type="BoxMesh" id="BoxMesh_lf2w2"]
+size = Vector3(2.28, 0.05, 0.88)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_nu6wi"]
+size = Vector3(5.65, 0.24, 5.65)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_aledy"]
+render_priority = 0
+shader = ExtResource("2_qkg6w")
+shader_parameter/albedo_color = Color(0.88, 0.91, 0.94, 1)
+shader_parameter/seam_color = Color(0.58, 0.64, 0.72, 1)
+shader_parameter/sheen_color = null
+shader_parameter/panel_scale = 0.7
+shader_parameter/seam_strength = 0.4
+shader_parameter/bevel_strength = 0.24
+shader_parameter/rivet_strength = 0.22
+shader_parameter/metallic_sheen = 0.68
+shader_parameter/alpha_override = null
+shader_parameter/lit_base_color = null
+shader_parameter/lit_highlight_color = null
+
+[sub_resource type="BoxMesh" id="BoxMesh_w4p8e"]
+size = Vector3(5.65, 0.24, 5.65)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_2hsrv"]
+size = Vector3(2.1, 2.4, 0.25)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_3mmi0"]
+transparency = 1
+albedo_color = Color(0.25, 0.85, 1, 0.55)
+emission_enabled = true
+emission = Color(0.22000001, 0.93500006, 1.1, 1.1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_sv54h"]
+size = Vector3(2.1, 2.4, 0.18)
+
+[sub_resource type="CylinderShape3D" id="CylinderShape3D_gpjos"]
+height = 1.4
+radius = 0.62
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_irofv"]
+albedo_color = Color(0.18, 0.68, 0.92, 1)
+emission_enabled = true
+emission = Color(0.1425, 0.7125, 0.95, 0.95)
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_0dnhk"]
+top_radius = 0.46
+bottom_radius = 0.58
+height = 1.35
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_bckah"]
+albedo_color = Color(0.95, 0.78, 0.22, 1)
+emission_enabled = true
+emission = Color(0.33249998, 0.2625, 0.052500002, 0.35)
+
+[sub_resource type="BoxMesh" id="BoxMesh_wecyb"]
+size = Vector3(2.2, 0.03, 0.12)
+
+[node name="PersistentBase" type="Node3D" unique_id=1377701126]
+script = ExtResource("1_onmjf")
+
+[node name="ShipFloor" type="StaticBody3D" parent="." unique_id=277192299]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.05, 0)
+collision_mask = 0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="ShipFloor" unique_id=636448626]
+shape = SubResource("BoxShape3D_q622b")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="ShipFloor" unique_id=924613420]
+material_override = SubResource("ShaderMaterial_tsesb")
+mesh = SubResource("BoxMesh_jrviw")
+
+[node name="WallNorth" type="StaticBody3D" parent="." unique_id=1730396873]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.5, -2.5)
+collision_layer = 34
+collision_mask = 0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="WallNorth" unique_id=1794188235]
+shape = SubResource("BoxShape3D_ccigy")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="WallNorth" unique_id=1785086663]
+material_override = SubResource("ShaderMaterial_74aef")
+mesh = SubResource("BoxMesh_v4rfl")
+
+[node name="WallWest" type="StaticBody3D" parent="." unique_id=1433914147]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.5, 1.5, 0)
+collision_layer = 34
+collision_mask = 0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="WallWest" unique_id=2024450302]
+shape = SubResource("BoxShape3D_oey25")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="WallWest" unique_id=1569219048]
+material_override = SubResource("ShaderMaterial_q3c10")
+mesh = SubResource("BoxMesh_7243r")
+
+[node name="WallEast" type="StaticBody3D" parent="." unique_id=70722596]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.5, 1.5, 0)
+collision_layer = 34
+collision_mask = 0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="WallEast" unique_id=2028535973]
+shape = SubResource("BoxShape3D_50cbp")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="WallEast" unique_id=1604132393]
+material_override = SubResource("ShaderMaterial_mi57t")
+mesh = SubResource("BoxMesh_2omx8")
+
+[node name="WallSouthL" type="StaticBody3D" parent="." unique_id=1067704682]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.75, 1.5, 2.5)
+collision_layer = 34
+collision_mask = 0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="WallSouthL" unique_id=2082868879]
+shape = SubResource("BoxShape3D_hswq6")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="WallSouthL" unique_id=1933236785]
+material_override = SubResource("ShaderMaterial_t7dwa")
+mesh = SubResource("BoxMesh_wij38")
+
+[node name="WallSouthR" type="StaticBody3D" parent="." unique_id=1929158105]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.75, 1.5, 2.5)
+collision_layer = 34
+collision_mask = 0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="WallSouthR" unique_id=1337201413]
+shape = SubResource("BoxShape3D_r34y1")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="WallSouthR" unique_id=882275548]
+material_override = SubResource("ShaderMaterial_no0yk")
+mesh = SubResource("BoxMesh_e75ey")
+
+[node name="CornerPillar_W_N" type="MeshInstance3D" parent="." unique_id=1808576491]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.54, 1.54, -2.54)
+material_override = SubResource("ShaderMaterial_vuv6q")
+mesh = SubResource("BoxMesh_nxa8d")
+
+[node name="CornerPillar_W_S" type="MeshInstance3D" parent="." unique_id=774543726]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.54, 1.54, 2.54)
+material_override = SubResource("ShaderMaterial_vuv6q")
+mesh = SubResource("BoxMesh_31c6x")
+
+[node name="CornerPillar_E_N" type="MeshInstance3D" parent="." unique_id=995227250]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.54, 1.54, -2.54)
+material_override = SubResource("ShaderMaterial_vuv6q")
+mesh = SubResource("BoxMesh_piqu2")
+
+[node name="CornerPillar_E_S" type="MeshInstance3D" parent="." unique_id=2001603520]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.54, 1.54, 2.54)
+material_override = SubResource("ShaderMaterial_vuv6q")
+mesh = SubResource("BoxMesh_qv3n6")
+
+[node name="DoorLintel" type="MeshInstance3D" parent="." unique_id=305027631]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.85, 2.5)
+material_override = SubResource("ShaderMaterial_vuv6q")
+mesh = SubResource("BoxMesh_unu30")
+
+[node name="EntryRamp" type="MeshInstance3D" parent="." unique_id=1284631533]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.005, 3)
+material_override = SubResource("ShaderMaterial_vuv6q")
+mesh = SubResource("BoxMesh_lf2w2")
+
+[node name="Roof" type="StaticBody3D" parent="." unique_id=825579773]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.12, 0)
+collision_layer = 32
+collision_mask = 0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Roof" unique_id=610217181]
+shape = SubResource("BoxShape3D_nu6wi")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Roof" unique_id=1306996522]
+material_override = SubResource("ShaderMaterial_aledy")
+mesh = SubResource("BoxMesh_w4p8e")
+
+[node name="DoorBarrier" type="StaticBody3D" parent="." unique_id=90801594]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.2, 2.5)
+collision_layer = 0
+collision_mask = 0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="DoorBarrier" unique_id=125596732]
+shape = SubResource("BoxShape3D_2hsrv")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="DoorBarrier" unique_id=1761321787]
+visible = false
+material_override = SubResource("StandardMaterial3D_3mmi0")
+mesh = SubResource("BoxMesh_sv54h")
+
+[node name="WarpCore" type="StaticBody3D" parent="." unique_id=1576916756]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.45, 0.65, -1.45)
+collision_layer = 18
+collision_mask = 0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="WarpCore" unique_id=2066369378]
+shape = SubResource("CylinderShape3D_gpjos")
+
+[node name="CorePillarMesh" type="MeshInstance3D" parent="WarpCore" unique_id=2114698406]
+material_override = SubResource("StandardMaterial3D_irofv")
+mesh = SubResource("CylinderMesh_0dnhk")
+
+[node name="CargoThresholdStrip" type="MeshInstance3D" parent="." unique_id=2020528002]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.06, 2.32)
+material_override = SubResource("StandardMaterial3D_bckah")
+mesh = SubResource("BoxMesh_wecyb")

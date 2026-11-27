@@ -1,0 +1,14 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/camera/camera_rig.gd" id="1_tr2gj"]
+
+[node name="CameraRig" type="Node3D" unique_id=24470749]
+script = ExtResource("1_tr2gj")
+
+[node name="OrthoCamera" type="Camera3D" parent="." unique_id=837224055]
+transform = Transform3D(0.819152, -0.34797326, 0.45596558, 0, 0.7949517, 0.6066728, -0.57357645, -0.49695724, 0.6511863, 12.655563, 17.238522, 18.074017)
+projection = 1
+current = true
+size = 16.5
+near = 0.5
+far = 120.0

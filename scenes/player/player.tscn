@@ -1,0 +1,160 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/player/player_controller.gd" id="1_8afob"]
+[ext_resource type="Shader" path="res://shaders/slime_toon.gdshader" id="2_slime"]
+[ext_resource type="Shader" path="res://shaders/ui_world_glow.gdshader" id="3_glow"]
+[ext_resource type="Shader" path="res://shaders/navigation_glow.gdshader" id="4_navigation"]
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_dovo2"]
+radius = 0.42
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_slime_toon"]
+render_priority = 0
+shader = ExtResource("2_slime")
+shader_parameter/base_color = Color(0.28, 0.88, 0.62, 1)
+shader_parameter/shadow_tint = Color(0.14, 0.5, 0.58, 1)
+shader_parameter/shadow_hue_shift = 0.58
+shader_parameter/terminator = 0.08
+shader_parameter/softness = 0.032
+shader_parameter/top_gradient_tint = Color(0.58, 1, 0.74, 1)
+shader_parameter/bottom_gradient_tint = Color(0.16, 0.68, 0.52, 1)
+shader_parameter/ground_bounce_color = Color(0.56, 0.86, 0.34, 1)
+shader_parameter/ground_bounce_strength = 0.36
+shader_parameter/sky_tint = Color(0.76, 0.96, 1, 1)
+shader_parameter/rim_color = Color(0.84, 1, 0.9, 1)
+shader_parameter/rim_strength = 0.42
+shader_parameter/spec_strength = 0.72
+
+[sub_resource type="SphereMesh" id="SphereMesh_lvxji"]
+radius = 0.42
+height = 0.777
+
+[sub_resource type="SphereMesh" id="SphereMesh_p47bc"]
+radius = 0.3948
+height = 0.7224
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_75vfm"]
+albedo_color = Color(0.06, 0.1, 0.12, 1)
+
+[sub_resource type="SphereMesh" id="SphereMesh_0owmy"]
+radius = 0.058
+height = 0.116
+
+[sub_resource type="SphereMesh" id="SphereMesh_qek5x"]
+radius = 0.058
+height = 0.116
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_arrow_core"]
+render_priority = 0
+shader = ExtResource("3_glow")
+shader_parameter/shape_mode = 2
+shader_parameter/glow_color = Color(1, 1, 1, 1)
+shader_parameter/core_alpha = 0.96
+shader_parameter/glow_strength = 1.0
+shader_parameter/pulse_alpha = 1.0
+
+[sub_resource type="BoxMesh" id="BoxMesh_h17s1"]
+size = Vector3(0.18, 0.06, 1)
+
+[sub_resource type="PrismMesh" id="PrismMesh_je7p5"]
+size = Vector3(0.42, 0.42, 0.08)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_move_ring"]
+render_priority = 49
+shader = ExtResource("4_navigation")
+shader_parameter/shape_mode = 1
+shader_parameter/glow_color = Color(1, 1, 1, 1)
+shader_parameter/ring_radius = 0.56
+shader_parameter/ring_thickness = 0.085
+shader_parameter/edge_softness = 0.035
+shader_parameter/core_alpha = 0.96
+shader_parameter/glow_strength = 0.46
+shader_parameter/glow_falloff = 5.0
+shader_parameter/pulse_alpha = 1.0
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_move_ring"]
+size = Vector2(0.86, 0.86)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_path_dot"]
+render_priority = 48
+shader = ExtResource("4_navigation")
+shader_parameter/shape_mode = 0
+shader_parameter/glow_color = Color(1, 1, 1, 1)
+shader_parameter/core_radius = 0.34
+shader_parameter/edge_softness = 0.05
+shader_parameter/core_alpha = 0.96
+shader_parameter/glow_strength = 0.44
+shader_parameter/pulse_alpha = 1.0
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_path_dot"]
+size = Vector2(0.36, 0.36)
+
+[sub_resource type="MultiMesh" id="MultiMesh_myrg7"]
+transform_format = 1
+instance_count = 260
+visible_instance_count = 0
+mesh = SubResource("PlaneMesh_path_dot")
+
+[node name="Player" type="CharacterBody3D" unique_id=1406212563]
+collision_layer = 4
+collision_mask = 11
+floor_max_angle = 0.80285144
+floor_snap_length = 0.25
+script = ExtResource("1_8afob")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="." unique_id=2131318992]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.42, 0)
+shape = SubResource("SphereShape3D_dovo2")
+
+[node name="VisualRoot" type="Node3D" parent="." unique_id=2120182008]
+
+[node name="BodyMesh" type="MeshInstance3D" parent="VisualRoot" unique_id=1812598013]
+material_override = SubResource("ShaderMaterial_slime_toon")
+mesh = SubResource("SphereMesh_lvxji")
+
+[node name="ShadowCaster" type="MeshInstance3D" parent="VisualRoot" unique_id=405692702]
+cast_shadow = 3
+mesh = SubResource("SphereMesh_p47bc")
+
+[node name="EyeL" type="MeshInstance3D" parent="VisualRoot" unique_id=725394240]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.145, 0.35, 0.392)
+material_override = SubResource("StandardMaterial3D_75vfm")
+mesh = SubResource("SphereMesh_0owmy")
+
+[node name="EyeR" type="MeshInstance3D" parent="VisualRoot" unique_id=951726764]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.145, 0.35, 0.392)
+material_override = SubResource("StandardMaterial3D_75vfm")
+mesh = SubResource("SphereMesh_qek5x")
+
+[node name="ChargeArrow" type="Node3D" parent="." unique_id=1122871527]
+visible = false
+
+[node name="Shaft" type="MeshInstance3D" parent="ChargeArrow" unique_id=1674991142]
+cast_shadow = 0
+material_override = SubResource("ShaderMaterial_arrow_core")
+mesh = SubResource("BoxMesh_h17s1")
+
+[node name="Head" type="MeshInstance3D" parent="ChargeArrow" unique_id=1507977885]
+transform = Transform3D(1, 0, 0, 0, -4.371139e-08, -1, 0, 1, -4.371139e-08, 0, 0, 0)
+cast_shadow = 0
+material_override = SubResource("ShaderMaterial_arrow_core")
+mesh = SubResource("PrismMesh_je7p5")
+
+[node name="MoveMarker" type="MeshInstance3D" parent="." unique_id=786733253]
+top_level = true
+visible = false
+cast_shadow = 0
+material_override = SubResource("ShaderMaterial_move_ring")
+mesh = SubResource("PlaneMesh_move_ring")
+
+[node name="PathDots" type="MultiMeshInstance3D" parent="." unique_id=425508546]
+top_level = true
+visible = false
+material_override = SubResource("ShaderMaterial_path_dot")
+cast_shadow = 0
+multimesh = SubResource("MultiMesh_myrg7")
+
+[node name="NavigationAgent3D" type="NavigationAgent3D" parent="." unique_id=689386613]
+path_desired_distance = 0.85
+target_desired_distance = 0.65
+path_max_distance = 1.5

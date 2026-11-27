@@ -1,0 +1,184 @@
+[gd_scene format=3 uid="uid://bfw1fov8sy6pg"]
+
+[ext_resource type="Script" uid="uid://b83oh62028ia4" path="res://scripts/main/game_root.gd" id="1_vxglm"]
+[ext_resource type="Script" uid="uid://b57h5pg7wlr32" path="res://scripts/world/art_style_controller.gd" id="2_2f3dj"]
+[ext_resource type="PackedScene" path="res://scenes/base/persistent_base.tscn" id="3_yq6so"]
+[ext_resource type="PackedScene" path="res://scenes/player/player.tscn" id="5_tel4y"]
+[ext_resource type="PackedScene" path="res://scenes/camera/camera_rig.tscn" id="7_5q0nq"]
+[ext_resource type="Script" uid="uid://camkjnr35htd1" path="res://scripts/core/simulation_clock.gd" id="9_j8jky"]
+[ext_resource type="Script" uid="uid://c3rn4iolf1twx" path="res://scripts/player/slime_stats.gd" id="10_kmb1v"]
+[ext_resource type="Script" uid="uid://4rdlxppdobgr" path="res://scripts/player/inventory.gd" id="11_fuf3a"]
+[ext_resource type="Script" uid="uid://cclqtlyofkltv" path="res://scripts/core/cargo_tracker.gd" id="12_pibwh"]
+[ext_resource type="Script" uid="uid://pgeoh5lowkyc" path="res://scripts/world/world_controller.gd" id="13_c6pm6"]
+[ext_resource type="Script" uid="uid://bntwrm74h62vq" path="res://scripts/core/collapse_controller.gd" id="14_5he1u"]
+[ext_resource type="Script" uid="uid://du5xvfowv072k" path="res://scripts/core/warp_controller.gd" id="15_5poiv"]
+[ext_resource type="Script" uid="uid://1xue7les3dko" path="res://scripts/interaction/interaction_controller.gd" id="16_2cjbq"]
+[ext_resource type="Script" uid="uid://dkio45w4s2du5" path="res://scripts/ui/audio_synth.gd" id="17_chjal"]
+[ext_resource type="PackedScene" path="res://scenes/ui/hud.tscn" id="18_cjqg0"]
+[ext_resource type="Script" uid="uid://cx1xnog3r8hfn" path="res://scripts/ui/core_ui.gd" id="20_txyw0"]
+[ext_resource type="Script" uid="uid://by5pfhwboancm" path="res://scripts/ui/esc_menu.gd" id="21_vc5cj"]
+[ext_resource type="Script" uid="uid://c4lhl5nlkbv7q" path="res://scripts/ui/inventory_ui.gd" id="22_nvyfr"]
+[ext_resource type="Script" uid="uid://dcv3exjjw71gv" path="res://scripts/ui/brewing_minigame.gd" id="23_ty1g6"]
+[ext_resource type="Script" uid="uid://bp4qqidt4q3jw" path="res://scripts/ui/crafting_minigame.gd" id="24_j2jfr"]
+[ext_resource type="Script" uid="uid://hh5k0fxr6vq3" path="res://scripts/ui/debug_menu.gd" id="25_bjg73"]
+[ext_resource type="Script" uid="uid://douarvcyoxmjh" path="res://scripts/ui/hover_tooltip.gd" id="26_bu4jf"]
+[ext_resource type="Script" uid="uid://ltd21v3aosob" path="res://scripts/ui/world_loading_screen.gd" id="27_o7ddy"]
+
+[sub_resource type="Environment" id="Environment_0loja"]
+background_mode = 1
+background_color = Color(0.42, 0.68, 0.84, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.52, 0.8, 0.96, 1)
+ambient_light_energy = 0.45
+
+[sub_resource type="Gradient" id="Gradient_ids8r"]
+offsets = PackedFloat32Array(0, 0.2345679, 0.5, 0.75, 1)
+colors = PackedColorArray(0.2723585, 0.43494728, 0.3498918, 1, 0.348, 0.58, 0.3712, 1, 0.45837003, 0.66, 0.40260002, 1, 0.55368006, 0.72, 0.41760004, 1, 0.65831995, 0.78, 0.4758, 1)
+
+[sub_resource type="Gradient" id="Gradient_dnhof"]
+offsets = PackedFloat32Array(0, 0.33333334, 0.6666667, 1)
+colors = PackedColorArray(0.56, 0.47, 0.38, 1, 0.62, 0.53, 0.43, 1, 0.68, 0.59, 0.48, 1, 0.73, 0.64, 0.53, 1)
+
+[node name="Main" type="Node3D" unique_id=1988601128]
+script = ExtResource("1_vxglm")
+
+[node name="DisplayLayer" type="CanvasLayer" parent="." unique_id=2054953419]
+layer = 0
+
+[node name="LetterboxBG" type="ColorRect" parent="DisplayLayer" unique_id=123634901]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+color = Color(0.05, 0.06, 0.09, 1)
+
+[node name="PixelWorldDisplay" type="TextureRect" parent="DisplayLayer" unique_id=532425198]
+texture_filter = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="SunLight" type="DirectionalLight3D" parent="." unique_id=744708644]
+transform = Transform3D(0.66913056, 0.41556132, -0.61609507, 0, 0.8290376, 0.5591929, 0.74314487, -0.37417305, 0.5547344, 0, 0, 0)
+light_color = Color(1, 0.98, 0.92, 1)
+shadow_enabled = true
+shadow_bias = 0.02
+shadow_normal_bias = 0.35
+directional_shadow_max_distance = 45.0
+
+[node name="WorldEnv" type="WorldEnvironment" parent="." unique_id=522430715]
+environment = SubResource("Environment_0loja")
+
+[node name="ArtStyleController" type="Node3D" parent="." unique_id=742194160]
+script = ExtResource("2_2f3dj")
+grass_color_ramp = SubResource("Gradient_ids8r")
+dirt_color_ramp = SubResource("Gradient_dnhof")
+grass_step_height = 0.08
+grass_edge_fringe = null
+
+[node name="WorldContainer" type="Node3D" parent="." unique_id=1131407873]
+
+[node name="PersistentBase" parent="." unique_id=1377701126 instance=ExtResource("3_yq6so")]
+
+[node name="PersistentCargo" type="Node3D" parent="." unique_id=1691623185]
+
+[node name="Player" parent="." unique_id=1406212563 instance=ExtResource("5_tel4y")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.15, 0.8)
+
+[node name="WorldViewport" type="SubViewport" parent="." unique_id=1764760485]
+size = Vector2i(480, 270)
+render_target_update_mode = 4
+
+[node name="CameraRig" parent="WorldViewport" unique_id=24470749 instance=ExtResource("7_5q0nq")]
+
+[node name="Systems" type="Node" parent="." unique_id=1510591846]
+
+[node name="SimulationClock" type="Node" parent="Systems" unique_id=234435523]
+script = ExtResource("9_j8jky")
+
+[node name="SlimeStats" type="Node" parent="Systems" unique_id=242871479]
+script = ExtResource("10_kmb1v")
+
+[node name="Inventory" type="Node" parent="Systems" unique_id=1759333456]
+script = ExtResource("11_fuf3a")
+
+[node name="CargoTracker" type="Node" parent="Systems" unique_id=1969667408]
+script = ExtResource("12_pibwh")
+
+[node name="WorldController" type="Node" parent="Systems" unique_id=195698116]
+script = ExtResource("13_c6pm6")
+
+[node name="CollapseController" type="Node" parent="Systems" unique_id=488932954]
+script = ExtResource("14_5he1u")
+
+[node name="WarpController" type="Node" parent="Systems" unique_id=2083753271]
+script = ExtResource("15_5poiv")
+
+[node name="InteractionController" type="Node" parent="Systems" unique_id=1152325277]
+script = ExtResource("16_2cjbq")
+
+[node name="AudioSynth" type="Node" parent="Systems" unique_id=1806542047]
+script = ExtResource("17_chjal")
+
+[node name="UILayer" type="CanvasLayer" parent="." unique_id=192910162]
+layer = 10
+
+[node name="HUD" parent="UILayer" unique_id=1776152048 instance=ExtResource("18_cjqg0")]
+anchors_preset = 15
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="ModalCenter" type="CenterContainer" parent="UILayer" unique_id=960141687]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+
+[node name="CoreUI" type="PanelContainer" parent="UILayer/ModalCenter" unique_id=2115329802]
+visible = false
+layout_mode = 2
+script = ExtResource("20_txyw0")
+
+[node name="EscMenu" type="PanelContainer" parent="UILayer/ModalCenter" unique_id=117594389]
+visible = false
+layout_mode = 2
+script = ExtResource("21_vc5cj")
+
+[node name="InventoryUI" type="Control" parent="UILayer" unique_id=1782683544]
+visible = false
+layout_mode = 3
+anchors_preset = 0
+script = ExtResource("22_nvyfr")
+
+[node name="BrewingMinigame" type="Control" parent="UILayer" unique_id=338013305]
+visible = false
+layout_mode = 3
+anchors_preset = 0
+script = ExtResource("23_ty1g6")
+
+[node name="CraftingMinigame" type="Control" parent="UILayer" unique_id=743256247]
+visible = false
+layout_mode = 3
+anchors_preset = 0
+script = ExtResource("24_j2jfr")
+
+[node name="DebugMenu" type="PanelContainer" parent="UILayer" unique_id=63032041]
+visible = false
+offset_left = 12.0
+offset_top = 130.0
+offset_right = 12.0
+offset_bottom = 130.0
+script = ExtResource("25_bjg73")
+
+[node name="HoverTooltip" type="PanelContainer" parent="UILayer" unique_id=1536842933]
+visible = false
+script = ExtResource("26_bu4jf")
+
+[node name="WorldLoadingScreen" type="Control" parent="UILayer" unique_id=1153617925]
+visible = false
+layout_mode = 3
+anchors_preset = 0
+script = ExtResource("27_o7ddy")

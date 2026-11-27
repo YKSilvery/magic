@@ -1,0 +1,78 @@
+; Engine configuration file.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
+
+config_version=5
+
+[application]
+
+config/name="magic"
+run/main_scene="res://scenes/main.tscn"
+config/features=PackedStringArray("4.7", "Forward Plus")
+config/icon="res://icon.svg"
+
+[autoload]
+
+_mcp_game_helper="*res://addons/godot_ai/runtime/game_helper.gd"
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/size/mode=3
+window/stretch/aspect="expand"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/godot_ai/plugin.cfg")
+
+[gui]
+
+theme/custom="res://assets/themes/pixel_ui_theme.tres"
+
+[physics]
+
+3d/physics_engine="Jolt Physics"
+
+[rendering]
+
+rendering_device/driver.windows="d3d12"
+
+[shader_globals]
+
+collapse_radius={
+"type": "float",
+"value": 102.0
+}
+collapse_center={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+collapse_active={
+"type": "float",
+"value": 0.0
+}
+warp_phase={
+"type": "float",
+"value": 0.0
+}
+sim_time={
+"type": "float",
+"value": 0.0
+}
+player_world_pos={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+world_shadow_dark={
+"type": "color",
+"value": Color(0.3, 0.56, 0.8, 1)
+}
+world_shadow_light={
+"type": "color",
+"value": Color(0.5, 0.78, 0.94, 1)
+}
