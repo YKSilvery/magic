@@ -38,7 +38,6 @@ const SLIME_BASE_RADIUS: float = 0.42 # m at M0
 
 # --- Fuel & Warp ---
 const INITIAL_CORE_FUEL: float = 1.0 # units (not enough to warp)
-const ALCHEMY_FUEL_COST: float = 0.1 # core fuel per completed craft
 const FUEL_MASS_PER_UNIT: float = 0.25 # kg
 const WARP_BASE_FUEL: float = 3.0 # F = ceil(3 + L / 50)
 const WARP_PAYLOAD_DIVISOR: float = 50.0
@@ -69,6 +68,7 @@ const SHIP_FLOOR_Y: float = 0.0
 const DAMAGE_POINTS_PER_FULL_STRENGTH := 100.0
 
 # --- Actor status effects ---
+const RECOVERY_FRACTION_PER_SECOND := 0.02
 const AGILITY_DECAY_SECONDS := 300.0
 const WET_DECAY_SECONDS := 20.0
 const MOSS_AGILITY_STRENGTH := 0.125

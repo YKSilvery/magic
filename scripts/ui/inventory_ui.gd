@@ -9,7 +9,7 @@ const _InventoryGridWidget = preload("res://scripts/ui/inventory_grid_widget.gd"
 
 const Workshop = preload("res://scripts/ui/workshop_ui.gd")
 const _Icons = preload("res://scripts/ui/pixel_icons.gd")
-const CATEGORIES := {"all": "全部物品", "material": "材料", "consumable": "可食用", "tool": "工具", "container": "容器", "station": "设施", "fuel": "燃料", "knowledge": "知识"}
+const CATEGORIES := {"all": "全部物品", "material": "材料", "consumable": "可食用", "tool": "工具", "weapon": "武器", "container": "容器", "station": "设施", "fuel": "燃料", "knowledge": "知识"}
 
 signal drop_requested(stack_index: int, count: int)
 signal main_hand_drop_requested()
@@ -415,7 +415,7 @@ func _input(event: InputEvent) -> void:
 					if not warp_locked:
 						main_hand_drop_requested.emit()
 				elif (_grid_widget != null and _grid_widget.get_global_rect().grow(8.0).has_point(release_pos)) or (_grid_panel != null and _grid_panel.get_global_rect().grow(8.0).has_point(release_pos)):
-					if inventory != null:
+					if inventory != null and not _try_pour(info.get("inst"), _grid_widget.item_at(release_pos)):
 						inventory.unequip_main_hand()
 			else:
 				if not info.is_empty():
@@ -486,8 +486,11 @@ func _cancel_mh_drag() -> void:
 func _on_grid_item_dropped_at(info: Dictionary, global_pos: Vector2) -> void:
 	if inventory == null or _main_hand_slot == null:
 		return
+	var source: ItemInstance = info.get("inst")
 	if _main_hand_slot.get_global_rect().grow(8.0).has_point(global_pos):
-		var s_idx: int = int(info.get("stack_index", -1))
+		if _try_pour(source, inventory.get_main_hand_item()):
+			return
+		var s_idx := inventory.stacks.find(source)
 		if s_idx >= 0 and inventory.equip_to_main_hand_from_stack(s_idx):
 			var mh := inventory.get_main_hand_item()
 			if mh != null:
@@ -496,6 +499,8 @@ func _on_grid_item_dropped_at(info: Dictionary, global_pos: Vector2) -> void:
 				_update_detail_panel(_selected_info)
 				_rebuild_action_buttons(_selected_info)
 				_style_main_hand_slot(_mh_hovered, true)
+		return
+	_try_pour(source, _grid_widget.item_at(global_pos))
 
 func _on_grid_item_clicked(info: Dictionary) -> void:
 	_selected_info = info.duplicate()
@@ -550,8 +555,9 @@ func _update_detail_panel(info: Dictionary) -> void:
 			total_mass = inst.get_total_mass()
 			contents_mass = inst.get_contents_mass()
 		prop_lines.append_array(ItemInstance.get_inspection_weights(def, cnt, total_mass, contents_mass))
-		if def.is_container and inst != null:
+		if inst != null and (def.is_container or def.is_chargeable_weapon()):
 			prop_lines.append(inst.get_inspection_contents())
+		if inst != null and def.is_container and not def.is_chargeable_weapon():
 			var dose := inst.get_contents_total_units() if info.get("is_main_hand", false) else ItemInstance.BACKPACK_DRINK_UNITS
 			var effects := inst.get_inspection_drink(dose)
 			if not effects.is_empty():
@@ -588,13 +594,13 @@ func _rebuild_action_buttons(info: Dictionary) -> void:
 		var held: bool = info.get("is_main_hand", false)
 		var subject := inventory.get_main_hand_item() if held else (inventory.stacks[index] if index >= 0 and index < inventory.stacks.size() else null)
 		state = [subject, index, held, warp_controller != null and warp_controller.is_warping]
-		if not held and subject != null and subject.get_def().is_container:
+		if subject != null and subject.get_container_capacity() > 0.0:
 			state.append(subject.contents.is_empty())
-			state.append(ItemInstance.get_drink_blocker(subject.contents))
+			if not held:
+				state.append(ItemInstance.get_drink_blocker(subject.contents))
 			if not subject.contents.is_empty():
-				for target in inventory.get_containers(true):
-					if target != subject:
-						state.append([target, target == inventory.main_hand_item, target.get_contents_total_units(), target.get_container_capacity()])
+				for target in inventory.get_pour_targets(subject):
+					state.append([target, target == inventory.main_hand_item, target.get_contents_total_units(), target.get_channel_capacity()])
 	if state == _action_state:
 		return
 	_action_state = state
@@ -622,6 +628,8 @@ func _rebuild_action_buttons(info: Dictionary) -> void:
 		drop_mh_btn.disabled = warp_locked
 		drop_mh_btn.pressed.connect(func(): main_hand_drop_requested.emit())
 		_actions_box.add_child(drop_mh_btn)
+		if mh.get_container_capacity() > 0.0 and not mh.contents.is_empty():
+			_add_pour_action(mh)
 		return
 
 	var idx: int = int(info.get("stack_index", -1))
@@ -653,7 +661,7 @@ func _rebuild_action_buttons(info: Dictionary) -> void:
 		_UIPanelStyle.accent_button(mortar_btn)
 		_actions_box.add_child(mortar_btn)
 
-	if def.is_container:
+	if def.is_container and not def.is_chargeable_weapon():
 		if not inst.contents.is_empty():
 			var blocker := ItemInstance.get_drink_blocker(inst.contents)
 			var drink_btn := _make_action_btn("use", "饮用" if blocker.is_empty() else blocker)
@@ -662,27 +670,7 @@ func _rebuild_action_buttons(info: Dictionary) -> void:
 			_UIPanelStyle.accent_button(drink_btn)
 			_actions_box.add_child(drink_btn)
 
-			var targets := inventory.get_containers(true)
-			targets.erase(inst)
-			if not targets.is_empty():
-				var pour := MenuButton.new()
-				_make_action_btn("pour", "分装液体 · 选择目标容器和份数，按原比例转移。", pour)
-				pour.flat = false
-				var popup := pour.get_popup()
-				for i in targets.size():
-					var target := targets[i]
-					var amounts := "%s / %s" % [ItemInstance.format_units(target.get_contents_total_units()),
-						ItemInstance.format_units(target.get_container_capacity())]
-					var label := target.get_def().display_name + ("（主手）" if target == inventory.main_hand_item else "")
-					popup.add_icon_item(_Icons.get_icon(target.item_id), "%s · %s" % [label, amounts], i)
-					popup.set_item_tooltip(i, target.get_contents_summary(true))
-					popup.set_item_disabled(i, target.get_contents_total_units() >= target.get_container_capacity())
-				popup.id_pressed.connect(func(id: int):
-					var target := targets[id]
-					var limit := minf(inst.get_contents_total_units(), target.get_container_capacity() - target.get_contents_total_units())
-					_pour_dialog.choose(target, limit, func(units: float): inventory.transfer_contents(inst, target, units))
-				)
-				_actions_box.add_child(pour)
+			_add_pour_action(inst)
 
 			var emp_btn := _make_action_btn("empty", "倒空")
 			emp_btn.pressed.connect(func(): empty_container_requested.emit(idx))
@@ -698,7 +686,35 @@ func _rebuild_action_buttons(info: Dictionary) -> void:
 	drop1_btn.pressed.connect(func(): drop_requested.emit(idx, 1))
 	_actions_box.add_child(drop1_btn)
 
+func _add_pour_action(inst: ItemInstance) -> void:
+	var targets := inventory.get_pour_targets(inst)
+	if not targets.is_empty():
+		var pour := MenuButton.new()
+		var hint := "分装液体或为武器充能"
+		_make_action_btn("pour", hint + " · 选择目标和份数，按原比例转移。", pour)
+		pour.flat = false
+		var popup := pour.get_popup()
+		for i in targets.size():
+			var target := targets[i]
+			var amounts := "%s / %s" % [ItemInstance.format_units(target.get_contents_total_units()),
+				ItemInstance.format_units(target.get_channel_capacity())]
+			var label := target.get_def().display_name + ("（主手）" if target == inventory.main_hand_item else "")
+			popup.add_icon_item(_Icons.get_icon(target.item_id), "%s · %s" % [label, amounts], i)
+			popup.set_item_tooltip(i, target.get_contents_summary(true))
+			popup.set_item_disabled(i, target.get_contents_total_units() >= target.get_channel_capacity())
+		popup.id_pressed.connect(func(id: int): _try_pour(inst, targets[id]))
+		_actions_box.add_child(pour)
+
+func _try_pour(source: ItemInstance, target: ItemInstance) -> bool:
+	if source == null or target == null or source.contents.is_empty() or not inventory.get_pour_targets(source).has(target):
+		return false
+	var limit := minf(source.get_contents_total_units(), target.get_channel_capacity() - target.get_contents_total_units())
+	_pour_dialog.choose(source, target, limit, func(units: float): inventory.transfer_contents(source, target, units))
+	return true
+
 func _throw_hint(def: ItemDefinition) -> String:
+	if def.is_wand():
+		return "从容器充能后，按 T 向光标发射。"
 	return "按住 T 瞄准，松开投掷，命中时碎裂。" if def.shatter_radius > 0.0 else "按 R 向光标投掷。"
 
 func _make_action_btn(symbol: String, hint: String, btn: Button = null) -> Button:

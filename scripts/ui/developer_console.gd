@@ -1,9 +1,8 @@
 extends CanvasLayer
 
-const Portal := preload("res://scenes/world/portal_ruin.tscn")
-const Chest := preload("res://scenes/world/treasure_chest.tscn")
-const Altar := preload("res://scripts/world/cognition_altar.gd")
-const Patroller := preload("res://scripts/world/ancient_patroller.gd")
+const DebugSpawn := preload("res://scripts/world/debug_spawn.gd")
+const SPAWN_RESOURCES := DebugSpawn.SPAWN_RESOURCES
+const SPAWN_TYPES := DebugSpawn.SPAWN_TYPES
 
 const LANDMARKS := {
 	"ore": "金属矿带",
@@ -16,7 +15,7 @@ const LANDMARK_GROUPS := {
 	"ruin": "ancient_courtyard",
 	"portal": "portal_ruins",
 }
-const RESOURCE_ALIASES := {"metal": "mat_metal", "crystal": "mat_crystal", "fiber": "mat_fiber", "thorns": "mat_fiber"}
+const RESOURCE_ALIASES := DebugSpawn.RESOURCE_ALIASES
 const TARGET_EXAMPLES := "ore（矿带）、metal（金属矿）、crystal（晶簇）、thorns（可采荆棘）、thicket（荆棘丛）、pond（水池）、ruin（大遗迹）、portal（传送门）或物品 ID"
 
 var game: GameRoot
@@ -133,7 +132,7 @@ func _completion_candidates(args: PackedStringArray) -> PackedStringArray:
 				options.append_array(PackedStringArray(RESOURCE_ALIASES.keys()))
 				options.append_array(PackedStringArray(ItemDatabase.get_all_item_ids()))
 			"spawn":
-				return PackedStringArray(["portal", "chest", "altar", "patroller"])
+				return _spawn_candidates()
 			"circle":
 				return PackedStringArray(["auto"])
 			"list", "/list":
@@ -185,6 +184,11 @@ func _submit(line: String) -> void:
 	var args := line.replace("\t", " ").split(" ", false)
 	if args.is_empty():
 		return
+	var normalized := " ".join(args).to_lower()
+	for index in range(_history.size() - 1, -1, -1):
+		if " ".join(_history[index].replace("\t", " ").split(" ", false)).to_lower() == normalized:
+			_history.remove_at(index)
+			break
 	if _history.size() >= 128:
 		_history.remove_at(0)
 	_history.append(line)
@@ -204,7 +208,8 @@ func execute(args: PackedStringArray) -> String:
 				"items [关键词] — 列出物品 ID，支持按 ID 或名称筛选",
 				"give <物品ID> [数量] — 放入背包，受负重限制",
 				"drop <物品ID> [数量] — 生成在附近地面",
-				"spawn <portal|chest|altar|patroller> [X Z] — 生成建筑或敌人",
+				"spawn list [关键词] — 查询可生成的世界资源、设施与陷阱",
+				"spawn <类型> [X Z] — 生成目标，省略坐标则放在附近",
 				"circle [半径|auto] — 查看毒圈、固定半径或恢复自动收缩",
 				"locate <目标> — 查看最近目标的坐标和距离",
 				"tp <目标> — 传送到最近目标附近的安全地面",
@@ -311,9 +316,33 @@ func _provide_bottled_liquid(liquid: ItemDefinition, count: int, give: bool, ori
 		provided += portion
 	return provided
 
+func _spawn_candidates() -> PackedStringArray:
+	var choices := PackedStringArray(["list"])
+	choices.append_array(PackedStringArray(SPAWN_TYPES.keys()))
+	choices.append_array(PackedStringArray(SPAWN_RESOURCES))
+	choices.append_array(PackedStringArray(RESOURCE_ALIASES.keys()))
+	choices.sort()
+	return choices
+
+func _list_spawn_types(filter: String) -> String:
+	var matches := PackedStringArray()
+	for kind in _spawn_candidates():
+		if kind == "list":
+			continue
+		var item_id: String = RESOURCE_ALIASES.get(kind, kind)
+		var label: String = SPAWN_TYPES.get(kind, "")
+		if label.is_empty():
+			label = ResourceNode.DEPOSITS.get(item_id, {}).get("name", ItemDatabase.get_item(item_id).display_name)
+		var row := "%s  %s" % [kind, label]
+		if filter.is_empty() or row.containsn(filter):
+			matches.append(row)
+	return "没有匹配的生成类型。" if matches.is_empty() else "\n".join(matches)
+
 func _spawn_command(args: PackedStringArray) -> String:
+	if args.size() == 1 or args[1].to_lower() == "list":
+		return _list_spawn_types(" ".join(args.slice(2)))
 	if args.size() != 2 and args.size() != 4:
-		return "用法  spawn <portal|chest|altar|patroller> [X Z]"
+		return "用法  spawn <类型> [X Z]。输入 spawn list 查看类型。"
 	var point := _default_spawn_point()
 	if args.size() == 4:
 		if not args[2].is_valid_float() or not args[3].is_valid_float():
@@ -321,32 +350,22 @@ func _spawn_command(args: PackedStringArray) -> String:
 		point = Vector2(float(args[2]), float(args[3]))
 	if not game.world_controller.contains_point(point):
 		return "生成位置超出地图范围。"
-	var parent := game.world_controller.get_world_items_parent()
+	var kind := args[1].to_lower()
+	var item_id: String = RESOURCE_ALIASES.get(kind, kind)
+	if not SPAWN_TYPES.has(kind) and not item_id in SPAWN_RESOURCES:
+		return "未知类型。输入 spawn list 查看类型。"
 	var position := Vector3(point.x, 0.0, point.y)
 	position.y = game.world_controller.get_ground_height_at(position)
-	var entity: Node3D
-	var kind := args[1].to_lower()
-	match kind:
-		"portal":
-			entity = Portal.instantiate() as Node3D
-		"chest":
-			entity = Chest.instantiate() as Node3D
-		"altar":
-			entity = Altar.new()
-		"patroller":
-			# The patroller uses its parent's local origin as its patrol area.
-			var patrol_area := Node3D.new()
-			patrol_area.name = "DebugPatrolArea"
-			patrol_area.position = parent.to_local(position)
-			parent.add_child(patrol_area, true)
-			var patroller := Patroller.new()
-			patrol_area.add_child(patroller)
-			patroller.setup()
-			return "已生成 patroller（X %.1f，Z %.1f）。" % [point.x, point.y]
-		_:
-			return "未知类型。可用类型为 portal、chest、altar、patroller。"
-	entity.position = parent.to_local(position)
-	parent.add_child(entity, true)
+	var session := game.get_node_or_null("CoopSession")
+	var created: bool
+	if session != null and session.active():
+		if not session.multiplayer.is_server():
+			return "联机时由房主执行生成命令。"
+		created = session.get_node("Fixtures").spawn_debug(kind, position)
+	else:
+		created = DebugSpawn.create(game, kind, position)
+	if not created:
+		return "无法生成 %s。" % kind
 	return "已生成 %s（X %.1f，Z %.1f）。" % [kind, point.x, point.y]
 
 func _default_spawn_point() -> Vector2:

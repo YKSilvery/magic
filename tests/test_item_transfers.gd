@@ -1,11 +1,31 @@
 extends SceneTree
 
 const Mix = preload("res://scripts/data/mixture.gd")
+class SimulatedReplicaBrewing extends BrewingMinigame:
+	func _is_station_replica() -> bool:
+		return is_instance_valid(_shared_station)
+
+class StationUpdateRecorder extends Node:
+	var messages: Array = []
+	var refinement := Callable()
+	var refinement_calls := 0
+
+	func refine_at_station(_station: PhysicalItem, _previous: Dictionary, _contents: Dictionary, callback: Callable) -> void:
+		refinement = callback
+		refinement_calls += 1
+
+	func update_brewing_station(_station: PhysicalItem, contents: Dictionary, wear: float, transaction: int = 0) -> void:
+		messages.append([contents.duplicate(true), wear, transaction])
+
+	func close_brewing_station(_station: PhysicalItem) -> void:
+		messages.append("released")
+
 var failures := 0
 var inv := Inventory.new()
 var stats := SlimeStats.new()
 var base := PersistentBase.new()
 var brew := BrewingMinigame.new()
+var brewing_station := PhysicalItem.new()
 
 func _initialize() -> void:
 	run.call_deferred()
@@ -17,18 +37,64 @@ func check(ok: bool, description: String) -> void:
 func run() -> void:
 	root.add_child(base)
 	root.add_child(brew)
+	root.add_child(brewing_station)
+	brewing_station.setup_raw("alchemy_workbench", 1)
 	inv.setup(stats)
 	brew.setup(inv, base)
 	_check_sip_and_pour()
 	_check_grinding_and_storage()
 	_check_refinement()
+	_check_glycerin_refinement()
+	_check_final_refinement()
+	_check_replica_refinement()
+	_check_batched_station_updates()
 	_check_instances()
 	_check_consume_signals()
 	brew.free()
+	brewing_station.free()
 	base.free()
 	inv.free()
 	stats.free()
 	quit(1 if failures else 0)
+
+func _check_batched_station_updates() -> void:
+	var replica := SimulatedReplicaBrewing.new()
+	var recorder := StationUpdateRecorder.new()
+	root.add_child(replica)
+	root.add_child(recorder)
+	replica.setup(inv, base)
+	replica._shared_station = recorder
+	replica._activate_station(brewing_station, {}, 100.0, 0.0)
+	brewing_station.durability = 100.0
+	brewing_station.brewing_wear_applied = 0.0
+	replica._station_bowl_contents = {"gel_paste": 0.5}
+	replica._update_station(1.0, true)
+	replica._station_bowl_contents["gel_paste"] = 1.0
+	replica._update_station(1.0, true)
+	check(recorder.messages.is_empty() and replica._station_durability == 98.0, "Replica predicts accumulated wear without sending every grinding step")
+	replica._process(BrewingMinigame.STATION_SYNC_INTERVAL)
+	check(recorder.messages == [[{"gel_paste": 1.0}, 2.0, 0]], "Intervals submit one combined grinding snapshot")
+	brewing_station.durability = 93.0
+	brewing_station.brewing_wear_applied = 2.0
+	replica._sync_station_durability()
+	check(replica._station_durability == 93.0, "Replica adds environmental wear without charging again for acknowledged grinding")
+	replica._station_bowl_contents["gel_paste"] = 1.25
+	replica._update_station(0.5, true)
+	replica.close_panel()
+	check(recorder.messages.slice(1) == [[{"gel_paste": 1.25}, 0.5, 0], "released"], "Closing flushes remaining contents and wear before releasing the station")
+	inv.reset()
+	replica._shared_station = recorder
+	replica._activate_station(brewing_station, {"gel_paste": 1.0}, 93.0, 2.0)
+	var target := carrier("glass_vial", {})
+	replica._station_bowl_contents["gel_paste"] = 1.5
+	replica._update_station(1.0, true)
+	replica._store_portion(target, 0.5)
+	check(recorder.messages.back() == [{"gel_paste": 1.0}, 1.0, 0]
+			and target.contents == {"gel_paste": 0.5},
+			"Pour immediately commits the post-pour contents and pending wear once")
+	replica.close_panel()
+	replica.free()
+	recorder.free()
 
 func carrier(id: String, parts: Dictionary) -> ItemInstance:
 	var vessel := ItemInstance.new(id, 1, 100.0, parts)
@@ -44,14 +110,13 @@ func _check_sip_and_pour() -> void:
 	brew._container_opt.select(brew._container_refs.find(vial))
 	brew._on_store_into_container()
 	check(brew._pour_dialog.visible and bowl.get_contents_total_units() == 4.0, "Choosing a bottle leaves both vessels intact")
-	brew._pour_dialog._amount.text = "0.6"
-	brew._pour_dialog.confirmed.emit()
-	check(bowl.get_contents_total_units() == 4.0, "An oversized amount cannot submit the pour")
+	brew._pour_dialog._charge.value = 0.6
+	check(brew._pour_dialog._charge.value == 0.5, "The slider clamps selection to remaining bottle capacity")
 	brew._pour_dialog.canceled.emit()
 	brew._pour_dialog.hide()
 	check(bowl.get_contents_total_units() == 4.0, "Cancel preserves the whole mixture")
 	brew._on_store_into_container()
-	brew._pour_dialog._amount.text = "0.2"
+	brew._pour_dialog._charge.value = 0.2
 	brew._pour_dialog.confirmed.emit()
 	check(is_equal_approx(vial.get_contents_total_units(), 2.7) and is_equal_approx(vial.contents.potion_jump, 0.05), "Bottling accepts a fractional dose from a mixed bowl")
 	brew._on_store_into_container()
@@ -102,25 +167,97 @@ func _check_refinement() -> void:
 	inv.reset()
 	var source := carrier("wood_bowl", {"gel_paste": 2.0, "potion_jump": 1.0})
 	var recipe := ItemDatabase.get_recipe("alchemy_heal_potion")
-	brew.open_station_panel()
+	brew.open_station_panel(brewing_station)
 	brew._station_bowl_contents.assign({"gel_paste": 7.0})
+	base.core_fuel_units = 0.0
 	var fuel := base.core_fuel_units
+	inv.add_item("mat_bubble_fruit", 1)
 	brew._on_alchemy_refine(recipe)
-	check(base.core_fuel_units == fuel and source.get_contents_total_units() == 3.0 and brew._get_bowl_total_units() == 7.0, "Refining preflights capacity for product and companion solutes")
+	check(base.core_fuel_units == fuel and source.get_contents_total_units() == 3.0 and inv.get_item_count("mat_bubble_fruit") == 1 and brew._get_bowl_total_units() == 7.0, "Refining preflights capacity for product and companion solutes")
 	brew._on_empty_bowl()
 	brew._on_alchemy_refine(recipe)
 	check(source.contents.is_empty() and brew._station_bowl_contents == {"potion_jump": 1.0, "potion_heal": 1.0}, "Refining transfers co-solutes and converts exactly two gel units")
-	check(is_equal_approx(fuel - base.core_fuel_units, GameConfig.ALCHEMY_FUEL_COST), "Fuel charged once on successful refinement")
+	check(fuel == base.core_fuel_units and inv.get_item_count("mat_bubble_fruit") == 0 and brewing_station.durability == 90.0, "Refinement consumes one bubble fruit and ten station durability without core fuel")
 	inv.equip_to_main_hand_from_stack(inv.stacks.find(source))
 	brew._refresh_ui()
 	check(brew._container_refs.has(source), "Station can bottle into the main hand")
 	brew._container_opt.select(brew._container_refs.find(source))
 	brew._on_store_into_container()
-	brew._pour_dialog._amount.text = "0.125"
+	brew._pour_dialog._charge.value = 0.125
 	brew._pour_dialog.confirmed.emit()
 	check(source.contents == {"potion_jump": 0.0625, "potion_heal": 0.0625}
 			and is_equal_approx(brew._get_bowl_total_units(), 1.875), "Station dispensing meters a mixed fractional dose")
 	brew.close_panel()
+
+func _check_glycerin_refinement() -> void:
+	inv.reset()
+	var source := carrier("wood_bowl", {"fuel": 1.0, "bubble_water": 0.5})
+	brew.open_station_panel(brewing_station)
+	brew._on_empty_bowl()
+	var recipe := ItemDatabase.get_recipe("alchemy_magic_glycerin")
+	var core_fuel := base.core_fuel_units
+	var durability := brewing_station.durability
+	brew._on_alchemy_refine(recipe)
+	check(source.get_contents_total_units() == 1.5 and brew._station_bowl_contents.is_empty(), "Glycerin requires a solid ingredient before drawing liquid")
+	inv.add_item("mat_fiber", 1)
+	brew._on_alchemy_refine(recipe)
+	check(source.contents.is_empty() and inv.get_item_count("mat_fiber") == 0 and base.core_fuel_units == core_fuel
+			and brewing_station.durability == durability - 10.0
+			and brew._station_bowl_contents == {"magic_glycerin": 1.0, "bubble_water": 0.5},
+			"Glycerin converts one fuel unit plus fiber and preserves co-solutes")
+	brew._on_empty_bowl()
+	brew.close_panel()
+
+func _check_final_refinement() -> void:
+	inv.reset()
+	var station := PhysicalItem.new()
+	root.add_child(station)
+	station.setup_raw("alchemy_workbench", 1)
+	brew.open_station_panel(station)
+	var recipe := ItemDatabase.get_recipe("alchemy_heal_potion")
+	var source := carrier("wood_bowl", {})
+	inv.add_item("mat_bubble_fruit", 10)
+	for n in 10:
+		source.contents = {"gel_paste": 2.0}
+		brew._on_alchemy_refine(recipe)
+		check(station.durability == 100.0 - 10.0 * (n + 1), "Refinement batch %d consumes ten durability" % (n + 1))
+		if n < 9:
+			brew._on_empty_bowl()
+	var recovered := 0.0
+	for body in root.get_children():
+		if body is PhysicalItem and body.item_id == "wood_bowl":
+			recovered += float(body.contents.get("potion_heal", 0.0))
+			body.free()
+	check(station.is_queued_for_deletion() and recovered == 1.0 and source.contents.is_empty()
+			and inv.get_item_count("mat_bubble_fruit") == 0, "The tenth batch breaks the station and drops its product in a recoverable bowl")
+	station.free()
+
+func _check_replica_refinement() -> void:
+	inv.reset()
+	var replica := SimulatedReplicaBrewing.new()
+	var recorder := StationUpdateRecorder.new()
+	root.add_child(replica)
+	root.add_child(recorder)
+	replica.setup(inv, base)
+	replica._shared_station = recorder
+	brewing_station.durability = 100.0
+	replica._activate_station(brewing_station, {}, 100.0, brewing_station.brewing_wear_applied)
+	var recipe := ItemDatabase.get_recipe("alchemy_heal_potion")
+	var source := carrier("wood_bowl", {"gel_paste": 4.0})
+	inv.add_item("mat_bubble_fruit", 2)
+	replica._on_alchemy_refine(recipe)
+	replica._on_alchemy_refine(recipe)
+	check(recorder.refinement_calls == 1 and replica._station_bowl_contents.is_empty() and inv.get_item_count("mat_bubble_fruit") == 1, "A pending replica batch reserves ingredients once and waits for the host")
+	recorder.refinement.call(false)
+	check(source.contents == {"gel_paste": 4.0} and inv.get_item_count("mat_bubble_fruit") == 2 and replica._station_durability == 100.0, "A rejected replica batch restores the liquid and fruit without wear")
+	replica._on_alchemy_refine(recipe)
+	recorder.refinement.call(true)
+	check(source.contents == {"gel_paste": 2.0} and inv.get_item_count("mat_bubble_fruit") == 1
+			and replica._station_bowl_contents == {"potion_heal": 1.0} and replica._station_durability == 90.0,
+			"An acknowledged replica batch commits once")
+	replica.close_panel()
+	replica.free()
+	recorder.free()
 
 func _check_instances() -> void:
 	inv.reset()
@@ -169,13 +306,18 @@ func _check_instances() -> void:
 
 func _check_consume_signals() -> void:
 	inv.reset()
+	stats.reset()
 	stats.mass = 75.0
 	inv.add_item("mat_gel", 1)
-	stats.mass_changed.connect(func(_new, _old):
+	stats.buffs_changed.connect(func():
 		check(inv.get_item_count("mat_gel") == 0, "Heal listeners cannot consume the reserved solid a second time")
 	, CONNECT_ONE_SHOT)
 	var ate := inv.use_item_at(0)
-	check(ate.ok and is_equal_approx(stats.mass, 79.0), "Consuming one fruit applies exactly one dose")
+	check(ate.ok and is_equal_approx(stats.mass, 75.0) and is_equal_approx(ate.amount, 4.0), "Consuming one fruit queues exactly one dose")
+	stats.tick(2.1)
+	check(is_equal_approx(stats.mass, 79.0), "The whole fruit dose is delivered")
 	stats.set_mass_direct(GameConfig.SLIME_INITIAL_MASS)
 	inv.add_item("mat_gel", 1)
-	check(inv.use_item_at(0).ok and inv.get_item_count("mat_gel") == 0 and is_equal_approx(stats.mass, 104.0), "Eating at starting mass spends one fruit and grows the Slime")
+	check(inv.use_item_at(0).ok and inv.get_item_count("mat_gel") == 0, "Eating at starting mass spends one fruit")
+	stats.tick(2.1)
+	check(is_equal_approx(stats.mass, 104.0), "The recovery buff grows the Slime above starting mass")

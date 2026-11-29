@@ -1,20 +1,24 @@
 class_name PhysicalItem
 extends RigidBody3D
 
+const BREWING_MIX := preload("res://scripts/data/mixture.gd")
+
 signal durability_destroyed(item_id: String, count: int)
 
 const WaterPhysics := preload("res://scripts/world/water_physics.gd")
 const PUSHABLE_CARGO_LAYER := 8
 
-const MagicResourceArt := preload("res://scripts/world/magic_resource_art.gd")
 
 var item_id: String = ""
 var count: int = 1
 var durability: float = 100.0
+var brewing_wear_applied := 0.0
 var contents: Dictionary = {}
 var states: Dictionary = {}
 var surface_channels: Dictionary = {}
 var is_claimed: bool = false
+var network_item_id := 0
+var loot_owner_peer := 0
 
 var _mesh_instance: MeshInstance3D
 var _relative_water_density := 1.0
@@ -114,6 +118,8 @@ func _sync_state_group() -> void:
 		add_to_group("timed_item_states")
 
 func advance_states(dt: float) -> void:
+	if network_item_id > 0 and not multiplayer.is_server():
+		return
 	if not is_claimed:
 		ItemInstance.advance_state_map(states, dt)
 	_sync_state_group()
@@ -148,7 +154,7 @@ func update_count(new_count: int) -> void:
 	_refresh_scale_and_mass()
 
 func apply_durability_decay(amount: float) -> void:
-	if is_claimed or amount <= 0.0:
+	if is_claimed or amount <= 0.0 or (network_item_id > 0 and not multiplayer.is_server()):
 		return
 	durability = maxf(0.0, durability - amount)
 	_update_hp_bar_visual()
@@ -157,7 +163,28 @@ func apply_durability_decay(amount: float) -> void:
 		durability_destroyed.emit(item_id, count)
 		queue_free()
 
+func apply_brewing_update(new_contents: Dictionary, wear: float, preserve_on_break: bool = false) -> void:
+	if contents != new_contents:
+		contents = new_contents.duplicate(true)
+		refresh_mass_and_buoyancy()
+	brewing_wear_applied += wear
+	if preserve_on_break and wear > 0.0 and durability - wear <= 0.001:
+		var drop_height := 0.6
+		while BREWING_MIX.total(contents) > 0.0:
+			var recovered := ItemInstance.new("wood_bowl")
+			recovered.contents = BREWING_MIX.take(contents, recovered.get_container_capacity())
+			var bowl := PhysicalItem.new()
+			get_parent().add_child(bowl)
+			bowl.setup_from_instance(recovered)
+			bowl.global_position = global_position + Vector3(0, drop_height, 0)
+			drop_height += 0.4
+			get_tree().call_group("shared_items", "register_local_drop", bowl)
+	consume_craft_durability(wear)
+
 func consume_craft_durability(amount: float) -> bool:
+	if network_item_id > 0 and not multiplayer.is_server():
+		get_tree().call_group("shared_items", "request_station_wear", self)
+		return false
 	if is_claimed or amount <= 0.0:
 		return false
 	durability = maxf(0.0, durability - amount)
@@ -248,7 +275,7 @@ func get_interact_prompt() -> String:
 	var def := get_def()
 	var nm := def.display_name if def != null else item_id
 	if def != null and not def.can_pick_up:
-		if def.station_tier > 0:
+		if def.station_tier > 0 or def.is_brewing_station:
 			return "使用 %s" % nm
 		return "%s（不可拾取）" % nm
 	return "拾取 %s ×%d" % [nm, count]
@@ -261,14 +288,17 @@ func get_hover_info(detailed: bool) -> Dictionary:
 	var prompt := "左键吸收"
 	if def != null and not def.can_pick_up:
 		prompt = "左键制作（不可拾取）" if def.station_tier > 0 else "不可拾取"
+		if def.is_brewing_station:
+			prompt = "左键炼药（不可拾取）"
 	elif count > 1:
 		title += " ×%d" % count
 
-	var container := to_item_instance() if def != null and def.is_container else null
+	var chargeable := def != null and def.is_chargeable_weapon()
+	var container := to_item_instance() if def != null and (def.is_container or chargeable) else null
 	if not detailed:
 		var body := "%s · %s %d%%" % [prompt, condition, roundi(durability)]
 		if container != null:
-			body += " · 盛装 %s" % container.get_contents_summary(true)
+			body += " · " + (container.get_inspection_contents() if chargeable else "盛装 %s" % container.get_contents_summary(true))
 		return {"title": title, "body": body, "accent": accent}
 
 	var lines := PackedStringArray([prompt, "%s %.1f%%" % [condition, durability]])
@@ -276,9 +306,10 @@ func get_hover_info(detailed: bool) -> Dictionary:
 		lines.append_array(ItemInstance.get_inspection_weights(def, count, get_total_mass(), ItemInstance.substance_mass(contents)))
 		if container != null:
 			lines.append(container.get_inspection_contents())
-			var effects := container.get_inspection_drink(ItemInstance.BACKPACK_DRINK_UNITS)
-			if not effects.is_empty():
-				lines.append("收入背包后 · " + effects)
+			if not chargeable:
+				var effects := container.get_inspection_drink(ItemInstance.BACKPACK_DRINK_UNITS)
+				if not effects.is_empty():
+					lines.append("收入背包后 · " + effects)
 		lines.append_array(def.get_inspection_properties())
 		if not def.description.is_empty():
 			lines.append(def.description)
@@ -315,42 +346,37 @@ func _build_visuals_and_physics() -> void:
 	_refresh_scale_and_mass()
 
 	var def := get_def()
-	if def != null and def.station_tier > 0:
-		add_to_group("crafting_stations")
+	if def != null and (def.station_tier > 0 or def.is_brewing_station):
+		if def.station_tier > 0:
+			add_to_group("crafting_stations")
 		set_collision_layer_value(PUSHABLE_CARGO_LAYER, true)
 		_build_hp_bar()
 		_update_hp_bar_visual()
 
-func _refresh_scale_and_mass() -> void:
+func refresh_mass_and_buoyancy() -> void:
 	var def := get_def()
 	if def == null:
 		return
-	var total_vol := maxf(0.15, get_total_volume())
-	var s := clampf(pow(total_vol, 1.0 / 3.0) * 0.65, 0.28, 1.25)
 	var item_mass := get_total_mass()
 	mass = clampf(item_mass, 0.1, 200.0)
 	var displacement := def.displacement_liters if def.displacement_liters > 0.0 else def.volume_units
 	_relative_water_density = item_mass / maxf(displacement * count, 0.001)
 
-	var vis_scale := clampf(s * 2.1, 0.88, 2.55)
-	if def.category == "material":
-		vis_scale *= 1.30
+func _refresh_scale_and_mass() -> void:
+	var def := get_def()
+	if def == null:
+		return
+	refresh_mass_and_buoyancy()
 	_mesh_instance.mesh = null
 	if is_instance_valid(_visual_root):
 		remove_child(_visual_root)
 		_visual_root.queue_free()
-	var vis: Node3D
-	if item_id in MagicResourceArt.IDS:
-		vis = Node3D.new()
-		MagicResourceArt.build(vis, item_id, true)
-		vis.scale = Vector3.ONE * vis_scale
-	else:
-		vis = ItemMeshBuilder.build_item_visual(item_id, vis_scale)
+	var vis := ItemMeshBuilder.build_world_visual(item_id, count)
 	vis.name = "RichItemVisual"
 	# Compute exact visual bounds so CollisionShape3D bottom sits flush with visual bottom
 	# (eliminates floating items & detached shadows regardless of item shape or tumble orientation).
 	var vis_aabb := ItemMeshBuilder.compute_local_aabb(vis, true)
-	var vis_size := vis_aabb.size if vis_aabb.size != Vector3.ZERO else Vector3(s, s, s)
+	var vis_size := vis_aabb.size if vis_aabb.size != Vector3.ZERO else Vector3.ONE * 0.28
 	var col_w := maxf(vis_size.x, 0.12)
 	var col_h := maxf(vis_size.y, 0.10)
 	var col_d := maxf(vis_size.z, 0.12)

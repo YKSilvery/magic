@@ -36,10 +36,14 @@ func _on_body_entered(body: Node3D) -> void:
 		get_tree().call_group(&"portal_travel", &"on_portal_entered", self)
 
 func is_in_repair_reach(player: PlayerController) -> bool:
-	if _repaired or _repairing or is_collapsed_disabled or is_queued_for_deletion() or not is_instance_valid(player):
+	return is_instance_valid(player) and can_repair_from(player.global_position)
+
+func can_repair_from(actor_position: Vector3) -> bool:
+	if _repaired or _repairing or is_collapsed_disabled or is_queued_for_deletion():
 		return false
-	var offset := player.global_position - global_position
-	return absf(offset.y) <= GameConfig.INTERACT_DISTANCE and Vector2(offset.x, offset.z).length() <= player.get_interact_reach(self)
+	var offset := actor_position - global_position
+	var reach := GameConfig.INTERACT_DISTANCE + float(get_meta("interact_radius_bonus", 0.0))
+	return absf(offset.y) <= GameConfig.INTERACT_DISTANCE and Vector2(offset.x, offset.z).length() <= reach
 
 func enter(player: PlayerController) -> void:
 	if is_operational():
@@ -53,11 +57,17 @@ func repair(player: PlayerController, inventory: Inventory) -> String:
 	_repairing = false
 	if not paid:
 		return _cost_text()
-	_repaired = true
-	film.scale = Vector3(0.035, 0.035, 1.0)
-	_on_collapse_changed()
-	create_tween().tween_property(film, "scale", Vector3.ONE, 0.65).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	apply_repaired()
 	return "传送门已修复，走入蓝色薄膜选择目的地"
+
+func apply_repaired(animate := true) -> void:
+	if _repaired:
+		return
+	_repaired = true
+	_on_collapse_changed()
+	if animate:
+		film.scale = Vector3(0.035, 0.035, 1.0)
+		create_tween().tween_property(film, "scale", Vector3.ONE, 0.65).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 func _on_collapse_changed() -> void:
 	film.visible = is_operational()

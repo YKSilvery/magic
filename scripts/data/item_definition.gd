@@ -3,9 +3,12 @@ extends Resource
 
 const ACTION_NAMES := {"cut": "劈砍", "pick": "镐力", "hammer": "锤力", "impact": "冲击"}
 
+@export var layer := 1 # Earliest layer where this item enters random loot pools.
 @export var id: String = ""
 @export var display_name: String = ""
-@export var category: String = "material" # "material", "consumable", "tool", "container", "station", "fuel"
+@export var category: String = "material" # "material", "consumable", "tool", "weapon", "container", "station", "fuel"
+@export var weapon_type := ""
+@export var wear_per_charge_unit := 0.0
 @export var mass_kg: float = 0.5
 @export var volume_units: float = 0.5 # visual volume and default displacement (inventory volume is infinite)
 @export var displacement_liters := 0.0 # Exterior volume override for buoyancy, independent of the drop model scale.
@@ -31,8 +34,15 @@ var requires_container: bool:
 @export var mortar_efficiency: float = 1.0
 @export var tool_type: String = "" # e.g. "", "axe"
 @export var station_tier: int = 0
+@export var is_brewing_station: bool = false
 @export var can_pick_up: bool = true
 @export var description: String = ""
+
+func is_wand() -> bool:
+	return category == "weapon" and weapon_type == "wand"
+
+func is_chargeable_weapon() -> bool:
+	return category == "weapon" and float(channel_capacities.get("contents", 0.0)) > 0.0
 
 func get_durability_label() -> String:
 	return "品质" if category == "material" else "耐久"
@@ -47,6 +57,10 @@ func get_inspection_properties() -> PackedStringArray:
 		result.append("%d 阶制作设施" % station_tier)
 	if is_mortar_tool:
 		result.append("可捣药 · 效率 %d%%" % roundi(mortar_efficiency * 100.0))
+	if is_wand():
+		result.append("法杖 · 主手按 T 向光标发射")
+	if wear_per_charge_unit > 0.0:
+		result.append("每发射 1 份药液消耗 %s 点耐久" % String.num(wear_per_charge_unit, 2))
 	if is_container:
 		result.append("容器")
 	elif not effects.is_empty():

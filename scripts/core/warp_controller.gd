@@ -3,8 +3,10 @@ extends Node
 
 signal warp_countdown_started(duration: float, fuel_spent: int, snapshot_L: float)
 signal warp_countdown_tick(remaining: float)
+signal warp_world_swapped(seed: int)
 signal warp_completed(new_world_id: String)
 
+var network_driven := false
 var is_warping: bool = false
 var countdown_remaining: float = 0.0
 var _transition_phase: float = 0.0 # 0 = none, 0..1 = dissolve, 1..2 = reconstruct
@@ -94,10 +96,18 @@ func start_warp() -> Dictionary:
 	return {"ok": true, "fuel_spent": req_F, "snapshot_L": payload["total_L"]}
 
 func _process(delta: float) -> void:
+	if network_driven:
+		if is_warping and countdown_remaining > 0.0:
+			countdown_remaining = maxf(0.0, countdown_remaining - delta * (clock.time_scale if clock != null else 1.0))
+			warp_countdown_tick.emit(countdown_remaining)
+			if countdown_remaining <= 2.0:
+				RenderingServer.global_shader_parameter_set("warp_phase", (2.0 - countdown_remaining) / 2.0 * 0.35)
+		return
 	if slime_stats != null and slime_stats.is_dead:
 		if is_warping or _in_visual_transition:
 			is_warping = false
 			_in_visual_transition = false
+			persistent_base.set_door_locked(false)
 			RenderingServer.global_shader_parameter_set("warp_phase", 0.0)
 		return
 
@@ -129,7 +139,7 @@ func _process(delta: float) -> void:
 			persistent_base.set_door_locked(false)
 			warp_completed.emit(world_controller.get_current_world_id())
 
-func _execute_world_swap() -> void:
+func _execute_world_swap(seed := 0) -> void:
 	# 1. Final inventory of physical items strictly inside ship; reparent to PersistentCargo preserving global_transform
 	var scan := cargo_tracker.scan_physical_items()
 	var inside_items: Array = scan["inside"]
@@ -156,7 +166,7 @@ func _execute_world_swap() -> void:
 			pi.queue_free()
 
 	# 3. Replace external world A -> B (base, player, buffs, PersistentCargo untouched!)
-	world_controller.load_world_b()
+	world_controller.load_world_b(seed)
 
 	# 4. Reset world clock & collapse controller for new world
 	if clock != null:
@@ -166,8 +176,9 @@ func _execute_world_swap() -> void:
 
 	# 5. Unfreeze cargo after brief physics frame settle
 	call_deferred("_unfreeze_cargo", frozen_bodies)
+	warp_world_swapped.emit(world_controller.get_world_seed())
 
 func _unfreeze_cargo(bodies: Array[PhysicalItem]) -> void:
 	for pi in bodies:
-		if is_instance_valid(pi) and not pi.is_queued_for_deletion():
+		if is_instance_valid(pi) and not pi.is_queued_for_deletion() and (not network_driven or pi.network_item_id == 0):
 			pi.freeze = false

@@ -106,16 +106,16 @@ func link(mechanism: Node) -> void:
 func _can_press(body: Node3D) -> bool:
 	if body is PhysicalItem:
 		return not body.is_claimed and body.get_total_mass() >= PRESS_MASS
-	return body.is_in_group("player") or body.is_in_group("enemies")
+	return body.is_in_group("player") or body.is_in_group("enemies") or (body.is_in_group("network_players") and body.visible)
 
 func _entered(body: Node3D) -> void:
-	if is_collapsed_disabled or not _can_press(body):
+	if _is_replica() or is_collapsed_disabled or not _can_press(body):
 		return
 	if kind == "plate":
 		if pressed:
 			return
-		pressed = true
-		_moving.position.y = -0.04
+		_set_pressed(true)
+		_publish_state()
 		for mechanism in _links:
 			if is_instance_valid(mechanism):
 				mechanism.activate()
@@ -123,9 +123,11 @@ func _entered(body: Node3D) -> void:
 		activate(body)
 
 func _on_collapse_changed() -> void:
+	if _is_replica():
+		return
 	if kind == "plate" and pressed and is_collapsed_disabled:
-		pressed = false
-		_moving.position.y = 0.0
+		_set_pressed(false)
+		_publish_state()
 	elif not is_collapsed_disabled and is_instance_valid(_sensor):
 		_check_resting_bodies.call_deferred()
 
@@ -134,49 +136,89 @@ func _check_resting_bodies() -> void:
 		_entered(body)
 
 func _exited(_body: Node3D) -> void:
-	if kind == "plate" and pressed:
+	if not _is_replica() and kind == "plate" and pressed:
 		for other in _sensor.get_overlapping_bodies():
 			if other != _body and _can_press(other):
 				return
-		pressed = false
-		_moving.position.y = 0
+		_set_pressed(false)
+		_publish_state()
 
 func activate(trigger: Node3D = null) -> void:
-	if spent or is_collapsed_disabled:
+	if _is_replica() or spent or is_collapsed_disabled:
 		return
 	if kind == "gate":
-		if gate_open:
-			return
-		gate_open = true
-		_selector.set_deferred("disabled", true)
-		create_tween().tween_property(_moving, "position:y", -2.1, 0.30)
+		if not gate_open:
+			_open_gate(true)
+			_publish_state()
 		return
 	if kind == "plate" or revealed:
 		return
-	revealed = true
-	set_deferred("collision_layer", 16)
-	_selector.set_deferred("disabled", false)
-	add_to_group("interactables")
+	_reveal(true)
+	_publish_state()
 	var bodies := _sensor.get_overlapping_bodies()
 	if is_instance_valid(trigger) and not bodies.has(trigger):
 		bodies.append(trigger)
+	var spring_impulse := global_transform.basis * Vector3(0, 13.2, -3.2)
 	for body in bodies:
-		if body.is_in_group("player") or body.is_in_group("enemies"):
+		if body.is_in_group("network_players") and body.visible:
+			var damage := 0.0 if kind == "spring" else 26.0
+			var impulse := spring_impulse if kind == "spring" else Vector3.ZERO
+			var source := "古代弹板" if kind == "spring" else "古代穿刺机关"
+			get_tree().call_group("shared_enemy_network", "strike_player", body, damage, impulse, source)
+		elif body.is_in_group("player") or body.is_in_group("enemies"):
 			if kind == "spring":
 				if body.has_method("launch_from_trap"):
-					body.launch_from_trap(global_transform.basis * Vector3(0, 13.2, -3.2))
+					body.launch_from_trap(spring_impulse)
 			else:
 				InteractionResolver.apply_damage_points(body, 26.0, {"source": "古代穿刺机关", "direct": true})
 		elif body is PhysicalItem and kind == "spring":
 			body.apply_central_impulse(Vector3.UP * body.mass * 6.5)
-	if kind == "spikes":
-		_extend_spikes()
+
+func fixture_state() -> int:
+	return int(pressed) | (int(gate_open) << 1) | (int(revealed) << 2)
+
+func apply_fixture_state(state: int, animated: bool) -> void:
+	if kind == "plate":
+		_set_pressed(bool(state & 1))
+	elif kind == "gate" and state & 2 and not gate_open:
+		_open_gate(animated)
+	elif state & 4 and not revealed:
+		_reveal(animated)
+
+func _set_pressed(value: bool) -> void:
+	pressed = value
+	_moving.position.y = -0.04 if pressed else 0.0
+
+func _open_gate(animated: bool) -> void:
+	gate_open = true
+	_selector.set_deferred("disabled", true)
+	if animated:
+		create_tween().tween_property(_moving, "position:y", -2.1, 0.30)
 	else:
+		_moving.position.y = -2.1
+
+func _reveal(animated: bool) -> void:
+	revealed = true
+	set_deferred("collision_layer", 16)
+	_selector.set_deferred("disabled", false)
+	add_to_group("interactables")
+	if kind == "spikes":
+		_extend_spikes(animated)
+	elif animated:
 		var kick := create_tween()
 		kick.tween_property(_moving, "rotation:x", -0.52, 0.06)
 		kick.tween_property(_moving, "rotation:x", -0.12, 0.38).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
+	else:
+		_moving.rotation.x = -0.12
 
-func _extend_spikes() -> void:
+func _is_replica() -> bool:
+	var network := get_tree().get_first_node_in_group("shared_fixtures") if is_inside_tree() else null
+	return network != null and network.is_replica()
+
+func _publish_state() -> void:
+	get_tree().call_group("shared_fixtures", "on_mechanism_changed", self)
+
+func _extend_spikes(animated: bool) -> void:
 	var blades := Node3D.new()
 	_moving.add_child(blades)
 	for i in 6:
@@ -191,6 +233,9 @@ func _extend_spikes() -> void:
 		part.position = Vector3((i % 3 - 1) * 0.35, 0.50, -0.23 if i < 3 else 0.23)
 		blades.add_child(part)
 	bind_toon_surfaces(blades)
+	if not animated:
+		blades.scale.y = 0.35
+		return
 	blades.scale.y = 0.03
 	var tween := create_tween()
 	tween.tween_property(blades, "scale:y", 1.0, 0.055)
@@ -213,10 +258,11 @@ func play_harvest_contact(hit_from: Vector3) -> void:
 	recoil.tween_property(_moving, "position:x", 0.0, 0.16)
 	recoil.tween_property(_moving, "position:z", 0.0, 0.16)
 
-func apply_interaction(_accepted: Dictionary, _context: Dictionary) -> Dictionary:
-	if spent or is_collapsed_disabled:
+func apply_interaction(_accepted: Dictionary, context: Dictionary) -> Dictionary:
+	if spent or is_collapsed_disabled or (_is_replica() and not context.get("shared_harvest", false)):
 		return {}
 	spent = true
-	get_tree().call_group("world_loot_spawners", "spawn_burst_loot", "mat_parts", 1, global_position)
+	if not _is_replica():
+		get_tree().call_group("world_loot_spawners", "spawn_burst_loot", "mat_parts", 1, global_position)
 	queue_free()
 	return {"tool_wear": 3.0}

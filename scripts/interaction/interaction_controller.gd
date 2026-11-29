@@ -10,6 +10,7 @@ signal open_alchemy_requested()
 signal open_core_requested()
 signal portal_repair_offered(portal: PortalRuin)
 signal open_crafting_requested(station: PhysicalItem)
+signal open_brewing_requested(station: PhysicalItem)
 signal open_research_requested(altar: Node3D)
 signal interaction_interrupted(reason: String)
 
@@ -154,7 +155,12 @@ func _perform_harvest_attack(rn: ResourceNode) -> void:
 	_harvest_cooldown = HARVEST_ATTACK_INTERVAL
 	if player != null:
 		player.play_attack_lunge(rn.global_position)
+	if _request_shared_harvest(rn, "resource"):
+		return
 	var res: Variant = _strike_with_main_hand(rn, {"impact": HARVEST_ATTACK_DAMAGE})
+	_finish_resource_attack(rn, res)
+
+func _finish_resource_attack(rn: ResourceNode, res: Variant) -> void:
 	if not res is Dictionary:
 		status_message.emit(rn.harvest_hint())
 		clear_active()
@@ -173,8 +179,13 @@ func _perform_prop_attack(prop: HarvestableProp) -> void:
 	_harvest_cooldown = HARVEST_ATTACK_INTERVAL
 	if player != null:
 		player.play_attack_lunge(prop.global_position)
+	if _request_shared_harvest(prop, "prop"):
+		return
 	var held := inventory.get_main_hand_item() if inventory != null else null
 	var res := prop.apply_tool_attack(HARVEST_ATTACK_DAMAGE, held, player.global_position if player != null else Vector3.ZERO)
+	_finish_prop_attack(prop, res, held)
+
+func _finish_prop_attack(prop: HarvestableProp, res: Dictionary, held: ItemInstance) -> void:
 	prop_attack_performed.emit(prop, res)
 	if bool(res.get("damaged", false)):
 		_apply_tool_wear(held, float(res.get("tool_wear", 0.0)))
@@ -203,8 +214,13 @@ func _perform_fallen_log_attack(log_node: FallenTreeLog) -> void:
 	var mid_pos := log_node.global_position + log_node.fall_dir * (log_node.log_length * 0.45)
 	if player != null:
 		player.play_attack_lunge(mid_pos)
+	if _request_shared_harvest(log_node, "log"):
+		return
 	var held := inventory.get_main_hand_item() if inventory != null else null
 	var res := log_node.apply_tool_attack(HARVEST_ATTACK_DAMAGE, held, player.global_position if player != null else Vector3.ZERO)
+	_finish_log_attack(log_node, res, held, mid_pos)
+
+func _finish_log_attack(log_node: FallenTreeLog, res: Dictionary, held: ItemInstance, mid_pos: Vector3) -> void:
 	fallen_log_attack_performed.emit(log_node, res)
 	if bool(res.get("damaged", false)):
 		_apply_tool_wear(held, float(res.get("tool_wear", 0.0)))
@@ -216,6 +232,53 @@ func _perform_fallen_log_attack(log_node: FallenTreeLog) -> void:
 	else:
 		status_message.emit("需要在主手装备能劈砍的工具才能劈开倒伏树干")
 		clear_active()
+
+func _request_shared_harvest(target: Node3D, kind: String) -> bool:
+	var shared := get_tree().get_first_node_in_group("shared_harvest") if is_inside_tree() else null
+	if shared == null:
+		return false
+	var held := inventory.get_main_hand_item() if inventory != null and kind != "chest" else null
+	return shared.request_action(target, kind, held, player.global_position if player != null else Vector3.ZERO)
+
+func apply_shared_harvest(target: Node3D, hit_from: Vector3, stated_tool: ItemInstance, uid: int, award: bool, live: bool) -> bool:
+	var held := inventory.get_main_hand_item() if award and inventory != null else null
+	if held != null and held.uid != uid:
+		held = null
+	var context := {"hit_from": hit_from, "direct": true, "source": "近身打击", "shared_harvest": true}
+	var actions := {"impact": HARVEST_ATTACK_DAMAGE}
+	var result: Variant
+	if stated_tool != null and stated_tool.durability > 0.001:
+		if target is ResourceNode:
+			context["fallback_actions"] = actions
+		var coated := stated_tool.get_channel_parts("coating")
+		result = InteractionResolver.use_item(target, stated_tool, 1.0, "coating", context)
+		if result is Dictionary and held != null and coated != stated_tool.get_channel_parts("coating"):
+			held.take_sample(1.0, "coating")
+			inventory.inventory_changed.emit()
+	else:
+		result = InteractionResolver.resolve(target, actions, context)
+	if result is Dictionary:
+		if live and not award and result.get("fallen_log") is FallenTreeLog:
+			fallen_tree_spawned.emit(result.fallen_log)
+		if award and target is ResourceNode:
+			_apply_tool_wear(held, float(result.get("tool_wear", 0.0)))
+			_finish_resource_attack(target, result)
+		elif award and target is HarvestableProp:
+			_finish_prop_attack(target, result, held)
+		elif award and target.is_in_group("ruin_mechanisms"):
+			_apply_tool_wear(held, float(result.get("tool_wear", 0.0)))
+		elif award and target is FallenTreeLog:
+			var mid_pos: Vector3 = target.global_position + target.fall_dir * (target.log_length * 0.45)
+			_finish_log_attack(target, result, held, mid_pos)
+		return true
+	if award and active_target == target:
+		if target is ResourceNode:
+			_finish_resource_attack(target, null)
+		elif target is FallenTreeLog:
+			_finish_log_attack(target, {}, held, target.global_position)
+		else:
+			clear_active()
+	return false
 
 func _strike_with_main_hand(target: Node3D, fallback_actions: Dictionary = {}) -> Variant:
 	var held := inventory.get_main_hand_item() if inventory != null else null
@@ -234,7 +297,8 @@ func _perform_contact(target: Node3D) -> void:
 	clear_active()
 	_harvest_cooldown = HARVEST_ATTACK_INTERVAL
 	player.play_attack_lunge(target.global_position)
-	_strike_with_main_hand(target)
+	if not target.is_in_group("ruin_mechanisms") or not _request_shared_harvest(target, "mechanism"):
+		_strike_with_main_hand(target)
 
 func _apply_tool_wear(held: ItemInstance, wear: float) -> void:
 	if held != null and inventory != null and wear > 0.0:
@@ -312,7 +376,8 @@ func _on_interact_target_reached(target: Node3D) -> void:
 		return
 	if target is TreasureChest:
 		clear_active()
-		target.open_chest()
+		if not _request_shared_harvest(target, "chest"):
+			target.open_chest()
 		return
 
 	# 1. Physical Item Pickup
@@ -382,11 +447,17 @@ func _pickup_physical_item(pi: PhysicalItem) -> void:
 	var def := pi.get_def()
 	var nm := def.display_name if def != null else pi.item_id
 	if def != null and not def.can_pick_up:
-		if def.station_tier > 0:
+		if def.is_brewing_station:
+			open_brewing_requested.emit(pi)
+		elif def.station_tier > 0:
 			open_crafting_requested.emit(pi)
 		else:
 			status_message.emit("%s 无法拾取。" % nm)
 		return
+	var shared := get_tree().get_first_node_in_group("shared_items")
+	if shared != null and shared.request_pickup(pi):
+		return
+
 	# Inventory observers run synchronously and can try to pick this node up again.
 	pi.is_claimed = true
 	if pi.has_instance_data() or (def != null and (def.is_container or def.is_mortar_tool or def.max_stack <= 1)):
@@ -437,11 +508,12 @@ func spawn_physical_item(inst: ItemInstance, origin: Vector3, throw_dir: Vector3
 		spawn_pos.x = clampf(spawn_pos.x, -GameConfig.SHIP_HALF_W + 0.55, GameConfig.SHIP_HALF_W - 0.55)
 		spawn_pos.z = clampf(spawn_pos.z, -GameConfig.SHIP_HALF_D + 0.55, GameConfig.SHIP_HALF_D - 0.55)
 
-	if def.station_tier > 0:
+	if def.station_tier > 0 or def.is_brewing_station:
 		spawn_pos = _station_drop_position(pi, origin, offset.normalized())
 	pi.global_position = _inset_drop_position(pi, spawn_pos)
 	if throw_dir.length() > 0.05:
 		pi.apply_central_impulse(Vector3(throw_dir.x, 0.25, throw_dir.z).normalized() * 1.4)
+	get_tree().call_group("shared_items", "register_local_drop", pi)
 	return pi
 
 # Leave room for the Slime and the full rigid body when crafting next to a wall or another table.
@@ -511,4 +583,5 @@ func spawn_burst_loot(item_id: String, total_count: int, origin: Vector3) -> Arr
 		pi.linear_velocity = Vector3(cos(base_ang) * horiz_spd, up_spd, sin(base_ang) * horiz_spd)
 		pi.angular_velocity = Vector3(randf_range(-6.0, 6.0), randf_range(-6.0, 6.0), randf_range(-6.0, 6.0))
 		spawned.append(pi)
+		get_tree().call_group("shared_items", "register_local_drop", pi)
 	return spawned

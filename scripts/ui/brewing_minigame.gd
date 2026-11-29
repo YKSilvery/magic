@@ -19,7 +19,6 @@ const HORIZ_GRIND_PX_SCALE: float = 0.011
 const HORIZ_GRIND_MAX_RATE: float = 13.0 # Progress/sec cap so rapid horizontal grinding never outpaces pounding
 
 signal craft_completed(recipe_id: String, yield_count: int, output_id: String)
-signal repair_requested()
 signal mortar_sfx(kind: String)
 signal status_message(msg: String)
 signal drop_requested(stack_index: int, count: int)
@@ -29,10 +28,20 @@ var inventory: Inventory
 var persistent_base: PersistentBase
 var warp_controller: WarpController = null
 
-# Mode: "station" (ship alchemy table) or "portable" (wooden bowl / stone mortar)
 var _mode: String = "station"
 var _mortar_tool: ItemInstance = null
-var _station_bowl_contents: Dictionary = {} # Owned by the station, independent of portable mortars.
+const REFINEMENT_WEAR := 10.0
+const STATION_SYNC_INTERVAL := 0.12
+var _station: PhysicalItem
+var _shared_station: Node
+var _station_bowl_contents: Dictionary = {}
+var _station_durability := 0.0
+var _station_session := 0
+var _station_start_applied_wear := 0.0
+var _station_durability_before_session_wear := 0.0
+var _station_session_wear := 0.0
+var _station_pending_wear := 0.0
+var _station_sync_elapsed := 0.0
 
 # UI nodes
 var _main_frame: PanelContainer
@@ -54,7 +63,6 @@ var _store_box: HBoxContainer
 var _container_opt: OptionButton
 var _store_btn: Button
 var _empty_bowl_btn: Button
-var _repair_btn: Button
 var _overflow_icon: TextureRect
 
 # 3D-in-2D SubViewport Stage
@@ -77,6 +85,7 @@ var _active_recipe: Dictionary = {}
 var _mystery_mode: bool = false
 var _active_recipe_is_locked: bool = false
 var _active_inputs: Array[ItemInstance] = []
+var _network_refining := false
 var _is_grinding: bool = false
 var _progress: float = 0.0 # 0..100
 var _produced_this_batch: float = 0.0
@@ -120,7 +129,6 @@ func setup(p_inv: Inventory, p_base: PersistentBase, p_warp: WarpController = nu
 		_inv_grid_widget.setup(inventory, warp_controller)
 
 func _on_inventory_reset() -> void:
-	_station_bowl_contents.clear()
 	_active_inputs.clear()
 	_is_grinding = false
 	_mortar_tool = null
@@ -143,17 +151,91 @@ func _refresh_changed_inventory() -> void:
 		_rebuild_recipe_list()
 		_refresh_ui()
 
-func open_panel() -> void:
-	open_station_panel()
+func open_station_panel(station: PhysicalItem) -> void:
+	if not is_instance_valid(station) or station.is_claimed or not station.get_def().is_brewing_station:
+		return
+	close_panel()
+	var session := _station_session
+	var shared := get_tree().get_first_node_in_group("shared_items")
+	if shared != null and shared.is_online():
+		shared.open_brewing_station(station, func(contents: Dictionary, durability: float, applied_wear: float):
+			if session != _station_session or not is_instance_valid(station):
+				if is_instance_valid(station) and durability > 0.0:
+					shared.close_brewing_station(station)
+				return
+			if durability <= 0.0:
+				status_message.emit("炼药台正在使用或已离开可用范围。")
+				return
+			_shared_station = shared
+			_activate_station(station, contents, durability, applied_wear))
+	else:
+		_activate_station(station, station.contents, station.durability, station.brewing_wear_applied)
 
-func open_station_panel() -> void:
+func _activate_station(station: PhysicalItem, contents: Dictionary, durability: float, applied_wear: float) -> void:
 	_mode = "station"
+	_station = station
+	_station_bowl_contents = contents.duplicate(true)
+	_station_durability = durability
+	_station_start_applied_wear = applied_wear
+	_station_durability_before_session_wear = durability
+	_station_session_wear = 0.0
+	_station_pending_wear = 0.0
+	_station_sync_elapsed = 0.0
 	_mortar_tool = null
 	_open_common()
+
+func _station_available() -> bool:
+	return is_instance_valid(_station) and not _station.is_queued_for_deletion() \
+			and not _station.is_claimed and _station_durability > 0.001
+
+func _is_station_replica() -> bool:
+	return is_instance_valid(_shared_station) and not multiplayer.is_server()
+
+func _sync_station_durability() -> void:
+	if not is_instance_valid(_station):
+		return
+	if not _is_station_replica():
+		_station_durability = _station.durability
+		return
+	var acknowledged_wear := _station.brewing_wear_applied - _station_start_applied_wear
+	if acknowledged_wear >= 0.0:
+		# Snapshot durability includes acknowledged grinding and any environmental wear.
+		_station_durability_before_session_wear = minf(_station_durability_before_session_wear,
+				_station.durability + acknowledged_wear)
+	_station_durability = maxf(0.0, _station_durability_before_session_wear - _station_session_wear)
+
+func _flush_grinding_update() -> void:
+	if _station_pending_wear > 0.0 and is_instance_valid(_station) and _is_station_replica():
+		_shared_station.update_brewing_station(_station, _station_bowl_contents, _station_pending_wear)
+	_station_pending_wear = 0.0
+	_station_sync_elapsed = 0.0
+
+func _update_station(wear: float = 0.0, batch: bool = false) -> void:
+	if not _station_available():
+		return
+	if _is_station_replica():
+		_station_session_wear += wear
+		if batch:
+			_station_pending_wear += wear
+		else:
+			# Transfer publishes the final bowl state and all grinding since the previous send.
+			_shared_station.update_brewing_station(_station, _station_bowl_contents, wear + _station_pending_wear)
+			_station_pending_wear = 0.0
+			_station_sync_elapsed = 0.0
+	elif is_instance_valid(_shared_station):
+		_shared_station.update_brewing_station(_station, _station_bowl_contents, wear)
+	else:
+		_station.apply_brewing_update(_station_bowl_contents, wear)
+	_sync_station_durability()
+	if _station_durability <= 0.001:
+		close_panel()
+		closed.emit()
+		status_message.emit("炼药台耐久耗尽，碎裂并洒落了研钵内容物。")
 
 func open_portable_panel(tool_inst: ItemInstance) -> void:
 	if tool_inst == null:
 		return
+	close_panel()
 	_mode = "portable"
 	_mortar_tool = tool_inst
 	_open_common()
@@ -191,6 +273,7 @@ func _reset_pestle_pos() -> void:
 		_pestle_node.rotation = Vector3(0.0, 0.0, -0.18)
 
 func close_panel() -> void:
+	_flush_grinding_update()
 	if _is_grinding or not _active_inputs.is_empty():
 		_stop_and_return_active_inputs(false)
 	_is_grinding = false
@@ -200,6 +283,13 @@ func close_panel() -> void:
 	_active_recipe_is_locked = false
 	_clear_3d_ingredients()
 	visible = false
+	_station_session += 1
+	if is_instance_valid(_shared_station) and is_instance_valid(_station):
+		_shared_station.close_brewing_station(_station)
+	_station = null
+	_shared_station = null
+	_station_bowl_contents = {}
+	_station_durability = 0.0
 
 func force_interrupt() -> void:
 	close_panel()
@@ -225,7 +315,7 @@ func _get_active_bowl_contents() -> Dictionary:
 func _get_active_bowl_capacity() -> float:
 	if _mode == "portable":
 		return _mortar_tool.get_channel_capacity() if _mortar_tool != null else 0.0
-	return 8.0
+	return _station.to_item_instance().get_channel_capacity() if is_instance_valid(_station) else 0.0
 
 func _get_bowl_total_units() -> float:
 	return Mix.total(_get_active_bowl_contents())
@@ -233,6 +323,19 @@ func _get_bowl_total_units() -> float:
 func _process(delta: float) -> void:
 	if not visible:
 		return
+	if _mode == "station":
+		var previous_durability := _station_durability
+		_sync_station_durability()
+		if not _station_available():
+			close_panel()
+			closed.emit()
+			return
+		if previous_durability != _station_durability:
+			_refresh_ui()
+		if _station_pending_wear > 0.0:
+			_station_sync_elapsed += delta
+			if _station_sync_elapsed >= STATION_SYNC_INTERVAL:
+				_flush_grinding_update()
 	if _pound_cooldown > 0.0:
 		_pound_cooldown = maxf(0.0, _pound_cooldown - delta)
 	if _grind_sfx_cd > 0.0:
@@ -314,7 +417,7 @@ func _build_ui() -> void:
 	var header := HBoxContainer.new()
 	header.add_theme_constant_override("separation", 10)
 	root_v.add_child(header)
-	_mode_icon = Workshop.icon(header, Icons.get_symbol("mortar"), 40, "飞船炼药台")
+	_mode_icon = Workshop.icon(header, Icons.get_symbol("mortar"), 40, "炼药台")
 	header.add_child(VSeparator.new())
 	_durability_icon = Workshop.icon(header, Icons.get_symbol("shield"), 24, "耐久")
 	_durability_meter = ProgressBar.new()
@@ -323,10 +426,6 @@ func _build_ui() -> void:
 	_durability_meter.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	header.add_child(_durability_meter)
 	header.add_spacer(false)
-	_repair_btn = Button.new()
-	Workshop.action_button(_repair_btn, "hammer", "修理炼药台")
-	_repair_btn.pressed.connect(_repair_station)
-	header.add_child(_repair_btn)
 	var close_btn := Button.new()
 	Workshop.action_button(close_btn, "close", "关闭（Esc）")
 	close_btn.pressed.connect(func():
@@ -478,17 +577,6 @@ func _build_ui() -> void:
 	Workshop.action_button(_empty_bowl_btn, "empty", "倒空碗内产物")
 	_empty_bowl_btn.pressed.connect(_on_empty_bowl)
 	_store_box.add_child(_empty_bowl_btn)
-
-func _repair_station() -> void:
-	if persistent_base == null or inventory == null:
-		return
-	if repair_requested.has_connections():
-		repair_requested.emit()
-	else:
-		var result := persistent_base.repair_device("alchemy_station", inventory)
-		status_message.emit("炼药台已修理。" if result.ok else String(result.reason))
-	_rebuild_recipe_list()
-	_refresh_ui()
 
 func _build_3d_mortar_stage() -> void:
 	_scene_root = Node3D.new()
@@ -801,8 +889,8 @@ func _on_grid_item_dropped_at(info: Dictionary, global_pos: Vector2) -> void:
 		or (_stage_holder != null and _stage_holder.get_global_rect().has_point(global_pos))
 	if not over_bowl:
 		return
-	if _mode == "station" and persistent_base != null and persistent_base.is_device_broken("alchemy_station"):
-		status_message.emit("炼药台已损坏，请先修理后再投入原料。")
+	if _mode == "station" and not _station_available():
+		status_message.emit("炼药台已不可用。")
 		return
 	if _mode == "portable" and (_mortar_tool == null or _mortar_tool.durability <= 0.001 or not inventory.owns_instance(_mortar_tool)):
 		status_message.emit("当前捣药工具已损坏，无法投入原料。")
@@ -912,25 +1000,31 @@ func _rebuild_recipe_list() -> void:
 	if not _alchemy_box.visible:
 		return
 	_alchemy_box.add_child(HSeparator.new())
-	Workshop.icon(_alchemy_box, Icons.get_symbol("station"), 28, "炼药台精炼。使用容器中的凝胶与核心燃料炼制药剂。")
+	Workshop.icon(_alchemy_box, Icons.get_symbol("station"), 28, "炼药台精炼。使用容器中的液体与所需原料炼制药剂。")
 	for recipe in ItemDatabase.get_alchemy_recipes():
 		if not RecipeUnlockManager.is_unlocked(recipe.id):
 			continue
-		var gel_have := inventory.get_total_container_content("gel_paste") if inventory != null else 0.0
-		var fuel_have := persistent_base.core_fuel_units if persistent_base != null else 0.0
+		var input_id := String(recipe.liquid_input.item_id)
+		var input_name := ItemDatabase.get_item(input_id).display_name
+		var liquid_have := inventory.get_total_container_content(input_id) if inventory != null else 0.0
+		var solid_inputs: Array = recipe.get("inputs", [])
 		var product := ItemDatabase.get_item(String(recipe.output_id))
 		var title := product.display_name if product != null else String(recipe.name)
 		var button := Workshop.recipe_button(_alchemy_box, String(recipe.output_id), title, false)
-		var hint := "精炼%s。%s\n凝胶 %s / %s，核心燃料 %s / %s（持有 / 所需）" % [
-			title, String(recipe.get("description", "")), ItemInstance.format_units(gel_have),
-			ItemInstance.format_units(float(recipe.requires_gel_units)), ItemInstance.format_units(fuel_have),
-			ItemInstance.format_units(float(recipe.core_fuel_cost))]
+		var hint := "精炼%s。%s\n每批消耗炼药台 %s 点耐久。\n%s %s / %s（持有 / 所需）" % [
+			title, String(recipe.get("description", "")), ItemInstance.format_units(REFINEMENT_WEAR), input_name, ItemInstance.format_units(liquid_have),
+			ItemInstance.format_units(float(recipe.liquid_input.units))]
+		for ingredient: Dictionary in solid_inputs:
+			var item := ItemDatabase.get_item(String(ingredient.item_id))
+			var held := inventory.get_item_count(ingredient.item_id) if inventory != null else 0
+			hint += "\n%s %d / %d" % [item.display_name, held, ingredient.count]
 		var reason := ""
-		if _is_grinding: reason = "正在研磨，取回余料后可精炼。"
-		elif persistent_base == null: reason = "需要飞船炼药台。"
-		elif persistent_base.is_device_broken("alchemy_station"): reason = "炼药台已损坏，请先修理。"
-		elif gel_have < float(recipe.requires_gel_units): reason = "容器中的凝胶不足。"
-		elif fuel_have < float(recipe.core_fuel_cost): reason = "核心燃料不足。"
+		if _network_refining: reason = "正在等待主机确认精炼。"
+		elif _is_grinding: reason = "正在研磨，取回余料后可精炼。"
+		elif not _station_available(): reason = "炼药台已不可用。"
+		elif _station_durability < REFINEMENT_WEAR: reason = "炼药台耐久不足。"
+		elif liquid_have < float(recipe.liquid_input.units): reason = "容器中的%s不足。" % input_name
+		elif inventory == null or not inventory.has_ingredients(solid_inputs): reason = "背包中的固体原料不足。"
 		elif not _refine_batch_fits(_plan_refinement(recipe)): reason = "研钵空间不足，请先分装。"
 		_action_state(button, hint, reason)
 		button.pressed.connect(func(): _on_alchemy_refine(recipe))
@@ -991,11 +1085,9 @@ func _refresh_ui() -> void:
 	if inventory == null:
 		return
 	var station := _mode == "station"
-	var durability := 100.0
-	if station and persistent_base != null: durability = persistent_base.alchemy_durability
-	elif not station: durability = _mortar_tool.durability if _mortar_tool != null else 0.0
+	var durability := _station_durability if station else (_mortar_tool.durability if _mortar_tool != null else 0.0)
 	_mode_icon.texture = Icons.get_symbol("station" if station else "mortar")
-	var mode_hint := "飞船炼药台。可捣药或精炼，碗内产物留存在台上。"
+	var mode_hint := "炼药台。可捣药或精炼，碗内产物留存在台上。"
 	if not station:
 		var tool_def := _mortar_tool.get_def() if _mortar_tool != null else null
 		mode_hint = "便携捣药 · %s。研磨消耗工具耐久，产物留在此工具中。" % (tool_def.display_name if tool_def != null else "研钵")
@@ -1004,13 +1096,6 @@ func _refresh_ui() -> void:
 	var condition := "耐久 %d%%。耗尽后无法继续捣药。" % roundi(durability)
 	_hint(_durability_icon, condition)
 	_hint(_durability_meter, condition)
-	_repair_btn.visible = station
-	if station:
-		var repair_reason := ""
-		if persistent_base == null: repair_reason = "需要飞船炼药台。"
-		elif durability >= GameConfig.DEVICE_MAX_DURABILITY - 0.1: repair_reason = "耐久已满。"
-		elif not inventory.has_ingredients([{"item_id": "mat_crystal", "count": 1}, {"item_id": "mat_resin", "count": 1}]): repair_reason = "修理材料不足。"
-		_action_state(_repair_btn, "修理炼药台，恢复 %d 耐久。消耗辉能晶 ×1、导能树脂 ×1" % int(GameConfig.DEVICE_REPAIR_AMOUNT), repair_reason)
 	_refresh_recipe_preview()
 	var bowl := _get_active_bowl_contents()
 	var used := _get_bowl_total_units()
@@ -1030,7 +1115,7 @@ func _refresh_ui() -> void:
 
 	var broken := durability <= 0.001 or (not station and not inventory.owns_instance(_mortar_tool))
 	var reason := ""
-	if broken: reason = "炼药台已损坏，请先修理。" if station else "便携工具已损坏或不在背包中。"
+	if broken: reason = "炼药台已不可用。" if station else "便携工具已损坏或不在背包中。"
 	elif _is_grinding or not _active_inputs.is_empty(): reason = "碗中已有原料，拖动药杵继续研磨。"
 	elif _selected_recipe.is_empty(): reason = "请选择已知配方，或直接拖入原料。"
 	elif not inventory.has_ingredients(_selected_recipe.inputs): reason = "背包中缺少可直接用于该配方的原料。"
@@ -1088,9 +1173,11 @@ func _update_recipient(index: int) -> void:
 	_action_state(_store_btn, "将碗内产物分装到所选容器", reason)
 
 func _on_start_grinding() -> void:
+	if _mode == "station" and _network_refining:
+		return
 	if _is_grinding or not _active_inputs.is_empty() or _selected_recipe.is_empty() or inventory == null:
 		return
-	if _mode == "station" and persistent_base != null and persistent_base.is_device_broken("alchemy_station"):
+	if _mode == "station" and not _station_available():
 		return
 	if _mode == "portable" and (_mortar_tool == null or _mortar_tool.durability <= 0.001 or not inventory.owns_instance(_mortar_tool)):
 		return
@@ -1126,6 +1213,7 @@ func _return_surviving_active_inputs() -> int:
 	return returned
 
 func _stop_and_return_active_inputs(silent: bool = false) -> void:
+	_flush_grinding_update()
 	var was_grinding := _is_grinding
 	var out_id := String(_active_recipe.get("output_id", ""))
 	var was_locked := _active_recipe_is_locked
@@ -1147,14 +1235,9 @@ func _stop_and_return_active_inputs(silent: bool = false) -> void:
 		_refresh_ui()
 
 func _on_alchemy_refine(ar: Dictionary) -> void:
-	if _mode != "station" or _is_grinding or inventory == null or persistent_base == null:
-		return
-	if persistent_base.is_device_broken("alchemy_station"):
-		return
-	if not RecipeUnlockManager.is_unlocked(ar.id):
-		return
-	var fuel_cost := float(ar.core_fuel_cost)
-	if persistent_base.core_fuel_units < fuel_cost:
+	if _mode != "station" or _is_grinding or _network_refining or inventory == null \
+			or not _station_available() or _station_durability < REFINEMENT_WEAR \
+			or not RecipeUnlockManager.is_unlocked(ar.id):
 		return
 	var batch := _plan_refinement(ar)
 	if batch.is_empty():
@@ -1162,34 +1245,79 @@ func _on_alchemy_refine(ar: Dictionary) -> void:
 	if not _refine_batch_fits(batch):
 		status_message.emit("研钵无法容纳整批精炼液，请先分装。")
 		return
+	var solid_inputs: Array = ar.get("inputs", [])
+	var solids := inventory.take_ingredients(solid_inputs, false)
+	if not solid_inputs.is_empty() and solids.is_empty():
+		return
+	var reserved := {}
 	for vessel: ItemInstance in batch.draws:
-		vessel.take_sample(float(batch.draws[vessel]))
-	Mix.add(_station_bowl_contents, batch.products, _get_active_bowl_capacity())
-	persistent_base.consume_core_fuel(fuel_cost)
-	inventory.inventory_changed.emit()
-	mortar_sfx.emit("complete")
-	_spawn_3d_fx(Vector3(0, 0.7, 0), Color(0.22, 1.0, 0.78), 14)
-	status_message.emit("炼药台精炼完成！%.2f 份药剂已注入研钵。" % float(ar.output_units))
-	_rebuild_recipe_list()
-	_refresh_ui()
+		reserved[vessel] = vessel.take_sample(float(batch.draws[vessel]))
+	var contents := _station_bowl_contents.duplicate()
+	Mix.add(contents, batch.products, _get_active_bowl_capacity())
+	_flush_grinding_update()
+	var session := _station_session
+	var replica := _is_station_replica()
+	var station_position := _station.global_position
+	var shared := _shared_station
+	var complete := func(committed: bool) -> void:
+		_network_refining = false
+		if not committed:
+			for item: ItemInstance in solids:
+				if not inventory.add_instance(item):
+					shared.get_parent().game.interaction_controller.spawn_physical_item(item, station_position)
+			for vessel: ItemInstance in reserved:
+				var mixture: Dictionary = reserved[vessel]
+				if inventory.owns_instance(vessel):
+					Mix.transfer(mixture, vessel.contents, INF, vessel.get_container_capacity())
+				while Mix.total(mixture) > 0.0:
+					var bowl := ItemInstance.new("wood_bowl")
+					bowl.contents = Mix.take(mixture, bowl.get_container_capacity())
+					shared.get_parent().game.interaction_controller.spawn_physical_item(bowl, station_position)
+			status_message.emit("精炼未完成，已退回原料。")
+		elif session == _station_session:
+			_station_bowl_contents = contents
+			if replica:
+				_station_session_wear += REFINEMENT_WEAR
+			_sync_station_durability()
+			mortar_sfx.emit("complete")
+			if _station_durability <= 0.001:
+				close_panel()
+				closed.emit()
+				status_message.emit("炼药台耐久耗尽，药剂已装入掉落的木碗。")
+			else:
+				_spawn_3d_fx(Vector3(0, 0.7, 0), Color(0.22, 1.0, 0.78), 14)
+				status_message.emit("炼药台精炼完成！%.2f 份药剂已注入研钵。" % float(ar.output_units))
+		inventory.inventory_changed.emit()
+		_rebuild_recipe_list()
+		_refresh_ui()
+	if is_instance_valid(shared):
+		_network_refining = true
+		shared.refine_at_station(_station, _station_bowl_contents, contents, complete)
+		if _network_refining:
+			_rebuild_recipe_list()
+			_refresh_ui()
+	else:
+		_station.apply_brewing_update(contents, REFINEMENT_WEAR, true)
+		complete.call(true)
 
 func _plan_refinement(ar: Dictionary) -> Dictionary:
-	var need_gel := float(ar.requires_gel_units)
+	var input_id := String(ar.liquid_input.item_id)
+	var remaining := float(ar.liquid_input.units)
 	var draws := {}
 	var products := {}
 	for vessel in inventory.get_containers():
-		var gel := float(vessel.contents.get("gel_paste", 0.0))
-		if gel <= 0.0:
+		var available := float(vessel.contents.get(input_id, 0.0))
+		if available <= 0.0:
 			continue
-		var sample := Mix.sample(vessel.contents, minf(1.0, need_gel / gel) * vessel.get_contents_total_units())
+		var sample := Mix.sample(vessel.contents, minf(1.0, remaining / available) * vessel.get_contents_total_units())
 		draws[vessel] = Mix.total(sample)
-		need_gel -= float(sample.get("gel_paste", 0.0))
+		remaining -= float(sample.get(input_id, 0.0))
 		for id in sample:
-			if id != "gel_paste":
+			if id != input_id:
 				products[id] = float(products.get(id, 0.0)) + float(sample[id])
-		if need_gel <= 0.0:
+		if remaining <= 0.0:
 			break
-	if need_gel > 1e-12:
+	if remaining > 1e-12:
 		return {}
 	var out_id := String(ar["output_id"])
 	var output_units := float(ar["output_units"])
@@ -1288,9 +1416,13 @@ func _advance_grinding(delta_progress: float, is_pound: bool, dir_x: float = 0.0
 	_progress = minf(100.0, _progress + effective_pct_gain)
 	_produced_this_batch += accepted
 
+	var wear := float(_active_recipe.get("bowl_wear", 8.0)) * (effective_pct_gain / 100.0)
 	var broke := false
-	if _mode == "portable" and _mortar_tool != null:
-		var wear := float(_active_recipe.get("bowl_wear", 8.0)) * (effective_pct_gain / 100.0)
+	if _mode == "station":
+		_update_station(wear, true)
+		if not visible:
+			return
+	elif _mortar_tool != null:
 		broke = inventory.damage_instance(_mortar_tool, wear)
 
 	_agitate_3d_ingredients(is_pound, dir_x)
@@ -1328,6 +1460,7 @@ func _advance_grinding(delta_progress: float, is_pound: bool, dir_x: float = 0.0
 	var is_unknown := _active_recipe_is_locked or not RecipeUnlockManager.is_product_known(out_id)
 	var oname := "未知药液" if is_unknown else (odef.display_name if odef != null else out_id)
 	if _progress >= 99.95:
+		_flush_grinding_update()
 		_return_surviving_active_inputs()
 		_progress = 100.0
 		_is_grinding = false
@@ -1339,6 +1472,7 @@ func _advance_grinding(delta_progress: float, is_pound: bool, dir_x: float = 0.0
 		craft_completed.emit(active_recipe_id, int(round(_produced_this_batch)), out_id)
 		_rebuild_recipe_list()
 	elif any_depleted:
+		_flush_grinding_update()
 		_return_surviving_active_inputs()
 		_is_grinding = false
 		_pestle_grabbed = false
@@ -1357,7 +1491,8 @@ func _on_store_into_container() -> void:
 		return
 	var target := _container_refs[sel]
 	var limit := _transfer_limit(target)
-	_pour_dialog.choose(target, limit, func(units: float): _store_portion(target, units))
+	_pour_dialog.choose_from("碗内液体", _get_active_bowl_capacity(), Mix.total(_get_active_bowl_contents()),
+		target, limit, func(units: float): _store_portion(target, units))
 
 func _transfer_limit(target: ItemInstance) -> float:
 	var src := _get_active_bowl_contents()
@@ -1370,7 +1505,9 @@ func _transfer_limit(target: ItemInstance) -> float:
 	return minf(available, target.get_container_capacity() - target.get_contents_total_units())
 
 func _store_portion(target: ItemInstance, units: float) -> void:
-	if not inventory.owns_instance(target) or (_mode == "portable" and (target == _mortar_tool or not inventory.owns_instance(_mortar_tool))):
+	if _mode == "station" and _network_refining:
+		return
+	if (_mode == "station" and not _station_available()) or not inventory.owns_instance(target) or (_mode == "portable" and (target == _mortar_tool or not inventory.owns_instance(_mortar_tool))):
 		return
 	var src := _get_active_bowl_contents()
 	units = minf(units, _transfer_limit(target))
@@ -1381,15 +1518,21 @@ func _store_portion(target: ItemInstance, units: float) -> void:
 		status_message.emit("未能装入 %s，请检查容器空间与负重。" % tname)
 	else:
 		inventory.inventory_changed.emit()
+		if _mode == "station":
+			_update_station()
 		status_message.emit("已装入 %s %.2f 份，研钵剩余 %.2f 份。" % [tname, Mix.total(moved), Mix.total(src)])
 	_rebuild_recipe_list()
 	_refresh_ui()
 
 func _on_empty_bowl() -> void:
+	if _mode == "station" and _network_refining:
+		return
 	var src := _get_active_bowl_contents()
 	src.clear()
 	if _mode == "portable":
 		inventory.inventory_changed.emit()
+	else:
+		_update_station()
 	status_message.emit("已倒空碗内所有内容物。")
 	_rebuild_recipe_list()
 	_refresh_ui()

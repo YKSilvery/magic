@@ -24,8 +24,8 @@ func _ready() -> void:
 	trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(trail)
 	var ring := TorusMesh.new()
-	ring.inner_radius = 0.21
-	ring.outer_radius = 0.275
+	ring.inner_radius = 0.96
+	ring.outer_radius = 1.0
 	ring.rings = 20
 	ring.ring_segments = 5
 	ring.material = ink
@@ -74,7 +74,8 @@ func refresh(delta: float, player: PlayerController, aim: Vector3, world: WorldC
 			var normal: Vector3 = hit.normal
 			if normal.is_zero_approx():
 				normal = Vector3.UP
-			landing.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, normal)), hit.position + normal * 0.04)
+			var radius := held.get_def().shatter_radius
+			landing.global_transform = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * radius), hit.position + normal * 0.04)
 			landing.show()
 			break
 		if time >= next_dot and count < DOT_COUNT:

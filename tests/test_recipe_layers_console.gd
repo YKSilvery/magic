@@ -29,7 +29,7 @@ func add_fixture(source: String, grade: String, layer_number: int) -> Dictionary
 func run() -> void:
 	RecipeUnlockManager.reset_defaults()
 	var catalog := ItemDatabase.get_all_recipes()
-	check(catalog.size() == 16 and catalog.all(func(r):
+	check(RecipeUnlockManager.is_unlocked("craft_alchemy_workbench") and catalog.all(func(r):
 		return r.grade == "normal" and r.layer == 1 and RecipeUnlockManager.is_unlocked(r.id)),
 		"All existing forge, mortar and refinement recipes are known on arrival")
 	var first := add_fixture("craft_wood_bowl", "advanced", 1)
@@ -69,9 +69,10 @@ func run() -> void:
 	console._entry.caret_column = 7
 	press(KEY_TAB)
 	press(KEY_TAB)
+	press(KEY_TAB)
 	check(console._entry.text == "spawn portal" and console._history.is_empty(), "Tab cycles matching spawn names without executing them")
 	var all: String = console.execute(PackedStringArray(["/list"]))
-	check(all.contains("共 20 条") and all.contains(third.id) and all.contains("第3层高级") and all.contains("未学会"),
+	check(all.contains("共 %d 条" % (catalog.size() + 4)) and all.contains(third.id) and all.contains("第3层高级") and all.contains("未学会"),
 		"The debug catalog includes locked and future recipes without granting them")
 	var filtered: String = console.execute(PackedStringArray(["/list", "recipes", "mat_bubble_fruit"]))
 	check(filtered.contains("mortar_bubble_water") and not filtered.contains("craft_wood_bowl"), "Recipe search matches ingredient IDs")
@@ -92,6 +93,13 @@ func run() -> void:
 	check(console._entry.text == "give mat_" and console._entry.caret_column == console._entry.text.length()
 			and output_before == console._output.text, "Browsing restores the unfinished line and never executes commands")
 
+	var types: String = console.execute(PackedStringArray(["spawn", "list"]))
+	check(types.contains("thorns") and types.contains("plate") and types.contains("fallen_tree"),
+		"Spawn lists the resource, pressure plate and falling-tree commands")
+	console._submit(" ITEMS   木 ")
+	check(console._history.size() == 2 and console._history[-1] == " ITEMS   木 ",
+		"Resubmitting a command moves its single history entry to the newest position")
+
 	inv.add_item("mat_wood", 1)
 	check(inv.discover_recipe("mat_wood").get("recipe_id") == first.id and inv.get_item_count("cognition_crystal") == 1
 			and inv.get_item_count("mat_wood") == 0, "The layer-two altar can research a missed layer-one blueprint")
@@ -102,6 +110,29 @@ func run() -> void:
 	RecipeUnlockManager.reset_defaults()
 	check(not RecipeUnlockManager.is_unlocked(first.id) and not RecipeUnlockManager.is_unlocked(ordinary.id)
 			and RecipeUnlockManager.current_layer == 1, "Restart resets learned and later-layer recipes")
+	var debug_game := GameRoot.new()
+	var debug_world := WorldController.new()
+	var fixtures := Node3D.new()
+	root.add_child(fixtures)
+	debug_world.world_container = fixtures
+	debug_world._generator = BiomeWorldGenerator.new()
+	debug_world._generator._rng = RandomNumberGenerator.new()
+	debug_game.world_controller = debug_world
+	console.game = debug_game
+	check(Console.DebugSpawn.create(debug_game, "thorns", Vector3(0, 0, 8))
+		and fixtures.get_child(0) is ResourceNode and fixtures.get_child(0).item_id == "mat_fiber",
+		"Spawning thorns creates an actual harvestable deposit")
+	check(Console.DebugSpawn.create(debug_game, "gate", Vector3(3, 0, 0))
+		and Console.DebugSpawn.create(debug_game, "plate", Vector3.ZERO)
+		and fixtures.get_child(2)._links.has(fixtures.get_child(1)),
+		"A debug pressure plate links to a nearby spawned gate")
+	check(Console.DebugSpawn.create(debug_game, "fallen_tree", Vector3(8, 0, 0))
+		and fixtures.get_child(3) is HarvestableProp and fixtures.get_child(3).unstable,
+		"A debug falling-tree trap begins as an unstable standing tree")
+	fixtures.free()
+	debug_world.free()
+	debug_game.free()
+
 	console.free()
 	inv.free()
 	stats.free()

@@ -404,7 +404,7 @@ func apply_interaction(result: Dictionary, context: Dictionary) -> Dictionary:
 	var my_pos := global_position if is_inside_tree() else position
 	if unstable:
 		var actor := get_tree().get_first_node_in_group("player") as Node3D if is_inside_tree() else null
-		return _fell_tree(my_pos, actor.global_position if is_instance_valid(actor) else hit_from, result.has("cut"))
+		return _fell_tree(my_pos, actor.global_position if is_instance_valid(actor) and not context.get("shared_harvest", false) else hit_from, result.has("cut"))
 	var damage := float(result.hammer) if prop_kind == "rock" else float(result.cut)
 	if _hp_bar_mesh == null or not is_instance_valid(_hp_bar_mesh):
 		_build_hp_bar()

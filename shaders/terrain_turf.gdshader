@@ -9,6 +9,13 @@ render_mode cull_back, ambient_light_disabled, specular_disabled;
 uniform vec4 wake_bands[4];
 uniform bool wake_active = false;
 
+// Each stamp stores the impact world position and the maximum burn radius.
+uniform vec4 scorch_stamps[32];
+uniform float scorch_times[32];
+uniform int scorch_count = 0;
+uniform float scorch_elapsed = 0.0;
+uniform float scorch_duration = 2.0;
+
 global uniform float warp_phase;
 global uniform float sim_time;
 
@@ -111,6 +118,32 @@ vec3 sand_color(ivec2 cell) {
 	return mix(vec3(0.32, 0.23, 0.13), vec3(0.72, 0.61, 0.42), value);
 }
 
+vec3 terrain_scorch(vec3 base_col, vec2 snapped_xz, vec3 surface) {
+	float char_depth = 0.0;
+	float toasted_edge = 0.0;
+	for (int i = 0; i < scorch_count; i++) {
+		vec4 stamp = scorch_stamps[i];
+		vec3 offset = vec3(snapped_xz.x, surface.y, snapped_xz.y) - stamp.xyz;
+		float distance_squared = dot(offset, offset);
+		if (distance_squared > stamp.w * stamp.w) {
+			continue;
+		}
+		float distance_ratio = sqrt(distance_squared) / stamp.w;
+		float t = clamp((scorch_elapsed - scorch_times[i]) / scorch_duration, 0.0, 1.0);
+		float spread = 1.0 - 0.90 * (1.0 - t) * (1.0 - t);
+		float angle = dot(offset.xz, offset.xz) > 0.000001 ? atan(offset.z, offset.x) : 0.0;
+		float phase = dot(stamp.xz, vec2(0.47, 0.31));
+		float contour = 0.84 + 0.085 * sin(3.0 * angle + phase) + 0.05 * sin(7.0 * angle - phase) + 0.025 * cos(11.0 * angle + phase);
+		float edge = spread * contour + 0.025 * (tn_hash21(floor(snapped_xz * 9.0)) - 0.5);
+		char_depth = max(char_depth, 1.0 - smoothstep(edge - 0.14, edge - 0.055, distance_ratio));
+		toasted_edge = max(toasted_edge, 1.0 - smoothstep(edge - 0.065, edge + 0.055, distance_ratio));
+	}
+	float ash_noise = tn_hash21(floor(snapped_xz * 8.0) + vec2(9.0, 19.0));
+	vec3 ash = mix(vec3(0.020, 0.012, 0.009), vec3(0.077, 0.045, 0.028), ash_noise);
+	base_col = mix(base_col, vec3(0.22, 0.116, 0.035), toasted_edge * 0.72);
+	return mix(base_col, ash, char_depth * 0.91);
+}
+
 void vertex() {
 	vec4 wp = MODEL_MATRIX * vec4(VERTEX, 1.0);
 	vec2 map_uv = wp.xz / world_size + vec2(0.5);
@@ -208,6 +241,9 @@ void fragment() {
 			if (is_grass) {
 				float grass_t = clamp((tile_val - dirt_threshold) / max(1.0 - dirt_threshold, 0.001), 0.0, 1.0);
 				base_col = texture(grass_color_ramp, vec2(grass_t, 0.5)).rgb;
+				if (ruin_deck < 0.5 && scorch_count > 0) {
+					base_col = terrain_scorch(base_col, snapped_xz, world_pos);
+				}
 			} else {
 				float dirt_t = clamp(tile_val / max(dirt_threshold, 0.001), 0.0, 1.0);
 				base_col = texture(dirt_color_ramp, vec2(dirt_t, 0.5)).rgb;

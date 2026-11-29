@@ -6,7 +6,6 @@ signal device_durability_changed(device_id: String, new_durability: float)
 
 var core_fuel_units: float = GameConfig.INITIAL_CORE_FUEL
 var core_durability: float = GameConfig.DEVICE_MAX_DURABILITY
-var alchemy_durability: float = GameConfig.DEVICE_MAX_DURABILITY
 
 var roof_mesh: MeshInstance3D
 var roof_material: Material
@@ -23,7 +22,6 @@ var _entry_fraction := 0.0
 var _warp_door_locked := false
 var door_barrier_body: StaticBody3D
 var door_barrier_mesh: MeshInstance3D
-var alchemy_station: StaticBody3D
 var warp_core: StaticBody3D
 var _roof_is_transparent: bool = false
 var _roof_alpha: float = 1.0
@@ -60,8 +58,6 @@ func _bind_existing_scene_nodes() -> void:
 	if door_barrier_body != null:
 		door_barrier_mesh = door_barrier_body.get_node_or_null("MeshInstance3D") as MeshInstance3D
 
-	alchemy_station = null
-
 	warp_core = get_node_or_null("WarpCore") as StaticBody3D
 	if warp_core != null:
 		warp_core.add_to_group("interactables")
@@ -81,7 +77,6 @@ func _bind_existing_scene_nodes() -> void:
 func reset() -> void:
 	core_fuel_units = GameConfig.INITIAL_CORE_FUEL
 	core_durability = GameConfig.DEVICE_MAX_DURABILITY
-	alchemy_durability = GameConfig.DEVICE_MAX_DURABILITY
 	if _entry_opening != null:
 		_entry_opening.kill()
 		_entry_opening = null
@@ -89,7 +84,6 @@ func reset() -> void:
 	set_door_locked(false)
 	fuel_changed.emit(core_fuel_units)
 	device_durability_changed.emit("warp_core", core_durability)
-	device_durability_changed.emit("alchemy_station", alchemy_durability)
 
 func set_roof_transparent_smooth(transparent: bool) -> void:
 	set_roof_transparent(transparent)
@@ -156,96 +150,67 @@ func consume_core_fuel(amount: float) -> bool:
 	return true
 
 func apply_device_decay(device_id: String, amount: float) -> void:
-	if amount <= 0.0:
+	if device_id != "warp_core" or amount <= 0.0:
 		return
-	if device_id == "warp_core":
-		var old := core_durability
-		core_durability = maxf(0.0, core_durability - amount)
-		if core_durability <= 0.001 and old > 0.001:
-			core_fuel_units = 0.0
-			fuel_changed.emit(core_fuel_units)
-		device_durability_changed.emit("warp_core", core_durability)
-	elif device_id == "alchemy_station":
-		alchemy_durability = maxf(0.0, alchemy_durability - amount)
-		device_durability_changed.emit("alchemy_station", alchemy_durability)
+	var shared := get_tree().get_first_node_in_group("shared_base") if is_inside_tree() else null
+	if shared != null and shared.is_replica():
+		return
+	var old := core_durability
+	core_durability = maxf(0.0, core_durability - amount)
+	if core_durability <= 0.001 and old > 0.001:
+		core_fuel_units = 0.0
+		fuel_changed.emit(core_fuel_units)
+	device_durability_changed.emit("warp_core", core_durability)
 
 func set_device_durability(device_id: String, val: float) -> void:
-	val = clampf(val, 0.0, GameConfig.DEVICE_MAX_DURABILITY)
-	if device_id == "warp_core":
-		core_durability = val
-		if core_durability <= 0.001:
-			core_fuel_units = 0.0
-			fuel_changed.emit(core_fuel_units)
-		device_durability_changed.emit("warp_core", core_durability)
-	elif device_id == "alchemy_station":
-		alchemy_durability = val
-		device_durability_changed.emit("alchemy_station", alchemy_durability)
+	if device_id != "warp_core":
+		return
+	core_durability = clampf(val, 0.0, GameConfig.DEVICE_MAX_DURABILITY)
+	if core_durability <= 0.001:
+		core_fuel_units = 0.0
+		fuel_changed.emit(core_fuel_units)
+	device_durability_changed.emit("warp_core", core_durability)
 
 func is_device_broken(device_id: String) -> bool:
-	if device_id == "alchemy_station":
-		return alchemy_durability <= 0.001
-	elif device_id == "warp_core":
-		return core_durability <= 0.001
-	return false
+	return device_id == "warp_core" and core_durability <= 0.001
 
 func repair_device(device_id: String, inventory: Inventory) -> Dictionary:
+	if device_id != "warp_core":
+		return {"ok": false, "reason": "未知设备"}
 	var req := [
 		{"item_id": "mat_crystal", "count": 1},
 		{"item_id": "mat_resin", "count": 1},
 	]
 	if not inventory.has_ingredients(req):
 		return {"ok": false, "reason": "需要 辉能晶×1 + 导能树脂×1"}
-	if device_id == "warp_core" and core_durability >= GameConfig.DEVICE_MAX_DURABILITY - 0.1:
+	if core_durability >= GameConfig.DEVICE_MAX_DURABILITY - 0.1:
 		return {"ok": false, "reason": "跃迁核心耐久已满"}
-	if device_id == "alchemy_station" and alchemy_durability >= GameConfig.DEVICE_MAX_DURABILITY - 0.1:
-		return {"ok": false, "reason": "炼金台耐久已满"}
 	if not inventory.consume_ingredients(req):
 		return {"ok": false, "reason": "材料扣除失败"}
-	if device_id == "warp_core":
-		core_durability = minf(GameConfig.DEVICE_MAX_DURABILITY, core_durability + GameConfig.DEVICE_REPAIR_AMOUNT)
-		device_durability_changed.emit("warp_core", core_durability)
-	elif device_id == "alchemy_station":
-		alchemy_durability = minf(GameConfig.DEVICE_MAX_DURABILITY, alchemy_durability + GameConfig.DEVICE_REPAIR_AMOUNT)
-		device_durability_changed.emit("alchemy_station", alchemy_durability)
+	set_device_durability("warp_core", core_durability + GameConfig.DEVICE_REPAIR_AMOUNT)
 	return {"ok": true}
-
-func get_alchemy_world_pos() -> Vector3:
-	return alchemy_station.global_position if alchemy_station != null else Vector3(-1.5, 0.5, -1.5)
 
 func get_core_world_pos() -> Vector3:
 	return warp_core.global_position if warp_core != null else Vector3(1.5, 0.5, -1.5)
 
 func get_device_hover_info(device_id: String, detailed: bool, payload: Dictionary = {}) -> Dictionary:
-	if device_id == "alchemy_station":
-		var dur := int(round(alchemy_durability))
-		var st := " [已损坏]" if alchemy_durability <= 0.001 else ""
-		if not detailed:
-			return {
-				"title": "炼金台%s" % st,
-				"body": "耐久：%d%% | 左键交互炼制燃料或药剂" % dur,
-				"accent": Color(0.68, 0.42, 0.95),
-			}
+	if device_id != "warp_core":
+		return {}
+	var dur := int(round(core_durability))
+	var st := " [已损坏]" if core_durability <= 0.001 else ""
+	if not detailed:
 		return {
-			"title": "炼金台（舱内设备）%s" % st,
-			"body": "耐久：%d%%（修理消耗：辉能晶×1 + 导能树脂×1，恢复 +30%%）\n每次完成炼制消耗 0.1 单位核心燃料。\n可炼制：跃迁燃料（0~4 单位）、轻跃药剂（敏捷增益）。" % dur,
-			"accent": Color(0.68, 0.42, 0.95),
-		}
-	else:
-		var dur2 := int(round(core_durability))
-		var st2 := " [已损坏]" if core_durability <= 0.001 else ""
-		if not detailed:
-			return {
-				"title": "跃迁核心%s" % st2,
-				"body": "油箱：%.2f u | 耐久：%d%% | 左键交互" % [core_fuel_units, dur2],
-				"accent": Color(0.28, 0.88, 1.0),
-			}
-		var l_val := float(payload.get("total_L", 0.0))
-		var f_val := int(payload.get("required_F", 0))
-		return {
-			"title": "跃迁核心（舱内设备）%s" % st2,
-			"body": "油箱存量：%.2f u | 耐久：%d%%\n当前总载荷 L = %.1f kg ⇒ 跃迁需燃料 F = %d u\n启动跃迁后立即扣油并锁定 10 秒不可取消倒计时。" % [core_fuel_units, dur2, l_val, f_val],
+			"title": "跃迁核心%s" % st,
+			"body": "油箱：%.2f u | 耐久：%d%% | 左键交互" % [core_fuel_units, dur],
 			"accent": Color(0.28, 0.88, 1.0),
 		}
+	var l_val := float(payload.get("total_L", 0.0))
+	var f_val := int(payload.get("required_F", 0))
+	return {
+		"title": "跃迁核心（舱内设备）%s" % st,
+		"body": "油箱存量：%.2f u | 耐久：%d%%\n当前总载荷 L = %.1f kg ⇒ 跃迁需燃料 F = %d u\n启动跃迁后立即扣油并锁定 10 秒不可取消倒计时。" % [core_fuel_units, dur, l_val, f_val],
+		"accent": Color(0.28, 0.88, 1.0),
+	}
 
 # Fallback builder used only when instantiated bare in headless tests
 func _build_ship() -> void:
@@ -284,8 +249,6 @@ func _build_ship() -> void:
 	door_barrier_mesh.visible = false
 	door_barrier_body.add_child(door_barrier_mesh)
 	add_child(door_barrier_body)
-
-	alchemy_station = null
 
 	warp_core = StaticBody3D.new()
 	warp_core.name = "WarpCore"

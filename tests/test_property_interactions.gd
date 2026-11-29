@@ -65,7 +65,7 @@ func test_carried_contact() -> void:
 	tool.advance_states(2.0)
 	check(is_equal_approx(Resolver.item_actions(tool).cut, 20.0), "Expiring a tool state restores its base action")
 	Resolver.use_item(stats, tool, 2.0)
-	check(is_equal_approx(stats.mass, 54.8) and is_equal_approx(stats.effects.get_seconds_remaining("agility"), 60.0), "Living targets accept the remaining carried dose")
+	check(is_equal_approx(stats.mass, 50.0) and is_equal_approx(stats.effects.get_strength(SlimeStats.StatusEffects.RECOVERY), 0.048) and is_equal_approx(stats.effects.get_seconds_remaining("agility"), 60.0), "Living targets accept the remaining carried dose")
 	check(tool.get_channel_parts("coating").is_empty() and Resolver.use_item(stats, tool, 1.0) == null, "Empty coating cannot be spent again")
 	check(ItemInstance.new("crude_axe").get_channel_capacity("coating") == 0.0, "Production axe has no coating store")
 	stats.free()
@@ -78,10 +78,10 @@ func test_drinking() -> void:
 	var vial := ItemInstance.new("glass_vial", 1, 100.0, {"gel_paste": 1.5, "potion_jump": 0.5})
 	inv.add_instance(vial)
 	var first := inv.use_item_at(0)
-	check(first.ok and is_equal_approx(stats.mass, 59.0) and is_equal_approx(vial.contents.gel_paste, 0.75), "Inventory sip uses three parts gel to one part jump")
+	check(first.ok and is_equal_approx(stats.mass, 50.0) and is_equal_approx(first.healed, 9.0) and is_equal_approx(vial.contents.gel_paste, 0.75), "Inventory sip uses three parts gel to one part jump")
 	check(is_equal_approx(stats.effects.get_seconds_remaining("agility"), 37.5) and is_equal_approx(stats.effects.get_jump_horizontal_multiplier(), 1.075) and is_equal_approx(stats.effects.get_jump_vertical_multiplier(), 1.0375), "Agility boosts scale with the actual quarter dose")
 	inv.use_item_at(0)
-	check(is_equal_approx(stats.mass, 68.0) and vial.contents.is_empty(), "Second sip consumes complementary quantities")
+	check(is_equal_approx(stats.effects.get_strength(SlimeStats.StatusEffects.RECOVERY), 0.18) and vial.contents.is_empty(), "Second sip consumes complementary quantities")
 	check(is_equal_approx(stats.effects.get_strength("agility"), 0.25), "Two sips add to the same agility status")
 	stats.tick(37.5)
 	check(is_equal_approx(stats.effects.get_strength("agility"), 0.125), "Agility loses one eighth of full strength over 37.5 seconds")
@@ -99,6 +99,8 @@ func test_drinking() -> void:
 		else:
 			inv.add_item(id, 1)
 		var result := inv.use_item_at(inv.stacks.size() - 1)
+		if def.heal_mass_kg > 0.0:
+			stats.tick(20.0)
 		check(result.ok and (is_equal_approx(stats.mass, 40.0 + def.heal_mass_kg) if def.heal_mass_kg > 0.0 else stats.effects.get_strength("agility") > 0.0), "Full-strength dose through the supported use path: " + id)
 	Resolver.consume_sample(stats, {"potion_jump": 1.0})
 	var capped := Resolver.consume_sample(stats, {"potion_jump": 0.1})
@@ -108,6 +110,7 @@ func test_drinking() -> void:
 		check(is_equal_approx(def.heal_mass_kg, def.effects.heal_fraction * GameConfig.SLIME_INITIAL_MASS), "Legacy heal_mass_kg matches the standard recovery of " + item_id)
 	stats.mass = 1.0
 	var recovered := Resolver.consume_sample(stats, {"mat_gel": 0.5})
+	stats.tick(1.1)
 	check(is_equal_approx(recovered.heal_fraction, 2.0) and is_equal_approx(stats.mass, 3.0), "Low-mass Slime still heals from its fixed standard baseline")
 	stats.mass = 80.0
 	var bubble := ItemInstance.new("glass_vial", 1, 100.0, {"bubble_water": 0.5})
@@ -175,7 +178,7 @@ func test_pour_menu_and_reaction_knowledge() -> void:
 		check(menu.get_popup().get_item_text(0).contains("主手"), "The backpack offers the equipped bottle as a pour target")
 		menu.get_popup().id_pressed.emit(0)
 		check(panel._pour_dialog.visible and vial.contents.is_empty(), "Choosing a target waits for the requested dose")
-		panel._pour_dialog._amount.text = "0.25"
+		panel._pour_dialog._charge.value = 0.25
 		panel._pour_dialog.confirmed.emit()
 		check(vial.contents == {"gel_paste": 0.125, "potion_jump": 0.125}, "The inventory can dispense a quarter-unit blend")
 		inv.transfer_contents(bowl, vial, 0.75)
@@ -185,7 +188,7 @@ func test_pour_menu_and_reaction_knowledge() -> void:
 		"multipliers": {"heal_fraction": 1.5}, "add_effects": {"impact": 4.0}})
 	var sip := inv.use_main_hand_item()
 	rules.pop_back()
-	check(is_equal_approx(sip.effects.heal_fraction, 9.0) and is_equal_approx(sip.effects.impact, 2.0) and is_equal_approx(stats.mass, 47.0), "Registered mixture modifier and side effect both reach the living target")
+	check(is_equal_approx(sip.effects.heal_fraction, 9.0) and is_equal_approx(sip.effects.impact, 2.0) and is_equal_approx(stats.mass, 38.0) and is_equal_approx(stats.effects.get_strength(SlimeStats.StatusEffects.RECOVERY), 0.09), "Registered mixture modifier and side effect both reach the living target")
 	check(not RecipeUnlockManager.is_unlocked("mortar_potion_jump") and not RecipeUnlockManager.is_product_known("potion_jump"), "Pouring, chemistry and dosing do not teach the recipe")
 	RecipeUnlockManager.enter_layer(1)
 	check(RecipeUnlockManager.is_product_known("potion_jump") and bowl.contents.size() == 2, "Learning a recipe reveals the product without altering stored material")
@@ -198,7 +201,7 @@ func test_pour_menu_and_reaction_knowledge() -> void:
 	stats.free()
 
 func test_recipes() -> void:
-	var expected := ["mat_bubble_fruit", "bubble_water", "perfect_seed", "perfect_branch", "simple_wand", "advanced_platform", "cognition_crystal", "crude_hammer", "crude_pick", "mat_fiber", "mat_metal", "mat_parts", "recipe_scroll", "crude_axe", "fuel", "gel_paste", "glass_vial", "mat_crystal", "mat_gel", "mat_moss", "mat_pebble", "mat_resin", "mat_wood", "potion_heal", "potion_jump", "reinforced_bowl", "simple_workbench", "stone_mortar", "wood_bowl"]
+	var expected := ["thorn_seed", "alchemy_workbench", "ancient_wand", "magic_glycerin", "mat_bubble_fruit", "bubble_water", "perfect_seed", "perfect_branch", "simple_wand", "advanced_platform", "cognition_crystal", "crude_hammer", "crude_pick", "mat_fiber", "mat_metal", "mat_parts", "recipe_scroll", "crude_axe", "fuel", "gel_paste", "glass_vial", "mat_crystal", "mat_gel", "mat_moss", "mat_pebble", "mat_resin", "mat_wood", "potion_heal", "potion_jump", "reinforced_bowl", "simple_workbench", "stone_mortar", "wood_bowl"]
 	expected.sort()
 	var ids := ItemDatabase.get_all_item_ids()
 	ids.sort()
@@ -217,7 +220,7 @@ func test_recipes() -> void:
 	var made := []
 	forge.item_crafted.connect(func(id: String, count: int, durability: float): made.append([id, count, durability]))
 	RecipeUnlockManager.unlock_all()
-	check(ItemDatabase.get_craft_recipes().size() == 11 and ItemDatabase.get_mortar_recipes().size() == 4 and ItemDatabase.get_alchemy_recipes().size() == 1, "Eleven craft, four mortar and one refinement recipe are registered")
+	check(ItemDatabase.get_craft_recipes().size() == 13 and ItemDatabase.get_mortar_recipes().size() == 4 and ItemDatabase.get_alchemy_recipes().size() == 2, "Thirteen craft, four mortar and two refinement recipes are registered")
 	for recipe in ItemDatabase.get_craft_recipes():
 		inv.reset()
 		station.durability = 100.0
@@ -253,11 +256,21 @@ func test_recipes() -> void:
 	inv.reset()
 	var gel := ItemInstance.new("glass_vial", 1, 100.0, {"gel_paste": 2.0})
 	inv.add_instance(gel)
-	brew.open_station_panel()
+	inv.add_item("mat_bubble_fruit", 1)
+	var brewing_station := PhysicalItem.new()
+	root.add_child(brewing_station)
+	brewing_station.setup_raw("alchemy_workbench", 1)
+	var interaction := InteractionController.new()
+	interaction.open_brewing_requested.connect(brew.open_station_panel)
+	interaction._pickup_physical_item(brewing_station)
+	check(brew.visible and not brewing_station.is_claimed, "Interacting with the dropped bench opens brewing and leaves it in the world")
+	interaction.free()
 	var refine := ItemDatabase.get_alchemy_recipes()[0]
-	base.core_fuel_units = 1.0
+	base.core_fuel_units = 0.0
 	brew._on_alchemy_refine(refine)
-	check(gel.contents.is_empty() and is_equal_approx(base.core_fuel_units, 1.0 - refine.core_fuel_cost) and is_equal_approx(brew._get_active_bowl_contents().get(refine.output_id, 0.0), refine.output_units), "Refinery consumes gel and fuel with normal yield")
+	check(gel.contents.is_empty() and base.core_fuel_units == 0.0 and inv.get_item_count("mat_bubble_fruit") == 0 and is_equal_approx(brew._get_active_bowl_contents().get(refine.output_id, 0.0), refine.output_units), "Refinery consumes gel and bubble fruit with normal yield")
+	check(is_equal_approx(brewing_station.durability, 90.0) and brewing_station.contents == brew._get_active_bowl_contents(), "Refinement wears the physical station and leaves products on it")
+	brewing_station.free()
 	forge.free()
 	station.free()
 	crafter.free()

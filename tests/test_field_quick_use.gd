@@ -40,13 +40,16 @@ func run() -> void:
 	click(hand._slot_panel)
 	check(hand._use.is_visible_in_tree() and not game.inventory_ui.visible, "Click opens held gel action in the world HUD")
 	click(hand._use)
-	check(inv.main_hand_item == null and game.slime_stats.mass == 104.0 and game.hud.mass_bar_hud.get_current_bar_inner_units() > initial_bar,
+	check(inv.main_hand_item == null and is_equal_approx(game.slime_stats.mass, 100.0) and game.hud.mass_bar_hud._badges[SlimeStats.StatusEffects.RECOVERY].visible, "Using the held fruit shows the recovery badge before granting mass")
+	game.slime_stats.tick(2.1)
+	check(inv.main_hand_item == null and is_equal_approx(game.slime_stats.mass, 104.0) and game.hud.mass_bar_hud.get_current_bar_inner_units() > initial_bar,
 		"Using the held fruit at starting mass grows the Slime and its HUD bar")
 	inv.equip_to_main_hand_from_stack(0)
 	game.slime_stats.apply_damage(30, false)
 	var before := game.slime_stats.mass
 	click(hand._slot_panel)
 	click(hand._use)
+	game.slime_stats.tick(2.1)
 	check(inv.main_hand_item == null and inv.get_item_count("mat_gel") == 1 and is_equal_approx(game.slime_stats.mass - before, 4.0), "Using the held fruit restores four mass and leaves the backpack fruit")
 	var vial := ItemInstance.new("glass_vial", 1, 82.0, {"mat_gel": 1.4, "potion_jump": 0.2})
 	inv.add_instance(vial)

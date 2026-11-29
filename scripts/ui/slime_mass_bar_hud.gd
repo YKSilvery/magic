@@ -4,6 +4,8 @@ extends Control
 const _UIPanelStyle = preload("res://scripts/ui/ui_panel_style.gd")
 
 const PX: int = 4
+const BADGE_ICON_SIZE := 36
+const BADGE_SPACING := 46
 const BAR_HEIGHT_UNITS: int = 7
 const BAR_MIN_OUTLINE_UNITS: int = 12
 const BAR_MAX_INNER_UNITS: int = 126
@@ -29,7 +31,7 @@ func _init() -> void:
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	custom_minimum_size = Vector2((BAR_MAX_INNER_UNITS + 7) * PX, (BAR_HEIGHT_UNITS + 5) * PX)
+	custom_minimum_size = Vector2((BAR_MAX_INNER_UNITS + 7) * PX, (BAR_HEIGHT_UNITS + 2) * PX + BADGE_ICON_SIZE + 3)
 	_status_tip = Label.new()
 	_status_tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_status_tip.add_theme_stylebox_override("normal", _UIPanelStyle.make_chamfer_panel(2, 2, _UIPanelStyle.INK, _UIPanelStyle.LINE, 8, 5))
@@ -40,7 +42,14 @@ func _ready() -> void:
 		var badge := TextureRect.new()
 		badge.texture = _UIPanelStyle.Icons.get_icon(SlimeStats.StatusEffects.DISPLAY[id][2])
 		badge.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		badge.size = Vector2(26, 26)
+		badge.size = Vector2.ONE * BADGE_ICON_SIZE
+		var frame := Panel.new()
+		frame.show_behind_parent = true
+		frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		frame.position = Vector2(-3,-3)
+		frame.size = Vector2.ONE * (BADGE_ICON_SIZE + 6)
+		frame.add_theme_stylebox_override("panel", _UIPanelStyle.make_chamfer_panel(2, 2, _UIPanelStyle.INK, _UIPanelStyle.CREAM, 0, 0))
+		badge.add_child(frame)
 		badge.mouse_filter = Control.MOUSE_FILTER_STOP
 		badge.mouse_entered.connect(_show_status.bind(id))
 		badge.mouse_exited.connect(_hide_status.bind(id))
@@ -64,17 +73,18 @@ func _refresh_badges() -> void:
 		var badge: TextureRect = _badges[id]
 		var strength := slime_stats.effects.get_strength(id) if slime_stats != null else 0.0
 		badge.visible = strength > 0.0
+		badge.modulate.a = lerpf(0.22, 1.0, clampf(strength, 0.0, 1.0))
 		if not badge.visible:
 			_hide_status(id)
 			continue
-		badge.position = Vector2(x, (BAR_HEIGHT_UNITS + 1) * PX)
-		x += 30
+		badge.position = Vector2(x + 3, (BAR_HEIGHT_UNITS + 2) * PX)
+		x += BADGE_SPACING
 		if _hovered_status == id:
 			var info: Array = SlimeStats.StatusEffects.DISPLAY[id]
 			_status_tip.text = "%s · %d%%\n%s" % [info[0], ceili(strength * 100.0), info[1]]
 			if id in [SlimeStats.StatusEffects.WET, SlimeStats.StatusEffects.FLAMMABLE]:
 				_status_tip.text += "\n当前燃烧时长 ×%.2f" % slime_stats.effects.get_burn_duration(1.0)
-			_status_tip.position = badge.position + Vector2(0, 30)
+			_status_tip.position = badge.position + Vector2(0, BADGE_ICON_SIZE + 6)
 			_status_tip.reset_size()
 			_status_tip.show()
 
@@ -313,7 +323,7 @@ func _draw() -> void:
 			var start_x := bx + 1
 			for badge: TextureRect in _badges.values():
 				if badge.visible:
-					start_x += 8
+					start_x += ceili(float(BADGE_SPACING) / PX)
 			for i in 3:
 				var strength := clampf(move_ratio * 3.0 - i, 0.0, 1.0)
 				var color := Color(Color.WHITE, 0.18 + strength * 0.82)

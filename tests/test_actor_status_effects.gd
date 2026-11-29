@@ -1,5 +1,6 @@
 extends SceneTree
 
+const Combustion := preload("res://scripts/interaction/combustion.gd")
 const StatusEffects := preload("res://scripts/core/actor_status_effects.gd")
 const Patroller := preload("res://scripts/world/ancient_patroller.gd")
 
@@ -18,6 +19,7 @@ func _run() -> void:
 	_test_shared_state()
 	_test_player_multipliers()
 	_test_weighted_vitality()
+	_test_combustion()
 	await _test_patrol_movement()
 	print("Actor status effects failed" if _failed else "Actor status effects passed")
 	quit(1 if _failed else 0)
@@ -83,9 +85,24 @@ func _test_weighted_vitality() -> void:
 	_check(mixture == copy)
 	_check(is_equal_approx(result.heal_fraction, 1.5) and is_equal_approx(result.damage_strength, 2.5))
 	_check(is_equal_approx(result.wet, 0.25) and is_equal_approx(result.agility, 0.0625))
-	_check(is_equal_approx(stats.mass, 79.0))
+	_check(is_equal_approx(stats.mass, 77.5))
+	stats.tick(0.25)
+	_check(is_equal_approx(stats.mass, 78.0))
+	_check(is_equal_approx(stats.effects.get_strength(SlimeStats.StatusEffects.RECOVERY), 0.01))
 	var healing: Dictionary = InteractionResolver.resolve(stats, {"heal_fraction": 1.25})
 	_check(is_equal_approx(healing.heal_fraction, GameConfig.SLIME_INITIAL_MASS * 1.25))
+	var fixed: Dictionary = InteractionResolver.resolve(stats, {"heal": 24.0})
+	_check(is_equal_approx(fixed.heal, 24.0))
+	_check(is_equal_approx(stats.effects.get_strength(SlimeStats.StatusEffects.RECOVERY), 1.5))
+	var single_tick := SlimeStats.new()
+	single_tick.mass = 78.0
+	InteractionResolver.resolve(single_tick, {"heal": 150.0})
+	single_tick.tick(76.0)
+	for i in 4560:
+		stats.tick(1.0 / 60.0)
+	_check(is_equal_approx(stats.mass, 228.0) and is_equal_approx(stats.mass, single_tick.mass))
+	_check(is_zero_approx(stats.effects.get_strength(SlimeStats.StatusEffects.RECOVERY)))
+	single_tick.free()
 	var restoration: Dictionary = InteractionResolver.resolve(stats, {"heal": -10.0})
 	_check(is_equal_approx(restoration.heal, -10.0))
 	var fractional_loss: Dictionary = InteractionResolver.resolve(stats, {"heal_fraction": -0.25})
@@ -100,8 +117,35 @@ func _test_weighted_vitality() -> void:
 	stats.mass = 200.0
 	var strong := InteractionResolver.apply_sample(stats, {"bubble_water": 1.0}, 12.0)
 	_check(is_equal_approx(strong.damage_strength, 120.0) and is_equal_approx(stats.mass, 80.0))
+	InteractionResolver.resolve(stats, {"heal": 30.0})
 	var lethal := InteractionResolver.apply_damage_points(stats, 120.0)
+	stats.tick(20.0)
 	_check(is_equal_approx(lethal.damage_strength, 80.0) and stats.is_dead and is_zero_approx(stats.mass))
+	stats.reset()
+	_check(is_zero_approx(stats.effects.get_strength(SlimeStats.StatusEffects.RECOVERY)))
+	stats.free()
+
+func _test_combustion() -> void:
+	var sample := {"magic_glycerin": 0.5, "potion_jump": 0.5}
+	var profile := Combustion.profile(sample, 2.5, InteractionResolver.dose_effects(sample, {}))
+	_check(profile.explosive and is_equal_approx(profile.radius, 2.5))
+	sample.potion_jump = 0.51
+	profile = Combustion.profile(sample, 2.5, InteractionResolver.dose_effects(sample, {}))
+	_check(not profile.explosive and not profile.burning and is_equal_approx(profile.radius, 2.5))
+	profile = Combustion.profile({"magic_glycerin": 1.0}, 2.5, {"burning": 0.5, "damage_strength": 0.2})
+	_check(not profile.explosive and profile.burning and is_equal_approx(profile.radius, 2.5))
+	var stats := SlimeStats.new()
+	InteractionResolver.apply_sample(stats, {"magic_glycerin": 0.25, "potion_jump": 0.75})
+	_check(is_equal_approx(stats.effects.get_strength(StatusEffects.BURNING), 0.25))
+	stats.reset()
+	stats.effects.stack(StatusEffects.BURNING, 1.0)
+	var before := stats.mass
+	stats.tick(1.0)
+	_check(stats.mass < before and stats.effects.get_strength(StatusEffects.BURNING) > 0.0)
+	stats.effects.set_wet_contact(true)
+	before = stats.mass
+	stats.tick(0.1)
+	_check(stats.effects.get_strength(StatusEffects.BURNING) == 0.0 and before - stats.mass < 0.2)
 	stats.free()
 
 func _test_patrol_movement() -> void:
@@ -132,8 +176,9 @@ func _test_patrol_movement() -> void:
 	_check(damage.damaged and patrol.hp < Patroller.MAX_HP)
 	var hit := InteractionResolver.apply_sample(patrol, {"bubble_water": 0.5}, 0.5)
 	_check(is_equal_approx(hit.wet, 0.25) and is_equal_approx(hit.damage_strength, 2.5))
-	var healed: Dictionary = InteractionResolver.resolve(patrol, {"heal_fraction": 1.4})
-	_check(healed.heal_fraction > 1.0 and is_equal_approx(patrol.hp, Patroller.MAX_HP))
+	var before_heal := patrol.hp
+	var healed: Variant = InteractionResolver.resolve(patrol, {"heal_fraction": 1.4})
+	_check(healed == null and is_equal_approx(patrol.hp, before_heal))
 	var injured: Dictionary = InteractionResolver.resolve(patrol, {"heal_fraction": -0.3})
 	_check(injured.damaged and is_equal_approx(injured.heal_fraction, -0.3 * GameConfig.DAMAGE_POINTS_PER_FULL_STRENGTH))
 	patrol.hp = 20.0
@@ -141,7 +186,7 @@ func _test_patrol_movement() -> void:
 	_check(is_equal_approx(fixed_hit.damage_strength, 10.0) and is_equal_approx(patrol.hp, 10.0))
 	patrol.hp = 20.0
 	var healed_gel := InteractionResolver.consume_sample(patrol, {"gel_paste": 0.5})
-	_check(is_equal_approx(healed_gel.heal_fraction, Patroller.MAX_HP * 0.06))
+	_check(healed_gel.is_empty() and is_equal_approx(patrol.hp, 20.0))
 	var remaining_hp := patrol.hp
 
 	patrol._set_path(PackedVector3Array([Vector3(8.0, 0.0, 0.0)]))

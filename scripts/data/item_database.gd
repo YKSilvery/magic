@@ -24,12 +24,19 @@ static func ensure_init() -> void:
 	_register({"id": "perfect_seed", "display_name": "完美的种子", "mass_kg": 0.05, "color": Color("#ab8250"),
 		"placed_scene": preload("res://scenes/world/perfect_sapling.tscn"),
 		"description": "种在附近的草地或泥土中。15–20 分钟后长成树，砍倒时必得一根完美的树枝。"})
+	_register({"id": "thorn_seed", "display_name": "魔法荆棘种子", "mass_kg": 0.05, "color": Color("#a98cbd"),
+		"placed_scene": preload("res://scenes/world/thorn_sapling.tscn"),
+		"description": "种在附近的草地或泥土中，15–20 分钟后长成可采集的魔法荆棘。"})
 	_register({"id": "perfect_branch", "display_name": "完美的树枝", "mass_kg": 0.25, "color": Color("#ad8558"),
-		"description": "木纹笔直，枝梢从一处分叉。可以用魔力纤维缠成法杖。"})
-	_register({"id": "simple_wand", "display_name": "简易法杖", "category": "tool", "mass_kg": 0.40,
-		"max_stack": 1, "color": Color("#ac94ba"), "description": "以魔力纤维缠紧枝梢的轻巧木杖。"})
-	_register({"id": "mat_fiber", "display_name": "魔力纤维", "mass_kg": 0.15, "color": Color("#9689bf"),
-		"description": "魔法荆棘中抽出的韧丝，可以缠绕辉能晶制成认知水晶。"})
+		"description": "木纹笔直，枝梢从一处分叉。可以用魔法棘藤缠成法杖。"})
+	_register({"id": "simple_wand", "display_name": "简易法杖", "category": "weapon", "weapon_type": "wand", "mass_kg": 0.40,
+		"max_stack": 1, "color": Color("#ac94ba"), "channel_capacities": {"contents": 2.0}, "wear_per_charge_unit": 12.0,
+		"description": "用魔法棘藤缠紧枝梢的轻巧木杖。充能后，手持并按 T 向光标发射。"})
+	_register({"id": "ancient_wand", "display_name": "古老法杖", "category": "weapon", "weapon_type": "wand", "mass_kg": 0.75,
+		"max_stack": 1, "color": Color("#74dcd0"), "channel_capacities": {"contents": 5.0}, "wear_per_charge_unit": 5.0,
+		"description": "青铜箍保护着古杖的发光尖端。充能后，手持并按 T 向光标发射。"})
+	_register({"id": "mat_fiber", "display_name": "魔法棘藤", "mass_kg": 0.15, "color": Color("#9689bf"),
+		"description": "采自魔法荆棘的柔韧藤条，可以缠绕辉能晶制成认知水晶。"})
 	_register({"id": "mat_metal", "display_name": "金属矿物", "mass_kg": 1.3, "color": Color("#8f9a99"),
 		"description": "从矿脉开采的金属结核，可作合成平台的底座。"})
 	_register({"id": "mat_parts", "display_name": "机械零件", "mass_kg": 0.65, "color": Color("#a68e64"),
@@ -147,7 +154,7 @@ static func ensure_init() -> void:
 		"is_consumable": true,
 		"effects": {"heal_fraction": 0.12},
 		"is_liquid": true,
-		"description": "由凝胶果捣药制成，需容器盛装。食用快速回血（较少 +12 kg）；可在炼药台进一步精炼。",
+		"description": "由凝胶果捣药制成，需容器盛装。饮用后持续恢复共 12 kg 质量；可在炼药台进一步精炼。",
 	})
 	_register({
 		"id": "fuel",
@@ -163,6 +170,10 @@ static func ensure_init() -> void:
 		"is_liquid": true,
 		"description": "由辉能晶与导能树脂制成的液体。装在碗或瓶中，纯燃料可加注跃迁核心或修复传送门。",
 	})
+	_register({"id": "magic_glycerin", "display_name": "魔能甘油", "category": "consumable",
+		"mass_kg": 0.30, "volume_units": 0.35, "color": Color("#ff6941"), "shape_type": "bottle",
+		"is_consumable": true, "is_liquid": true, "effects": {"damage_strength": 1.0, "burning": 1.0},
+		"description": "用魔法棘藤精炼的燃料。每份立即造成 100 点基础伤害，并施加满强度燃烧。"})
 	_register({
 		"id": "potion_jump",
 		"display_name": "轻跃药水",
@@ -189,7 +200,7 @@ static func ensure_init() -> void:
 		"is_consumable": true,
 		"effects": {"heal_fraction": 0.35},
 		"is_liquid": true,
-		"description": "凝胶在炼药台进一步制备的高纯恢复药剂，需容器盛装。立即恢复 +35 kg 质量。",
+		"description": "凝胶在炼药台进一步制备的高纯恢复药剂，需容器盛装。持续恢复共 35 kg 质量。",
 	})
 
 	# --- 3. Crafted Equipment, Containers & Stations ---
@@ -222,6 +233,20 @@ static func ensure_init() -> void:
 		"is_consumable": false,
 		"can_pick_up": false,
 		"description": "简易木制工作台，不可拾取。制作完成后将放置于地面，靠近它即可制作高级物品；每次制作会消耗工作台耐久，耐久归零时会爆裂损毁。",
+	})
+	_register({
+		"id": "alchemy_workbench",
+		"display_name": "炼药台",
+		"category": "station",
+		"is_brewing_station": true,
+		"mass_kg": 15.0,
+		"displacement_liters": 12.0,
+		"max_stack": 1,
+		"color": Color("#527d78"),
+		"shape_type": "workbench",
+		"channel_capacities": {"contents": 8.0},
+		"can_pick_up": false,
+		"description": "装有金属研钵和辉能晶的炼药台。放置后左键使用，能研磨及精炼。耐久归零时会碎裂。",
 	})
 	_register({
 		"id": "glass_vial",
@@ -360,6 +385,20 @@ static func ensure_init() -> void:
 		"description": "朽木×3 + 导能树脂×2 → 简易工作台（解锁更多装备制作）",
 	})
 	_register_recipe(_craft_recipes, "craft", {
+		"id": "craft_alchemy_workbench",
+		"name": "炼药台",
+		"inputs": [
+			{"item_id": "mat_wood", "count": 3},
+			{"item_id": "mat_crystal", "count": 1},
+			{"item_id": "mat_metal", "count": 2},
+			{"item_id": "mat_fiber", "count": 2},
+		],
+		"output_id": "alchemy_workbench",
+		"output_count": 1,
+		"requires_workbench": true,
+		"description": "朽木×3 + 辉能晶×1 + 金属矿物×2 + 魔法棘藤×2 → 炼药台",
+	})
+	_register_recipe(_craft_recipes, "craft", {
 		"id": "craft_glass_vial",
 		"name": "晶石药瓶",
 		"inputs": [
@@ -409,6 +448,7 @@ static func ensure_init() -> void:
 	})
 
 
+	_register_forest_recipe("thorn_seed", {"perfect_seed": 1, "mat_fiber": 1}, 0)
 	_register_forest_recipe("simple_wand", {"perfect_branch": 1, "mat_fiber": 1}, 0)
 	_register_forest_recipe("crude_pick", {"mat_wood": 2, "mat_pebble": 2}, 1)
 	_register_forest_recipe("crude_hammer", {"mat_wood": 2, "mat_pebble": 3}, 1)
@@ -419,11 +459,19 @@ static func ensure_init() -> void:
 	_register_recipe(_alchemy_recipes, "alchemy", {
 		"id": "alchemy_heal_potion",
 		"name": "精炼凝胶药剂（炼药台）",
-		"requires_gel_units": 2.0,
+		"inputs": [{"item_id": "mat_bubble_fruit", "count": 1}],
+		"liquid_input": {"item_id": "gel_paste", "units": 2.0},
 		"output_id": "potion_heal",
 		"output_units": 1.0,
-		"core_fuel_cost": GameConfig.ALCHEMY_FUEL_COST,
-		"description": "容器中凝胶 2.0 份 + 0.1 核心燃料 → 1 份精炼凝胶药剂（+35 kg 强效回血，装入容器）",
+		"description": "容器中凝胶 2 份 + 水泡果 1 颗 → 1 份精炼凝胶药剂（+35 kg 强效回血，装入容器）",
+	})
+
+	_register_recipe(_alchemy_recipes, "alchemy", {
+		"id": "alchemy_magic_glycerin", "name": "魔能甘油（炼药台）",
+		"inputs": [{"item_id": "mat_fiber", "count": 1}],
+		"liquid_input": {"item_id": "fuel", "units": 1.0},
+		"output_id": "magic_glycerin", "output_units": 1.0,
+		"description": "容器中燃料 1 份 + 魔法棘藤 1 份 → 1 份魔能甘油。",
 	})
 
 # Recipe knowledge is independent of workshop requirements. Existing records
@@ -446,9 +494,12 @@ static func _register_forest_recipe(output: String, materials: Dictionary, tier:
 
 static func _register(cfg: Dictionary) -> void:
 	var def := ItemDefinition.new()
+	def.layer = int(cfg.get("layer", 1))
 	def.id = String(cfg["id"])
 	def.display_name = String(cfg["display_name"])
 	def.category = String(cfg.get("category", "material"))
+	def.weapon_type = String(cfg.get("weapon_type", ""))
+	def.wear_per_charge_unit = float(cfg.get("wear_per_charge_unit", 0.0))
 	def.mass_kg = float(cfg.get("mass_kg", 0.5))
 	def.volume_units = float(cfg.get("volume_units", 0.5))
 	def.displacement_liters = float(cfg.get("displacement_liters", def.volume_units))
@@ -468,6 +519,7 @@ static func _register(cfg: Dictionary) -> void:
 	def.mortar_efficiency = float(cfg.get("mortar_efficiency", 1.0))
 	def.tool_type = String(cfg.get("tool_type", ""))
 	def.station_tier = int(cfg.get("station_tier", 0))
+	def.is_brewing_station = bool(cfg.get("is_brewing_station", false))
 	def.can_pick_up = bool(cfg.get("can_pick_up", true))
 	def.description = String(cfg.get("description", ""))
 	_items[def.id] = def
@@ -475,6 +527,14 @@ static func _register(cfg: Dictionary) -> void:
 static func get_item(item_id: String) -> ItemDefinition:
 	ensure_init()
 	return _items.get(item_id, null)
+
+static func get_liquid_ids_for_layer(layer: int) -> Array[String]:
+	ensure_init()
+	var ids: Array[String] = []
+	for item: ItemDefinition in _items.values():
+		if item.is_liquid and item.layer <= layer:
+			ids.append(item.id)
+	return ids
 
 static func get_all_item_ids() -> Array[String]:
 	ensure_init()
@@ -500,9 +560,10 @@ static func get_recipes() -> Array[Dictionary]:
 	return _mortar_recipes
 
 static func recipe_inputs(recipe: Dictionary) -> Array:
-	if recipe.has("requires_gel_units"):
-		return [{"item_id": "gel_paste", "count": recipe.requires_gel_units}]
-	return recipe.get("inputs", [])
+	var inputs: Array = recipe.get("inputs", [])
+	if recipe.has("liquid_input"):
+		return inputs + [{"item_id": recipe.liquid_input.item_id, "count": recipe.liquid_input.units}]
+	return inputs
 
 static func get_all_recipes() -> Array[Dictionary]:
 	ensure_init()

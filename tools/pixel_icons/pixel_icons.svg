@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="320" viewBox="0 0 256 320">
   <title>Magic inventory items and interface symbols</title>
   <desc>Each named group is one 32-unit tile. Items share a dark outer contour; interface symbols use a single white fill and negative space.</desc>
   <g id="mat_gel" transform="translate(0 0)">
@@ -314,5 +314,45 @@
   </g>
   <g id="buff_burning" transform="translate(224 224)">
     <path fill="#ffffff" d="M7 25Q2 18 10 11Q9 16 13 17Q11 10 18 3Q17 10 22 13Q24 15 23 19L27 14Q30 22 24 25H20Q22 21 18 17Q18 20 14 22Q12 24 14 25ZM5 27H27V30H5Z"/>
+  </g>
+  <g id="magic_glycerin" transform="translate(224 256)">
+    <path fill="#433137" d="M10 3H22V9L20 11V14Q27 17 28 23Q28 30 16 30Q4 30 4 23Q5 17 12 14V11L10 9Z"/>
+    <path fill="#e2a86f" d="M12 4H20V8H12Z"/>
+    <path fill="#f78753" d="M14 10H18V15Q26 18 26 23Q26 28 16 28Q6 28 6 23Q6 18 14 15Z"/>
+    <path fill="#c64737" d="M7 23Q11 18 16 21Q21 24 25 20Q29 28 16 28Q7 28 7 23Z"/>
+    <path fill="#ffeb9b" d="M15 26Q10 24 14 20L15 22L18 18Q22 23 19 25L18 24Z"/>
+  </g>
+  <g id="ancient_wand" transform="translate(192 256)">
+    <path fill="#324151" d="M25 1h1v1h-1Z M24 2h1v1h-1Z M26 2h1v1h-1Z M23 3h1v1h-1Z M27 3h1v1h-1Z M22 4h1v1h-1Z M28 4h1v1h-1Z M21 5h1v1h-1Z M29 5h1v1h-1Z M22 6h1v1h-1Z M28 6h1v1h-1Z M23 7h1v1h-1Z M27 7h1v1h-1Z M24 8h1v1h-1Z M26 8h1v1h-1Z M25 9h1v1h-1Z"/>
+    <path fill="#3e8d91" d="M25 2h1v1h-1Z M26 3h1v1h-1Z M27 4h1v1h-1Z M28 5h1v1h-1Z M23 6h1v1h-1Z M27 6h1v1h-1Z M24 7h1v1h-1Z M26 7h1v1h-1Z M25 8h1v1h-1Z"/>
+    <path fill="#cefde1" d="M24 3h1v1h-1Z M23 4h1v1h-1Z M24 4h1v1h-1Z M22 5h1v1h-1Z M23 5h1v1h-1Z M24 5h1v1h-1Z"/>
+    <path fill="#5dcfba" d="M25 3h1v1h-1Z M25 4h1v1h-1Z M26 4h1v1h-1Z M25 5h1v1h-1Z M26 5h1v1h-1Z M27 5h1v1h-1Z M24 6h1v1h-1Z M25 6h1v1h-1Z M26 6h1v1h-1Z M25 7h1v1h-1Z"/>
+    <path fill="#26303b" d="M23 8h1v1h-1Z M22 9h1v1h-1Z M24 9h1v1h-1Z M21 10h1v1h-1Z M23 10h1v1h-1Z M20 11h1v1h-1Z M22 11h1v1h-1Z M19 12h1v1h-1Z M21 12h1v1h-1Z M18 13h1v1h-1Z M20 13h1v1h-1Z M17 14h1v1h-1Z M19 14h1v1h-1Z M16 15h1v1h-1Z M18 15h1v1h-1Z M15 16h1v1h-1Z M17 16h1v1h-1Z M14 17h1v1h-1Z M16 17h1v1h-1Z M13 18h1v1h-1Z M15 18h1v1h-1Z M12 19h1v1h-1Z M14 19h1v1h-1Z M11 20h1v1h-1Z M13 20h1v1h-1Z M10 21h1v1h-1Z M12 21h1v1h-1Z M9 22h1v1h-1Z M11 22h1v1h-1Z M8 23h1v1h-1Z M10 23h1v1h-1Z M7 24h1v1h-1Z M9 24h1v1h-1Z M6 25h1v1h-1Z M8 25h1v1h-1Z M5 26h1v1h-1Z M7 26h1v1h-1Z M4 27h1v1h-1Z M6 27h1v1h-1Z M5 28h1v1h-1Z"/>
+    <path fill="#75a59a" d="M23 9h1v1h-1Z M17 15h1v1h-1Z M14 18h1v1h-1Z M11 21h1v1h-1Z M5 27h1v1h-1Z"/>
+    <path fill="#52827e" d="M22 10h1v1h-1Z M21 11h1v1h-1Z M19 13h1v1h-1Z M16 16h1v1h-1Z M15 17h1v1h-1Z M13 19h1v1h-1Z M12 20h1v1h-1Z M9 23h1v1h-1Z M7 25h1v1h-1Z M6 26h1v1h-1Z"/>
+    <path fill="#d5a85c" d="M19 11h1v1h-1Z M20 12h1v1h-1Z M17 13h1v1h-1Z M18 14h1v1h-1Z M9 21h1v1h-1Z M10 22h1v1h-1Z M7 23h1v1h-1Z M8 24h1v1h-1Z"/>
+    <path fill="#986744" d="M21 13h1v1h-1Z M19 15h1v1h-1Z M11 23h1v1h-1Z M9 25h1v1h-1Z"/>
+  </g>
+  <g id="weapon" transform="translate(0 288)">
+    <path fill="#ffffff" d="M4 25L17 12L20 15L7 28ZM17 10L21 4L24 3L27 6L26 9L21 14ZM4 7H7V4H9V7H12V9H9V12H7V9H4Z"/>
+  </g>
+  <g id="alchemy_workbench" transform="translate(32 288)">
+    <path fill="#303e40" d="M3 14L8 11H12L11 7L16 5L20 8L19 11L23 10L24 3L27 2L30 8L28 13L31 15V20L28 22V28L24 30L21 28V23L11 25V28L7 30L4 28V22L2 21Z"/>
+    <path fill="#4f746d" d="M4 17L26 13L29 15L24 20L5 21ZM6 22L10 22L9 27L6 28ZM23 20L27 19L26 27L23 28Z"/>
+    <path fill="#96aaa0" d="M4 15L10 12L26 11L29 15L22 17L5 19Z"/>
+    <path fill="#314849" d="M6 10L12 8L19 9L21 11L18 17L11 18L7 15Z"/>
+    <path fill="#799195" d="M7 10L13 8L19 10L18 13L10 14ZM10 15L17 14L16 16L12 17Z"/>
+    <path fill="#44585c" d="M9 11L14 9L17 10L15 12L11 12Z"/>
+    <path fill="#c4cac0" d="M13 11L17 4L20 4L20 6L15 12Z"/>
+    <path fill="#477c84" d="M23 11L25 4L27 3L29 8L27 13L24 14Z"/>
+    <path fill="#a5dfcd" d="M24 10L25 5L27 4L26 11L24 12Z"/>
+  </g>
+  <g id="thorn_seed" transform="translate(64 288)">
+    <path fill="#403047" d="M4 19Q3 11 12 9L18 10L17 4L22 8L27 2L26 10L30 11L24 15Q29 22 18 29Q7 31 4 19Z"/>
+    <path fill="#9273aa" d="M6 19Q5 12 13 11Q20 10 23 17Q25 23 17 27Q9 29 6 19Z"/>
+    <path fill="#d8b3e6" d="M8 18Q10 12 18 13L13 17L9 22ZM21 13L20 8L23 10L26 6L24 12Z"/>
+  </g>
+  <g id="buff_recovery" transform="translate(96 288)">
+    <path fill="#ffffff" fill-rule="evenodd" d="M3 9L7 5H12L16 9L20 5H25L29 9V15L26 19L16 29L6 19L3 15ZM14 12V16H10V19H14V23H18V19H22V16H18V12Z"/>
   </g>
 </svg>

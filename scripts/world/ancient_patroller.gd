@@ -71,14 +71,20 @@ var _cap := Node3D.new()
 var _seam: ShaderMaterial
 var _shell_materials: Array[ShaderMaterial] = []
 var _rng := RandomNumberGenerator.new()
+var _network_spawn := ""
+var _replica_position := Vector3.INF
+var _replica_rotation := 0.0
 
 func setup() -> void:
 	add_to_group("enemies")
+	add_to_group("network_enemies")
 	add_to_group("collapse_enemies")
 	collision_layer = 2 | 128
 	collision_mask = 1 | 2 | 4
 	floor_snap_length = 0.35
 	_home_local = position
+	if is_inside_tree():
+		_network_spawn = str(Vector3i((global_position * 100.0).round()))
 	_rng.seed = hash(position)
 	_shell.size = SHELL_SIZE
 	_clearance.size = SHELL_SIZE + Vector3(0.10, -0.20, 0.10)
@@ -206,9 +212,22 @@ func _sweep_clear(a: Vector3, b: Vector3, breakables := false) -> bool:
 			skip.append(hit.rid)
 	return false
 
+func _choose_player() -> void:
+	_player = get_tree().get_first_node_in_group("player") as Node3D
+	var best := INF
+	if _player is PlayerController and _player.slime_stats != null and not _player.slime_stats.is_dead:
+		best = global_position.distance_squared_to(_player.global_position)
+	for candidate in get_tree().get_nodes_in_group("network_players"):
+		if not candidate.visible:
+			continue
+		var distance := global_position.distance_squared_to(candidate.global_position)
+		if distance < best and _in_court(candidate.global_position, 1.5):
+			_player = candidate
+			best = distance
+
 func _observe() -> void:
-	if not is_instance_valid(_player):
-		_player = get_tree().get_first_node_in_group("player") as Node3D
+	if not is_instance_valid(_player) or mode not in [Mode.RUSH, Mode.SLAM_FLIGHT, Mode.SLAM_WINDUP]:
+		_choose_player()
 	_seen = false
 	_low_cover = false
 	if not is_instance_valid(_player) or (_player is PlayerController and _player.slime_stats != null and _player.slime_stats.is_dead):
@@ -534,8 +553,8 @@ func _land_slam() -> void:
 		return
 	var line := PhysicsRayQueryParameters3D.create(global_position + Vector3.UP*0.45, _player.global_position + Vector3.UP*0.45, 3, [get_rid()])
 	if get_world_3d().direct_space_state.intersect_ray(line).is_empty():
-		InteractionResolver.apply_damage_points(_player, 27.0, {"source": "古代巡逻者下砸", "direct": true})
-		if _player is PhysicsBody3D and _player.has_method("launch_from_trap"):
+		var impulse := Vector3.ZERO
+		if _player is PhysicsBody3D or _player.is_in_group("network_players"):
 			# The Slime can be exactly under the base. Use the approach heading at centre,
 			# and slide the knockback around a wall if it would pin both bodies together.
 			var away := _flat(delta)
@@ -544,12 +563,14 @@ func _land_slam() -> void:
 			away = away.normalized() if away.length_squared() > 0.001 else rush_dir
 			var pose := _player.global_transform
 			pose.origin.y += 0.10
-			for turn in [0.0, -PI/4, PI/4, -PI/2, PI/2, PI]:
-				var flank := away.rotated(Vector3.UP, turn)
-				if not _player.test_move(pose, flank * 1.55):
-					away = flank
-					break
-			_player.launch_from_trap(away * 3.5 + Vector3.UP * 3.2)
+			if _player is PhysicsBody3D:
+				for turn in [0.0, -PI/4, PI/4, -PI/2, PI/2, PI]:
+					var flank := away.rotated(Vector3.UP, turn)
+					if not _player.test_move(pose, flank * 1.55):
+						away = flank
+						break
+			impulse = away * 3.5 + Vector3.UP * 3.2
+		_strike_current_player(27.0, impulse, "古代巡逻者下砸")
 
 func _start_search() -> void:
 	_enter(Mode.SEARCH)
@@ -632,6 +653,13 @@ func blocks_wet_drip(point: Vector3, clearance: float) -> bool:
 	return absf(hit.x) <= 0.59 + gap.x and absf(hit.z) <= 0.57 + gap.z and hit.y >= -gap.y and hit.y <= 1.46 + gap.y
 
 func _physics_process(delta: float) -> void:
+	var network := _enemy_network()
+	if network != null and network.is_replica():
+		if _replica_position.is_finite():
+			global_position = global_position.lerp(_replica_position, 1.0 - exp(-15.0 * delta))
+			rotation.y = lerp_angle(rotation.y, _replica_rotation, 1.0 - exp(-15.0 * delta))
+		return
+	_replica_position = Vector3.INF
 	if _seam == null or mode == Mode.STONE:
 		return
 	_update_wetness(delta)
@@ -743,11 +771,20 @@ static func rush_distance(t: float) -> float:
 	return RUSH_PEAK_SPEED * (0.5 * accel * accel / RUSH_ACCEL_TIME + drive + (1.0 - exp(-RUSH_DRAG * coast)) / RUSH_DRAG)
 
 func _player_in_sweep(start: Vector3, end: Vector3) -> bool:
+	if is_instance_valid(_player) and _player.is_in_group("network_players"):
+		var closest := Geometry3D.get_closest_point_to_segment(_player.global_position, start, end) if start != end else start
+		var offset := _player.global_position - closest
+		return _flat(offset).length_squared() <= 1.1 * 1.1 and absf(offset.y) < 1.2
 	var query := PhysicsShapeQueryParameters3D.new()
 	query.shape = _shell
 	query.transform = Transform3D(global_basis, start + Vector3.UP * 0.68)
 	query.margin = 0.015
 	query.collision_mask = 4
+	var excluded: Array[RID] = []
+	for avatar in get_tree().get_nodes_in_group("network_players"):
+		if avatar is CollisionObject3D:
+			excluded.append(avatar.get_rid())
+	query.exclude = excluded
 	var space := get_world_3d().direct_space_state
 	if not space.intersect_shape(query, 1).is_empty():
 		return true
@@ -780,10 +817,8 @@ func _rush(dt: float) -> void:
 		_rush_hit = true
 		# Agility changes when the rush arrives while the attack retains its phase-based strength.
 		var strength := clampf(speed / (RUSH_PEAK_SPEED * agility), 0.0, 1.0)
-		InteractionResolver.apply_damage_points(_player, lerpf(3.0, 27.0, strength), {"source": "古代巡逻者冲撞", "direct": true})
-		if _player.has_method("launch_from_trap"):
-			var launch := rush_dir * lerpf(0.6, 5.4, strength) + Vector3.UP * lerpf(1.2, 9.0, strength)
-			_player.launch_from_trap(launch)
+		var launch := rush_dir * lerpf(0.6, 5.4, strength) + Vector3.UP * lerpf(1.2, 9.0, strength)
+		_strike_current_player(lerpf(3.0, 27.0, strength), launch, "古代巡逻者冲撞")
 		_shake(lerpf(0.20, 0.85, strength))
 	for i in get_slide_collision_count():
 		var hit := get_slide_collision(i)
@@ -794,6 +829,8 @@ func _rush(dt: float) -> void:
 			if body.remaining_yield <= 0:
 				continue
 			var broken: Variant = InteractionResolver.resolve(body, {"impact": 160.0}, {"ram": true, "hit_from": before})
+			if broken is Dictionary:
+				get_tree().call_group("shared_harvest", "record_enemy_ram", body, before)
 			if broken is Dictionary and broken.get("depleted", false):
 				get_tree().call_group("world_loot_spawners", "spawn_harvest_loot", body.item_id, int(broken.get("dropped", 0)), body.global_position)
 				_shake(0.45)
@@ -810,7 +847,8 @@ func _shake(strength: float) -> void:
 	get_tree().call_group("impact_camera", "shake_impact_at", global_position, strength)
 
 func launch_from_trap(launch: Vector3) -> void:
-	if mode == Mode.STONE:
+	var network := _enemy_network()
+	if mode == Mode.STONE or (network != null and network.is_replica()):
 		return
 	_enter(Mode.AIRBORNE)
 	_air_peak = global_position.y
@@ -830,9 +868,20 @@ func _hit_by_loose_item(body: Node3D) -> void:
 func get_interaction_responses(_context: Dictionary) -> Dictionary:
 	if mode == Mode.STONE or hp <= 0.0:
 		return {}
-	return effects.get_responses().merged(DAMAGE_RESPONSES).merged({"heal": 1.0, "heal_fraction": 1.0})
+	return effects.get_responses().merged(DAMAGE_RESPONSES)
 
-func apply_interaction(accepted: Dictionary, _context: Dictionary) -> Dictionary:
+func apply_interaction(accepted: Dictionary, context: Dictionary) -> Dictionary:
+	if mode == Mode.STONE or hp <= 0.0:
+		return {}
+	var network := _enemy_network()
+	if network != null and network.is_replica():
+		if String(context.get("source", "")) == "古代穿刺机关":
+			return {}
+		network.forward_hit(self, accepted, context)
+		for channel in DAMAGE_RESPONSES:
+			if float(accepted.get(channel, 0.0)) > 0.0:
+				return {"damaged": true, "tool_wear": 2.0}
+		return {}
 	var result := effects.apply_properties(accepted)
 	var loss := 0.0
 	for channel in InteractionResolver.SIGNED_RESTORATION:
@@ -840,7 +889,7 @@ func apply_interaction(accepted: Dictionary, _context: Dictionary) -> Dictionary
 			continue
 		var amount := InteractionResolver.restoration_amount(channel, accepted[channel], MAX_HP)
 		var before := hp
-		hp = clampf(hp + amount, 0.0, MAX_HP)
+		hp = maxf(hp + minf(0.0, amount), 0.0)
 		result[channel] = hp - before
 		loss += maxf(0.0, before - hp)
 	for channel in DAMAGE_RESPONSES:
@@ -856,6 +905,8 @@ func apply_interaction(accepted: Dictionary, _context: Dictionary) -> Dictionary
 	if loss <= 0.0:
 		return result
 	if hp <= 0:
+		if network != null:
+			network.mark_dead(self)
 		_selectable(false)
 		set_physics_process(false)
 		get_tree().call_group("world_loot_spawners", "spawn_burst_loot", ["mat_metal", "mat_parts", "mat_crystal"][_rng.randi_range(0, 2)], _rng.randi_range(1, 2), global_position)
@@ -866,8 +917,17 @@ func apply_interaction(accepted: Dictionary, _context: Dictionary) -> Dictionary
 	result["tool_wear"] = 2.0
 	return result
 
+var _flame_interval := 0.0
+
 func tick_status_effects(dt: float) -> void:
-	effects.tick(dt)
+	_flame_interval = maxf(0.0, _flame_interval - dt)
+	var burning := effects.get_strength(StatusEffects.BURNING)
+	if _flame_interval <= 0.0 and burning > 0.0 and hp > 0.0 and is_inside_tree():
+		get_tree().call_group("world_particles", "actor_flames", global_position + Vector3.UP * 1.1, 0.60, burning)
+		_flame_interval = 0.075
+	var network := _enemy_network()
+	if network == null or not network.is_replica():
+		InteractionResolver.apply_damage_points(self, effects.tick(dt), {"source": "燃烧", "direct": false})
 
 func get_hover_info(detailed: bool) -> Dictionary:
 	var body := "古代机关"
@@ -879,7 +939,8 @@ func get_hover_info(detailed: bool) -> Dictionary:
 	return {"title": "古代巡逻者", "body": body, "accent": Color("#d8ba7e")}
 
 func advance_collapse(dt: float, exposed: bool) -> void:
-	if not exposed or mode == Mode.STONE or hp <= 0:
+	var network := _enemy_network()
+	if (network != null and network.is_replica()) or not exposed or mode == Mode.STONE or hp <= 0:
 		return
 	decay = minf(1.0, decay + dt / 7.0)
 	for material in _shell_materials:
@@ -893,3 +954,47 @@ func advance_collapse(dt: float, exposed: bool) -> void:
 		remove_from_group("enemies")
 		remove_from_group("collapse_enemies")
 		set_physics_process(false)
+
+
+func _enemy_network() -> Node:
+	return get_tree().get_first_node_in_group("shared_enemy_network") if is_inside_tree() else null
+
+func _strike_current_player(damage: float, impulse: Vector3, source: String) -> void:
+	if _player.is_in_group("network_players"):
+		var network := _enemy_network()
+		if network != null:
+			network.strike_player(_player, damage, impulse, source)
+		return
+	InteractionResolver.apply_damage_points(_player, damage, {"source": source, "direct": true})
+	if _player.has_method("launch_from_trap"):
+		_player.launch_from_trap(impulse)
+
+func enemy_network_id() -> String:
+	if _network_spawn.is_empty() and is_inside_tree():
+		_network_spawn = str(Vector3i((global_position * 100.0).round()))
+	return _network_spawn
+
+func enemy_network_state() -> Array:
+	return [global_position, rotation.y, mode, hp, decay, _case.scale, _case.position.y, _cap.position.y, effects.snapshot_strengths()]
+
+func apply_enemy_network_state(state: Array) -> void:
+	if not _replica_position.is_finite() or global_position.distance_squared_to(state[0]) > 8.0 * 8.0:
+		global_position = state[0]
+		rotation.y = state[1]
+	_replica_position = state[0]
+	_replica_rotation = state[1]
+	if mode != state[2]:
+		_restore_player_collision()
+		_player = null
+		_enter(state[2])
+		if mode == Mode.STONE:
+			collision_layer = 2
+	hp = state[3]
+	if decay != state[4]:
+		decay = state[4]
+		for material in _shell_materials:
+			material.set_shader_parameter("collapse_decay", decay)
+	_case.scale = state[5]
+	_case.position.y = state[6]
+	_cap.position.y = state[7]
+	effects.load_strengths(state[8])

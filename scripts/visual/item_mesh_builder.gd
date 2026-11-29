@@ -47,6 +47,23 @@ static func make_toon_alpha_material(
 	mat.set_shader_parameter("rim_strength", rim_strength)
 	return mat
 
+# Shared world proportions for a loose stack or the single item in a Slime's grip.
+static func build_world_visual(item_id: String, count := 1) -> Node3D:
+	const ResourceArt := preload("res://scripts/world/magic_resource_art.gd")
+	var def := ItemDatabase.get_item(item_id)
+	var volume := maxf(0.15, def.volume_units * count)
+	var scale_factor := clampf(pow(volume, 1.0 / 3.0) * 1.365, 0.88, 2.55)
+	if def.category == "material":
+		scale_factor *= 1.30
+	if item_id in ["perfect_seed", "thorn_seed"]:
+		scale_factor *= 0.68
+	if item_id in ResourceArt.IDS:
+		var root := Node3D.new()
+		ResourceArt.build(root, item_id, true)
+		root.scale = Vector3.ONE * scale_factor
+		return root
+	return build_item_visual(item_id, scale_factor)
+
 static func build_item_visual(item_id: String, scale_factor: float = 1.0) -> Node3D:
 	var root := Node3D.new()
 	root.name = "ItemVisual_" + item_id
@@ -126,7 +143,7 @@ static func build_item_visual(item_id: String, scale_factor: float = 1.0) -> Nod
 			var cap_b := CylinderMesh.new(); cap_b.top_radius = 0.11; cap_b.bottom_radius = 0.11; cap_b.height = 0.05
 			_add_mesh(root, cap_b, Vector3(0, 0.03, 0), Vector3.ZERO, cap_mat)
 			_add_mesh(root, cap_b, Vector3(0, 0.29, 0), Vector3.ZERO, cap_mat)
-		"potion_jump", "potion_heal", "bubble_water", "glass_vial":
+		"potion_jump", "potion_heal", "bubble_water", "magic_glycerin", "glass_vial":
 			var glass_mat := make_toon_alpha_material(Color(0.75, 0.92, 1.0, 0.45), Color.BLACK, 0.0, 0.70, 0.45)
 			var body := SphereMesh.new(); body.radius = 0.14; body.height = 0.26
 			_add_mesh(root, body, Vector3(0, 0.13, 0), Vector3.ZERO, glass_mat)
@@ -164,7 +181,7 @@ static func build_item_visual(item_id: String, scale_factor: float = 1.0) -> Nod
 				var band_mat := make_toon_material(Color(0.95, 0.68, 0.22), Color.BLACK, 0.0, 0.55, 0.28)
 				var band := TorusMesh.new(); band.inner_radius = 0.16; band.outer_radius = 0.195
 				_add_mesh(root, band, Vector3(0, 0.12, 0), Vector3.ZERO, band_mat)
-		"simple_workbench":
+		"simple_workbench", "alchemy_workbench":
 			main_mat = make_toon_material(col, Color.BLACK, 0.0, 0.12, 0.14)
 			var top := BoxMesh.new(); top.size = Vector3(0.44, 0.06, 0.30)
 			_add_mesh(root, top, Vector3(0, 0.26, 0), Vector3.ZERO, main_mat)
@@ -174,16 +191,52 @@ static func build_item_visual(item_id: String, scale_factor: float = 1.0) -> Nod
 				for lz in [-0.10, 0.10]:
 					_add_mesh(root, leg, Vector3(lx, 0.12, lz), Vector3.ZERO, leg_mat)
 			var vice_mat := make_toon_material(Color(0.45, 0.50, 0.58), Color.BLACK, 0.0, 0.55, 0.25)
-			var vice := BoxMesh.new(); vice.size = Vector3(0.10, 0.07, 0.08)
-			_add_mesh(root, vice, Vector3(0.12, 0.31, 0.06), Vector3.ZERO, vice_mat)
-		"perfect_seed":
+			if item_id == "alchemy_workbench":
+				var basin := CylinderMesh.new()
+				basin.top_radius = 0.108
+				basin.bottom_radius = 0.072
+				basin.height = 0.075
+				_add_mesh(root, basin, Vector3(-0.064, 0.327, 0.01), Vector3.ZERO, vice_mat)
+				var rim := TorusMesh.new()
+				rim.inner_radius = 0.091
+				rim.outer_radius = 0.116
+				_add_mesh(root, rim, Vector3(-0.064, 0.362, 0.01), Vector3.ZERO, main_mat)
+				var crystal := SphereMesh.new()
+				crystal.radius = 0.047
+				crystal.height = 0.15
+				crystal.radial_segments = 5
+				crystal.rings = 2
+				var glow := Color("#72e0eb")
+				_add_mesh(root, crystal, Vector3(0.135, 0.362, -0.045), Vector3(0, 0, 0.24),
+						make_toon_material(glow, glow, 0.45))
+			else:
+				var vice := BoxMesh.new()
+				vice.size = Vector3(0.10, 0.07, 0.08)
+				_add_mesh(root, vice, Vector3(0.12, 0.31, 0.06), Vector3.ZERO, vice_mat)
+		"perfect_seed", "thorn_seed":
 			var nut := SphereMesh.new()
 			nut.radius = 0.14
 			nut.height = 0.34
 			nut.radial_segments = 7
 			nut.rings = 3
 			_add_mesh(root, nut, Vector3(0, 0.15, 0), Vector3(0, 0, 0.4), main_mat)
-			_rod(root, Vector3(-0.05, 0.29, 0), Vector3(-0.13, 0.36, 0.02), 0.035, 0.005, make_toon_material(Color("#90af66")))
+			_rod(root, Vector3(-0.05, 0.29, 0), Vector3(-0.13, 0.36, 0.02), 0.035, 0.005, make_toon_material(Color("#cb9ed7") if item_id == "thorn_seed" else Color("#90af66")))
+		"ancient_wand":
+			var bronze := make_toon_material(Color("#a78954"))
+			var haft := make_toon_material(Color("#3f5a5e"))
+			var grip := Vector3(-0.13, 0.023, 0)
+			var crown := Vector3(0.09, 0.43, 0)
+			_rod(root, grip, crown, 0.037, 0.025, haft)
+			var axis := (crown - grip).normalized()
+			for band in [0.10, 0.34, 0.39]:
+				var at := grip + axis * float(band)
+				_rod(root, at, at + axis * 0.022, 0.043, 0.043, bronze)
+			var gem := SphereMesh.new()
+			gem.radius = 0.073
+			gem.height = 0.20
+			gem.radial_segments = 5
+			gem.rings = 2
+			_add_mesh(root, gem, crown + axis * 0.056, Vector3(0, 0, -0.49), main_mat)
 		"perfect_branch", "simple_wand":
 			var bark := make_toon_material(Color("#9e7551"))
 			var tip := make_toon_material(Color("#cbac79"))

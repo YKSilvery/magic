@@ -41,14 +41,16 @@ func run() -> void:
 	hover.position = badge.get_global_rect().get_center()
 	root.push_input(hover, true)
 	check(badge.visible and badge.texture != null and hud._status_tip.visible and hud._status_tip.text.contains("50%"), "Active agility icon exposes the current strength on hover")
+	var initial_opacity := badge.modulate.a
 	stats.tick(75)
+	check(badge.get_child(0) is Panel and badge.modulate.a < initial_opacity, "Framed status badges fade as strength falls")
 	check(hud._status_tip.text.contains("25%"), "Hover strength updates as the buff decays")
 	stats.tick(76)
 	check(not badge.visible and not hud._status_tip.visible, "Expired status clears the icon and open tooltip")
 	InteractionResolver.apply_sample(stats, {"fuel": 1.0})
 	check(is_equal_approx(stats.effects.get_burn_duration(8.0), 16.0), "Fuel doubles external burn duration at full strength")
 	InteractionResolver.apply_sample(stats, {"bubble_water": 1.0})
-	check(is_equal_approx(stats.effects.get_burn_duration(8.0), 8.0) and hud._badges["wet"].visible and hud._badges["flammable"].visible, "Wet and flammable coexist on the target and multiply independently")
+	check(stats.effects.get_burn_duration(8.0) < 0.10 and hud._badges["wet"].visible and hud._badges["flammable"].visible, "Full wetness suppresses combustion even while the flammable coating remains")
 	stats.effects.reset()
 	InteractionResolver.apply_sample(stats, {"bubble_water": 0.5, "fuel": 0.5})
 	check(is_equal_approx(stats.effects.get_burn_duration(8.0), 9.0), "Half-strength surface factors give 8 × 0.75 × 1.5")
@@ -103,6 +105,23 @@ func run() -> void:
 			mature.current_hp = 1.0
 			game.interaction_controller._perform_prop_attack(mature)
 			check(mature.prop_kind == "stump" and get_nodes_in_group("physical_items").any(func(n): return n.item_id == "perfect_branch"), "Felling the planted tree leaves a stump and physically drops the guaranteed branch")
+	var recipe := ItemDatabase.get_recipe("craft_thorn_seed")
+	check(ItemDatabase.recipe_inputs(recipe) == [{"item_id": "perfect_seed", "count": 1}, {"item_id": "mat_fiber", "count": 1}]
+		and preload("res://scripts/ui/pixel_icons.gd").get_icon("thorn_seed") != null,
+		"Thorn seeds combine one perfect seed and one thorn vine and have an inventory icon")
+	var definition := ItemDatabase.get_item("thorn_seed")
+	var thorn := game.world_controller.spawn_placed_fixture(definition.placed_scene, Vector3(12, 0, 12))
+	var thorn_duration := float(thorn.get("seconds_to_maturity"))
+	check(thorn_duration >= 900.0 and thorn_duration <= 1200.0, "Thorn seedlings mature in 15–20 minutes")
+	thorn.call("advance_growth", thorn_duration)
+	var deposit: ResourceNode
+	for node in get_nodes_in_group("resource_nodes"):
+		if node.item_id == "mat_fiber" and node.global_position.is_equal_approx(thorn.global_position):
+			deposit = node
+			break
+	check(thorn.is_queued_for_deletion() and deposit != null and deposit.is_harvestable(),
+		"The thorn seedling matures in place into the standard harvestable magical thorn deposit")
+
 	game.queue_free()
 	await process_frame
 	print("Seed and surface failures: ", failures)

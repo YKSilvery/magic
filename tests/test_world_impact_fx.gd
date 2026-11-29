@@ -48,6 +48,39 @@ func run() -> void:
 	fx._process(1.5)
 	check(not material.get_shader_parameter("wake_active") and fx._cloud.visible_instance_count == 0 and not fx.is_processing(), "Finished effects stop updating and leave no marks")
 	check_harvest_chips(fx)
+	fx._water_depth = func(x: float, _z: float): return 0.5 if x < 0.0 else 0.0
+	fx.combustion_burst(Vector3(-3.0, -0.25, 4.0), 2.5, false)
+	check(fx._scorch_count == 0, "A splash on the pond does not stamp its terrain")
+	fx.combustion_burst(Vector3(3.0, 0.25, 4.0), 2.5, false)
+	var stamps: PackedVector4Array = material.get_shader_parameter("scorch_stamps")
+	check(material.get_shader_parameter("scorch_count") == 1 and stamps[0] == Vector4(3.0, 0.25, 4.0, 2.5), "A dry splash stamps the terrain material without requiring grass tufts")
+	const Front := WorldParticles.FireFront
+	var duration := float(material.get_shader_parameter("scorch_duration"))
+	check(is_equal_approx(duration, 2.0) and Front.spread(0.5) - Front.spread(0.25) > Front.spread(0.75) - Front.spread(0.5),
+			"A grass fire spreads for two seconds and slows as its perimeter grows")
+	for frame in 65:
+		fx._process(1.0 / 60.0)
+	var rooted_count := 0
+	for i in fx._embers.size():
+		if fx._embers[i].rooted:
+			var ember: Dictionary = fx._embers[i]
+			var transform := WorldParticles._rooted_flame_pose(ember, ember.age / ember.life)
+			var foot_y := transform.origin.y - transform.basis.y.length() * 0.5
+			if foot_y <= fx._embers[i].origin.y and foot_y >= fx._embers[i].origin.y - 0.05:
+				rooted_count += 1
+	check(rooted_count >= 10, "Flames keep a foot embedded in the grass while the embers rise")
+	var sectors := {}
+	for ember in fx._embers:
+		var offset: Vector3 = ember.origin - Vector3(3.0, 0.25, 4.0)
+		sectors[floori(wrapf(atan2(offset.z, offset.x), 0.0, TAU) * 8.0 / TAU)] = true
+	check(fx._fire.visible_instance_count >= 35 and sectors.size() == 8, "After the initial flash, visible flames cover all sides of the spreading edge")
+	for frame in 240:
+		fx._process(1.0 / 60.0)
+	var spent := fx._embers.is_empty() and fx._fronts.is_empty() and not fx.is_processing()
+	check(spent, "Perimeter emission and smoke end when the fire runs out")
+	check(material.get_shader_parameter("scorch_count") == 1, "Terrain scorch remains after embers expire")
+	fx._water_depth = Callable()
+	check_fire_density(fx)
 	# Drop the actual player onto a floor, from a step and from a ledge.
 	var floor_body := StaticBody3D.new()
 	var shape := CollisionShape3D.new()
@@ -78,6 +111,32 @@ func run() -> void:
 	listener.free()
 	rig.free()
 	quit(1 if failures else 0)
+
+
+func check_fire_density(fx: Node3D) -> void:
+	const Front := WorldParticles.FireFront
+	var center := Vector3(9.0, 0.0, 13.0)
+	var densities: Array[float] = []
+	for radius: float in [2.0, 4.0]:
+		for age: float in [0.32, 1.35]:
+			fx._embers.clear()
+			fx._fronts.clear()
+			fx.combustion_burst(center, radius, false)
+			fx._embers.clear()
+			fx._fronts[0].age = age
+			var delta := 1.0 / 30.0
+			fx._advance_fire_fronts(delta)
+			var count := 0
+			for ember in fx._embers:
+				if ember.rooted:
+					count += 1
+			var perimeter := radius * Front.spread((age + delta) / Front.DURATION) * Front.contour_lengths(center)[-1]
+			densities.append(float(count) / perimeter / delta)
+	check(densities.min() >= 53.0 and densities.max() <= WorldParticles.FLAMES_PER_METRE_PER_SECOND + 0.01,
+		"Short and long edges maintain the same emission rate per metre as they expand")
+	fx._embers.clear()
+	fx._fronts.clear()
+	fx._process(2.0)
 
 
 func check_harvest_chips(fx: Node3D) -> void:

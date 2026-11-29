@@ -5,6 +5,9 @@ signal opened
 const LootFloat := preload("res://scripts/world/chest_loot_float.gd")
 const GUARANTEED_REWARDS := ["mat_parts", "mat_metal"]
 const SCROLL := "recipe_scroll"
+const ANCIENT_WAND := "ancient_wand"
+const LOOT_BOTTLE := "glass_vial"
+const BONUS_MATERIALS := ["mat_fiber", "mat_crystal", "mat_resin", "mat_gel", "mat_moss", "perfect_seed"]
 
 const OPEN_ANGLE := -108.0
 const SETTLE_TIME := 1.24
@@ -46,37 +49,64 @@ static func prewarm_loot_visuals(parent: Node3D) -> void:
 	preview.collision_layer = 0
 	preview.collision_mask = 0
 	parent.add_child(preview)
-	for item_id: String in GUARANTEED_REWARDS + [SCROLL]:
+	for item_id: String in GUARANTEED_REWARDS + BONUS_MATERIALS + [SCROLL, ANCIENT_WAND, LOOT_BOTTLE]:
 		var model := ItemMeshBuilder.build_item_visual(item_id)
 		model.position.x = preview.get_child_count() * 0.45
 		preview.add_child(model)
 	preview.add_child(LootFloat.new())
 
-func open_chest() -> bool:
+func open_chest(award_loot := true, owner_peer := 0) -> bool:
 	if is_open or is_collapsed_disabled:
 		return false
 	is_open = true
 	set_physics_process(true)
-	if contains_forest_loot:
-		_release_loot()
+	if contains_forest_loot and award_loot:
+		_release_loot(owner_peer)
 	opened.emit()
 	return true
 
-func _release_loot() -> void:
+func _release_loot(owner_peer: int) -> void:
 	var spawner = get_tree().get_first_node_in_group("world_loot_spawners")
 	if spawner == null or spawner.world_controller == null:
 		return
-	var rewards := GUARANTEED_REWARDS.duplicate()
-	if randf() < 0.5:
-		rewards.append(SCROLL)
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	var rewards := roll_rewards(RecipeUnlockManager.current_layer, rng)
 	var start_angle := randf() * TAU
 	for i in rewards.size():
 		var angle := start_angle + TAU * i / rewards.size()
 		var dir := Vector3(cos(angle), 0, sin(angle))
-		var drop: RigidBody3D = spawner.spawn_physical_item(ItemInstance.new(rewards[i]), global_position + Vector3.UP * 0.42, dir)
+		var drop: PhysicalItem = spawner.spawn_physical_item(rewards[i], global_position + Vector3.UP * 0.42, dir)
 		if drop != null:
+			drop.loot_owner_peer = owner_peer
 			drop.linear_velocity = dir * 1.6 + Vector3.UP * 3.4
 			drop.add_child(LootFloat.new())
+
+static func roll_rewards(layer: int, rng: RandomNumberGenerator) -> Array[ItemInstance]:
+	var rewards: Array[ItemInstance] = []
+	for id: String in GUARANTEED_REWARDS:
+		rewards.append(ItemInstance.new(id, rng.randi_range(2, 4)))
+	rewards.append(ItemInstance.new(BONUS_MATERIALS[rng.randi_range(0, BONUS_MATERIALS.size() - 1)]))
+	var bottle := ItemInstance.new(LOOT_BOTTLE)
+	var liquids := ItemDatabase.get_liquid_ids_for_layer(maxi(1, layer))
+	var part_count := rng.randi_range(1, mini(liquids.size(), 3))
+	var parts := {}
+	var total_weight := 0.0
+	for i in part_count:
+		var pick := rng.randi_range(0, liquids.size() - 1)
+		var weight := rng.randf_range(0.2, 1.0)
+		parts[liquids.pop_at(pick)] = weight
+		total_weight += weight
+	var units := bottle.get_container_capacity() * rng.randf_range(0.25, 1.0)
+	for id: String in parts:
+		parts[id] *= units / total_weight
+	bottle.add_mixture(parts)
+	rewards.append(bottle)
+	if rng.randf() < 0.5:
+		rewards.append(ItemInstance.new(SCROLL))
+	if rng.randf() < 0.10:
+		rewards.append(ItemInstance.new(ANCIENT_WAND))
+	return rewards
 
 func _physics_process(delta: float) -> void:
 	_elapsed += delta

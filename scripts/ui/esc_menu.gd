@@ -20,6 +20,12 @@ var fullscreen_enabled: bool = true
 var camera_rotate_mult: float = 1.0
 var always_detailed_tooltip: bool = false
 
+var _room_address := LineEdit.new()
+var _host_button := Button.new()
+var _join_button := Button.new()
+var _leave_button := Button.new()
+var _restart_button: Button
+
 var _vol_slider: HSlider
 var _vol_val_lbl: Label
 var _mute_chk: CheckButton
@@ -45,6 +51,7 @@ func setup(p_audio: AudioSynth, p_cam: CameraRig) -> void:
 	_sync_ui_from_state()
 
 func open_panel() -> void:
+	_update_room_buttons()
 	_sync_ui_from_state()
 	visible = true
 
@@ -161,10 +168,22 @@ func _build_ui() -> void:
 	_cam_slider = _slider(camera, 0.5, 2.0, 0.1, _on_cam_speed_changed)
 	_cam_val_lbl = _value_label(camera)
 	_detail_chk = _toggle(_setting_row(view, "默认展开悬浮详情"), _on_detail_toggled)
+	var room := _setting_row(content, "局域网联机")
+	_room_address.placeholder_text = "房主 IP 地址"
+	_room_address.text = "127.0.0.1"
+	_room_address.custom_minimum_size.x = 140
+	room.add_child(_room_address)
+	for entry in [[_host_button, "创建"], [_join_button, "加入"], [_leave_button, "离开"]]:
+		var button: Button = entry[0]
+		button.text = entry[1]
+		room.add_child(button)
+		button.pressed.connect(_room_action.bind(button))
+	_join_button.tooltip_text = "以新角色加入房主的世界"
 	var footer := HBoxContainer.new()
 	footer.add_theme_constant_override("separation", 8)
 	content.add_child(footer)
 	var restart := Button.new()
+	_restart_button = restart
 	restart.text = "重新开始本局"
 	restart.pressed.connect(func():
 		close_panel()
@@ -281,3 +300,34 @@ func _save_settings() -> void:
 	cfg.set_value("camera", "rotate_speed_mult", camera_rotate_mult)
 	cfg.set_value("ui", "always_detailed_tooltip", always_detailed_tooltip)
 	cfg.save(SETTINGS_PATH)
+
+func _session() -> Node:
+	return get_tree().get_first_node_in_group("network_session")
+
+func _update_room_buttons() -> void:
+	var session := _session()
+	var connected: bool = session != null and session.has_room()
+	_host_button.disabled = connected
+	_join_button.disabled = connected
+	_leave_button.disabled = not connected
+	_room_address.editable = not connected
+	if _restart_button != null:
+		_restart_button.disabled = connected
+
+func _room_action(button: Button) -> void:
+	var session := _session()
+	if session == null:
+		return
+	if button == _leave_button:
+		session.leave_game()
+	else:
+		var result: Error
+		if button == _host_button:
+			result = session.host_game()
+		else:
+			result = session.join_game(_room_address.text)
+		if result != OK:
+			session.game.hud.show_toast("无法打开房间：" + error_string(result))
+		else:
+			close_panel()
+	_update_room_buttons()

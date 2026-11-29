@@ -214,7 +214,47 @@ static var _cached_atlas_tex: ImageTexture = null
 var _grid_divs := GRID_DIVS
 var _radius := HALF_WORLD
 
+const FireFront := preload("res://scripts/visual/fire_front.gd")
+var _scorch_queue: Array[Dictionary] = []
+
+func scorch(at: Vector3, radius: float) -> void:
+	var origin := to_local(at)
+	for key in _chunks:
+		var center := Vector2(-_radius, -_radius) + (Vector2(key) + Vector2.ONE * 0.5) * CHUNK_SIZE
+		if center.distance_to(Vector2(origin.x, origin.z)) > radius + CHUNK_HALF_DIAG:
+			continue
+		var batch: MultiMesh = _chunks[key].multimesh
+		for index in batch.instance_count:
+			var tuft := batch.get_instance_transform(index)
+			if batch.get_instance_color(index).r < 0.99:
+				continue
+			var distance := tuft.origin.distance_to(origin)
+			var offset := tuft.origin - origin
+			var extent := radius * FireFront.edge(atan2(offset.z, offset.x), at)
+			if distance <= extent and extent > 0.0:
+				# Reserve the tuft without colouring it ahead of the flames.
+				batch.set_instance_color(index, Color(0.985, 1, 1))
+				var delay := FireFront.DURATION * FireFront.arrival(distance / extent)
+				_scorch_queue.append({"batch": batch, "index": index, "tuft": tuft, "time": delay})
+
+func _advance_scorch(delta: float) -> void:
+	for index in range(_scorch_queue.size() - 1, -1, -1):
+		var entry := _scorch_queue[index]
+		entry.time -= delta
+		if entry.time > 0.0:
+			continue
+		var batch: MultiMesh = entry.batch
+		var tuft: Transform3D = entry.tuft
+		var grass_position := to_global(tuft.origin)
+		get_tree().call_group("world_particles", "actor_flames", grass_position, 0.18, 0.6)
+		tuft.basis = tuft.basis.scaled(Vector3(0.7, 0.15, 0.7))
+		batch.set_instance_transform(entry.index, tuft)
+		batch.set_instance_color(entry.index, Color("#493325"))
+		_scorch_queue.remove_at(index)
+
 func build_for_world(gen: BiomeWorldGenerator, is_world_a: bool, p_seed: int, tufts_per_chunk: int = 110) -> void:
+	add_to_group("burnable_grass")
+	_scorch_queue.clear()
 	_radius = gen.radius
 	_grid_divs = ceili(2.0 * _radius / CHUNK_SIZE)
 	_clear_chunks()
@@ -301,12 +341,14 @@ func build_for_world(gen: BiomeWorldGenerator, is_world_a: bool, p_seed: int, tu
 
 			var mm := MultiMesh.new()
 			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.use_colors = true
 			mm.use_custom_data = true
 			mm.mesh = _card_mesh
 			mm.instance_count = transforms.size()
 			for idx in range(transforms.size()):
 				mm.set_instance_transform(idx, transforms[idx])
 				mm.set_instance_custom_data(idx, customs[idx])
+				mm.set_instance_color(idx, Color.WHITE)
 
 			var mmi := MultiMeshInstance3D.new()
 			mmi.name = "FoliageChunk_%d_%d" % [cx, cz]
@@ -345,7 +387,8 @@ func _sync_turf_uniforms_to_material() -> void:
 			_foliage_mat.set_shader_parameter(uname, val)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	_advance_scorch(delta)
 	if _chunks.is_empty():
 		return
 	var p := _resolve_player_pos()

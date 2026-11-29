@@ -1,5 +1,7 @@
 extends Node3D
 
+const Combustion := preload("res://scripts/interaction/combustion.gd")
+
 const STEP := 1.0 / 30.0
 const MAX_FLIGHT_TIME := 4.0
 const HIT_MASK := 1 | 2 | 128
@@ -55,7 +57,6 @@ func _physics_process(delta: float) -> void:
 func _shatter(at: Vector3) -> void:
 	var vessel := _item
 	_item = null
-	var radius := vessel.get_def().shatter_radius
 	var units := vessel.get_contents_total_units()
 	var sample := vessel.take_sample(units)
 	var tint := Color.BLACK
@@ -63,17 +64,10 @@ func _shatter(at: Vector3) -> void:
 		for id in sample:
 			tint += ItemDatabase.get_item(id).color * (float(sample[id]) / units)
 		tint.a = 1.0
-		var area := SphereShape3D.new()
-		area.radius = radius
-		var query := PhysicsShapeQueryParameters3D.new()
-		query.shape = area
-		query.transform.origin = at
-		query.collision_mask = 4 | 128
-		var touched := {}
-		for collision in get_world_3d().direct_space_state.intersect_shape(query, 128):
-			var actor: Object = collision.collider
-			if not touched.has(actor) and actor.has_method("apply_interaction"):
-				touched[actor] = true
-				InteractionResolver.apply_sample(actor, sample, 1.0, {"source": "药瓶溅射"})
-	get_tree().call_group("world_particles", "vial_shatter", at, tint, units)
+		var effects := InteractionResolver.dose_effects(sample, {})
+		var area := Combustion.profile(sample, vessel.get_def().shatter_radius, effects)
+		Combustion.burst(self, at, effects, area)
+	var event := {"at": at, "tint": tint, "units": units}
+	Combustion.play_vial_fx(get_tree(), event)
+	get_tree().call_group("shared_enemy_network", "publish_vial_fx", event)
 	queue_free()

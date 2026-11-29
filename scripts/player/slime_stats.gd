@@ -29,7 +29,8 @@ func reset() -> void:
 
 func tick(dt: float) -> void:
 	if not is_dead:
-		effects.tick(dt)
+		heal_mass(effects.advance_recovery(dt) * GameConfig.SLIME_INITIAL_MASS)
+		apply_damage(effects.tick(dt), false, "燃烧")
 
 func get_relative_water_density(carry_mass: float) -> float:
 	var living_mass := maxf(mass, 0.001)
@@ -124,9 +125,10 @@ func apply_interaction(properties: Dictionary, context: Dictionary) -> Dictionar
 		var before := mass
 		if amount < 0.0:
 			apply_damage(-amount, direct, context.get("source", "负恢复效果"))
-		else:
-			heal_mass(amount)
-		applied[channel] = mass - before
+			applied[channel] = mass - before
+		elif not is_dead:
+			var queued := effects.queue_recovery(amount / GameConfig.SLIME_INITIAL_MASS)
+			applied[channel] = queued * GameConfig.SLIME_INITIAL_MASS
 	for channel in ["impact", InteractionResolver.DAMAGE_STRENGTH]:
 		if not properties.has(channel):
 			continue

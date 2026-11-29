@@ -46,7 +46,7 @@ func get_channel_capacity(channel: String = "contents") -> float:
 
 func get_container_capacity() -> float:
 	var def := get_def()
-	return get_channel_capacity("contents") if def != null and def.is_container else 0.0
+	return get_channel_capacity("contents") if def != null and def.is_container and not def.is_chargeable_weapon() else 0.0
 
 func _parts(channel: String) -> Dictionary:
 	return contents if channel == "contents" else surface_channels.get(channel, {})
@@ -62,6 +62,18 @@ func add_mixture(parts: Dictionary, channel: String = "contents") -> Dictionary:
 	return added
 
 func take_sample(units: float, channel: String = "contents") -> Dictionary:
+	if channel == "contents" and _has_weapon_charge():
+		return {}
+	return _extract_sample(units, channel)
+
+func take_weapon_charge(units: float) -> Dictionary:
+	return _extract_sample(units, "contents") if _has_weapon_charge() else {}
+
+func _has_weapon_charge() -> bool:
+	var definition := get_def()
+	return definition != null and definition.is_chargeable_weapon()
+
+func _extract_sample(units: float, channel: String) -> Dictionary:
 	var parts := _parts(channel)
 	var taken := Mixture.take(parts, units)
 	if channel != "contents" and parts.is_empty():
@@ -70,6 +82,8 @@ func take_sample(units: float, channel: String = "contents") -> Dictionary:
 
 func transfer_to(target: ItemInstance, units: float, from_channel: String = "contents", to_channel: String = "contents") -> Dictionary:
 	if target == null or (target == self and from_channel == to_channel):
+		return {}
+	if from_channel == "contents" and _has_weapon_charge():
 		return {}
 	var source := _parts(from_channel)
 	var dest := target._parts(to_channel)
@@ -133,12 +147,14 @@ static func get_inspection_weights(def: ItemDefinition, quantity: int, total_mas
 	return lines
 
 func get_inspection_contents() -> String:
-	return "盛装 %s / %s 份 · %s" % [
-		_format_inspection_number(get_contents_total_units()), _format_inspection_number(get_container_capacity()), get_contents_summary(true),
+	var def := get_def()
+	return "%s %s / %s 份 · %s" % [
+		"充能" if def != null and def.is_chargeable_weapon() else "盛装", _format_inspection_number(get_contents_total_units()),
+		_format_inspection_number(get_channel_capacity()), get_contents_summary(true),
 	]
 
 func get_drink_sample(units: float) -> Dictionary:
-	return Mixture.sample(contents, units)
+	return {} if _has_weapon_charge() else Mixture.sample(contents, units)
 
 static func get_drink_blocker(sample: Dictionary) -> String:
 	if sample.is_empty():
@@ -179,10 +195,10 @@ static func describe_dose_effects(properties: Dictionary) -> PackedStringArray:
 	var descriptions := PackedStringArray()
 	var healing := float(properties.get("heal", 0.0))
 	if healing > 0.0:
-		descriptions.append("恢复 %s" % format_weight(healing))
+		descriptions.append("持续恢复 %s" % format_weight(healing))
 	var proportional_healing := float(properties.get("heal_fraction", 0.0))
 	if proportional_healing > 0.0:
-		descriptions.append("恢复相当于标准生命 %s%%" % _format_inspection_number(proportional_healing * 100.0))
+		descriptions.append("持续恢复相当于标准生命 %s%%" % _format_inspection_number(proportional_healing * 100.0))
 	var damage := InteractionResolver.damage_points(float(properties.get(InteractionResolver.DAMAGE_STRENGTH, 0.0)))
 	damage += -minf(0.0, healing) + InteractionResolver.damage_points(-proportional_healing)
 	damage += maxf(0.0, float(properties.get("impact", 0.0)))
@@ -243,7 +259,8 @@ func add_to_container(content_id: String, amount: float) -> Dictionary:
 	return {"added": added, "overflow": maxf(amount - added, 0.0), "mixed": is_mixed_contents()}
 
 func empty_container() -> void:
-	contents.clear()
+	if not _has_weapon_charge():
+		contents.clear()
 
 static func format_units(amount: float) -> String:
 	if amount > 0.0 and amount < 0.000001:
@@ -293,7 +310,7 @@ func duplicate_split(split_count: int) -> ItemInstance:
 	for channel in surface_channels.keys() + ["contents"]:
 		var parts := _parts(channel)
 		var units := INF if actual == count else Mixture.total(parts) * fraction
-		var taken := take_sample(units, channel)
+		var taken := _extract_sample(units, channel)
 		if channel == "contents":
 			separated.contents = taken
 		elif not taken.is_empty():

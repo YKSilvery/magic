@@ -43,7 +43,7 @@ func _process(_delta: float) -> bool:
 	var base_scene := load("res://scenes/base/persistent_base.tscn") as PackedScene
 	var base_inst := base_scene.instantiate() as PersistentBase
 	root.add_child(base_inst)
-	_assert(base_inst.get_node_or_null("AlchemyStation") == null and base_inst.alchemy_station == null, "AlchemyStation removed from persistent_base.tscn")
+	_assert(base_inst.get_node_or_null("AlchemyStation") == null and base_inst.get_device_hover_info("alchemy_station", true).is_empty(), "AlchemyStation removed from persistent_base.tscn")
 
 	# 3. Direct bowl-to-core fueling
 	var stats := SlimeStats.new()

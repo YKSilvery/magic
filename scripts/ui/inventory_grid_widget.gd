@@ -382,6 +382,7 @@ func _create_cell(info: Dictionary, grp: Dictionary, is_unit_cell: bool) -> Pane
 
 	# Wire mouse events
 	cell.set_meta("_group_key", grp_key)
+	cell.set_meta("_item_instance", info.get("inst"))
 	if not is_unit_cell:
 		cell.set_meta("_snapshot", grp)
 	var def := ItemDatabase.get_item(info.item_id)
@@ -393,6 +394,9 @@ func _create_cell(info: Dictionary, grp: Dictionary, is_unit_cell: bool) -> Pane
 		tip.append("×%d · 悬停展开" % grp.total_count)
 	if _auto_columns:
 		tip.append("点击查看，拖至主手以装备。")
+		var inst: ItemInstance = info.get("inst")
+		if inst != null and inst.get_container_capacity() > 0.0 and not inst.contents.is_empty():
+			tip.append("拖至容器分装，拖至可充能武器充能。")
 		tip.append("拖出背包以吐出（跃迁中锁定）。")
 	cell.tooltip_text = "\n".join(tip)
 	cell.accessibility_name = cell.tooltip_text
@@ -472,8 +476,8 @@ static func populate_item_slot_contents(inner: Control, info: Dictionary, cell_s
 	# Container fill indicator (top-left blue/cyan bar if container is non-empty)
 	var inst: ItemInstance = info.get("inst", null)
 	var def := ItemDatabase.get_item(item_id)
-	if def != null and def.is_container and inst != null and not inst.contents.is_empty():
-		var cap := maxf(0.001, inst.get_container_capacity())
+	if def != null and (def.is_container or def.is_chargeable_weapon()) and inst != null and not inst.contents.is_empty():
+		var cap := maxf(0.001, inst.get_channel_capacity())
 		var ratio := clampf(inst.get_contents_total_units() / cap, 0.0, 1.0)
 		var fill_bg := ColorRect.new()
 		fill_bg.color = Color(0.05, 0.07, 0.11, 0.85)
@@ -656,6 +660,14 @@ func _process(delta: float) -> void:
 				if _is_hovering_any:
 					_is_hovering_any = false
 					item_hover_ended.emit()
+
+func item_at(global_pos: Vector2) -> ItemInstance:
+	if _grid == null or not get_global_rect().has_point(global_pos):
+		return null
+	for cell in _grid.get_children():
+		if cell is Control and cell.is_visible_in_tree() and cell.get_global_rect().has_point(global_pos):
+			return cell.get_meta("_item_instance", null) as ItemInstance
+	return null
 
 func _input(event: InputEvent) -> void:
 	if not _press_active or not is_visible_in_tree():

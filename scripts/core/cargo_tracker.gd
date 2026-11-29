@@ -32,9 +32,9 @@ func is_aabb_overlapping_boundary(world_aabb: AABB) -> bool:
 	return interior_aabb.intersects(local_aabb)
 
 func is_player_inside_ship(player: Node3D) -> bool:
-	if player == null:
+	if not is_instance_valid(player) or not player.is_inside_tree():
 		return false
-	var p := player.global_position
+	var p: Vector3 = player.get_payload_position() if player.has_method("get_payload_position") else player.global_position
 	# Check XZ strictly inside interior with small margin
 	var local := p - ship_center
 	return (
@@ -78,12 +78,26 @@ func compute_payload(slime_stats: SlimeStats, inventory: Inventory, core_fuel_un
 	var scan := scan_physical_items()
 	var body_mass := slime_stats.mass if slime_stats != null else 0.0
 	var carried_mass := inventory.get_total_mass() if inventory != null else 0.0
+	var aboard_count := int(body_mass > 0.0)
+	var session := get_tree().get_first_node_in_group("network_session")
+	if session != null and session.active():
+		if aboard_count == 0 or not is_player_inside_ship(session.game.player):
+			body_mass = 0.0
+			carried_mass = 0.0
+			aboard_count = 0
+		for avatar in session.avatars.values():
+			if not is_player_inside_ship(avatar) or avatar.body_mass <= 0.0:
+				continue
+			body_mass += avatar.body_mass
+			carried_mass += avatar.carried_mass
+			aboard_count += 1
 	var cargo_mass: float = scan["inside_mass"]
 	var core_fuel_mass := maxf(core_fuel_units, 0.0) * GameConfig.FUEL_MASS_PER_UNIT
 	var total_L := body_mass + carried_mass + cargo_mass + core_fuel_mass + extra_equipment_mass
 	var required_F := int(ceil(GameConfig.WARP_BASE_FUEL + total_L / GameConfig.WARP_PAYLOAD_DIVISOR))
 
 	return {
+		"aboard_count": aboard_count,
 		"body_mass": body_mass,
 		"carried_mass": carried_mass,
 		"cargo_mass": cargo_mass,

@@ -131,8 +131,8 @@ func get_debug_landmarks(kind: String) -> PackedVector2Array:
 func is_on_final_world() -> bool:
 	return _current_def != null and _current_def.is_final_mvp_world
 
-func place_fixture(scene: PackedScene, ground_hit: Dictionary, from: Vector3) -> bool:
-	if scene == null or _current_world_node == null or ground_hit.is_empty():
+func can_place_fixture(ground_hit: Dictionary, from: Vector3) -> bool:
+	if _current_world_node == null or ground_hit.is_empty():
 		return false
 	var soil := _current_world_node.get_node_or_null("TerrainChunks")
 	var surface := ground_hit.get("collider") as Node
@@ -154,22 +154,71 @@ func place_fixture(scene: PackedScene, ground_hit: Dictionary, from: Vector3) ->
 	clearance.collision_mask = 2 | 4 | 8 | 16
 	if not _current_world_node.get_world_3d().direct_space_state.intersect_shape(clearance, 1).is_empty():
 		return false
+	return true
+
+func place_fixture(scene: PackedScene, ground_hit: Dictionary, from: Vector3) -> bool:
+	if scene == null or not can_place_fixture(ground_hit, from):
+		return false
+	return spawn_placed_fixture(scene, ground_hit.position) != null
+
+func spawn_placed_fixture(scene: PackedScene, point: Vector3) -> StaticBody3D:
+	if _current_world_node == null:
+		return null
 	var instance := scene.instantiate()
 	if not instance is StaticBody3D:
 		instance.free()
-		return false
+		return null
 	var fixture := instance as StaticBody3D
 	var parent := _current_world_node.get_node("Props") as Node3D
 	fixture.position = parent.to_local(point)
 	parent.add_child(fixture)
 	get_tree().call_group("harvest_navigation", "obstacle_changed", fixture)
-	return true
+	return fixture
 
-func grow_planted_tree(sapling: StaticBody3D) -> void:
+func grow_planted_resource(sapling: StaticBody3D) -> Node3D:
+	if sapling.get("seed_id") != "thorn_seed":
+		return grow_planted_tree(sapling)
+	var thorns := ResourceNode.new()
+	thorns.name = "PlantedThorns"
+	thorns.item_id = "mat_fiber"
+	thorns.position = sapling.position
+	thorns.set_visual_yaw(float(posmod(hash(sapling.position), 360)) * TAU / 360.0)
+	sapling.get_parent().add_child(thorns, true)
+	thorns.notify_navigation_changed()
+	get_tree().call_group("shared_fixtures", "on_tree_matured", sapling, thorns)
+	sapling.queue_free()
+	return thorns
+
+func grow_planted_tree(sapling: StaticBody3D) -> HarvestableProp:
 	var tree := _generator.grow_planted_tree(sapling.get_parent(), sapling.position)
 	if tree != null:
-		sapling.queue_free()
 		tree.notify_navigation_changed()
+		get_tree().call_group("shared_fixtures", "on_tree_matured", sapling, tree)
+		sapling.queue_free()
+	return tree
+
+func spawn_debug_harvestable(kind: String, point: Vector3) -> bool:
+	if _generator == null:
+		return false
+	var parent := get_world_items_parent()
+	var local := parent.to_local(point)
+	if kind in ["tree", "fallen_tree", "unstable_tree"]:
+		var tree := _generator.grow_planted_tree(parent, local, false)
+		if tree == null:
+			return false
+		if kind != "tree":
+			tree.make_unstable()
+		tree.notify_navigation_changed()
+		return true
+	var count := parent.get_child_count()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector3i((point * 100.0).round())) ^ get_world_seed()
+	_generator._add_ghibli_rock_prop(parent, "DebugRock", local, 1.4, kind == "moss_rock",
+		Color("#acb3ac"), Color("#71845d"), Color("#96a46c"), -1.0, rng)
+	if parent.get_child_count() == count:
+		return false
+	parent.get_child(count).notify_navigation_changed()
+	return true
 
 func get_world_items_parent() -> Node3D:
 	if _current_world_node != null:
@@ -191,6 +240,10 @@ func _generate_sync(def: WorldDefinition) -> void:
 
 	_generator = BiomeWorldGenerator.new()
 	_generator.art_style = art_style
+	var peer := multiplayer.multiplayer_peer
+	var connected_guest := peer != null and not peer is OfflineMultiplayerPeer \
+			and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED and not multiplayer.is_server()
+	_generator.spawn_ground_pickup_bodies = not connected_guest
 	_generator.configure(def, def.world_seed)
 	# Headless unit tests don't need slow NavMesh baking when DisplayServer is headless
 	var should_bake := DisplayServer.get_name() != "headless"
@@ -206,6 +259,10 @@ func _generate_async(def: WorldDefinition, progress_cb: Callable) -> void:
 
 	_generator = BiomeWorldGenerator.new()
 	_generator.art_style = art_style
+	var peer := multiplayer.multiplayer_peer
+	var connected_guest := peer != null and not peer is OfflineMultiplayerPeer \
+			and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED and not multiplayer.is_server()
+	_generator.spawn_ground_pickup_bodies = not connected_guest
 	_generator.configure(def, def.world_seed)
 	_current_world_node = await _generator.build_world_async(get_tree(), world_container, persistent_base, progress_cb)
 

@@ -136,5 +136,23 @@ func run() -> void:
 	key(KEY_T, false)
 	await frames(60)
 	check(game.inventory.get_main_hand_item() == null and projectiles().is_empty() and is_equal_approx(before, game.slime_stats.mass), "Empty glass shatters without applying liquid effects")
+	var explosive := equip({"magic_glycerin": 0.5, "potion_jump": 0.5})
+	nearby.global_position = player.global_position + Vector3.RIGHT * 1.8
+	outside.global_position = player.global_position + Vector3.RIGHT * 4.5
+	nearby.velocity = Vector3.ZERO
+	var enemy_before: float = nearby.hp
+	await frames(3)
+	key(KEY_T, true)
+	await frames(3)
+	check(is_equal_approx(game.vial_aim.landing.global_basis.x.length(), explosive.get_def().shatter_radius), "Explosive throw previews the same radius as an ordinary vial")
+	key(KEY_ESCAPE, true)
+	key(KEY_T, false)
+	game.slime_stats.set_mass_direct(200.0)
+	game.slime_stats.effects.reset()
+	var drunk := game.inventory.use_main_hand_item()
+	check(drunk.ok and explosive.contents.is_empty() and is_equal_approx(game.slime_stats.mass, 150.0)
+		and player.velocity.y > 0.0, "Drinking an explosive dose damages and launches the drinker once")
+	check(is_equal_approx(nearby.hp, enemy_before - 50.0) and nearby.effects.get_strength("burning") == 0.5
+		and nearby.velocity.is_zero_approx() and outside.hp == outside.MAX_HP, "Explosion burns nearby enemies without knocking patrols back")
 	game.free()
 	quit(1 if failed else 0)

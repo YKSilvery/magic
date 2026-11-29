@@ -59,7 +59,10 @@ func _process(_delta: float) -> void:
 func refresh() -> void:
 	if persistent_base == null or cargo_tracker == null:
 		return
-	var payload := cargo_tracker.compute_payload(slime_stats, inventory, persistent_base.core_fuel_units)
+	var check := warp_controller.can_start_warp()
+	var payload: Dictionary = check.get("payload", {})
+	if payload.is_empty():
+		payload = cargo_tracker.compute_payload(slime_stats, inventory, persistent_base.core_fuel_units)
 	var body_fuel := inventory.get_total_fuel_units()
 
 	_dur_lbl.text = "核心耐久: %d%%" % int(round(persistent_base.core_durability))
@@ -67,12 +70,13 @@ func refresh() -> void:
 
 	_payload_lbl.text = (
 		"实时飞船载荷明细（公式 F = ceil(3 + L / 50)）：\n"
-		+ "  • Slime 自身质量 M: %.1f kg\n"
-		+ "  • 身体携带物品 W: %.1f kg\n"
+		+ "  • 登船者 (%d 人) 体重 M: %.1f kg\n"
+		+ "  • 全体登船者携带物品 W: %.1f kg\n"
 		+ "  • 舱内物理货物 (%d 堆): %.1f kg\n"
 		+ "  • 核心已加注燃料 (%.2fu × 0.25): %.2f kg\n"
 		+ "  ⇒ 总载荷 L = %.2f kg  |  跃迁需求 F = %d 单位"
 	) % [
+		payload["aboard_count"],
 		payload["body_mass"],
 		payload["carried_mass"],
 		(payload["inside_items"] as Array).size(),
@@ -83,7 +87,6 @@ func refresh() -> void:
 		payload["required_F"],
 	]
 
-	var check := warp_controller.can_start_warp()
 	if check["ok"]:
 		_warn_lbl.text = "状态就绪：启动后立即扣费并锁定 10 秒不可取消倒计时。下一站未知。"
 		_warn_lbl.add_theme_color_override("font_color", Color(0.45, 0.95, 0.58))
@@ -179,6 +182,10 @@ func _build_ui() -> void:
 	bottom_row.add_child(close_btn)
 
 func _transfer_fuel(max_units: int) -> void:
+	var shared := get_tree().get_first_node_in_group("shared_base")
+	if shared != null and shared.is_replica():
+		shared.request_fuel(max_units, _show_network_result)
+		return
 	if persistent_base.core_durability <= 0.001:
 		status_message.emit("核心已损坏，无法加注燃料")
 		return
@@ -192,6 +199,10 @@ func _transfer_fuel(max_units: int) -> void:
 	refresh()
 
 func _on_repair_pressed() -> void:
+	var shared := get_tree().get_first_node_in_group("shared_base")
+	if shared != null and shared.is_replica():
+		shared.request_repair(_show_network_result)
+		return
 	var res := persistent_base.repair_device("warp_core", inventory)
 	if res["ok"]:
 		status_message.emit("跃迁核心已修理 (+30 耐久)")
@@ -200,7 +211,17 @@ func _on_repair_pressed() -> void:
 	refresh()
 
 func _on_warp_pressed() -> void:
-	var res := warp_controller.start_warp()
+	var shared := get_tree().get_first_node_in_group("shared_base")
+	if shared != null and shared.get_parent().active():
+		shared.request_warp(_show_network_warp_result)
+		return
+	_show_network_warp_result(warp_controller.start_warp())
+
+func _show_network_result(res: Dictionary) -> void:
+	status_message.emit(String(res.get("reason", "")))
+	refresh()
+
+func _show_network_warp_result(res: Dictionary) -> void:
 	if res["ok"]:
 		visible = false
 		closed.emit()

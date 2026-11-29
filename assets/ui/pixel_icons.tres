@@ -8,382 +8,418 @@ atlas = ExtResource("1_x7jfq")
 region = Rect2(0, 0, 32, 32)
 filter_clip = true
 
+[sub_resource type="AtlasTexture" id="alchemy_workbench"]
+resource_name = "alchemy_workbench"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(32, 0, 32, 32)
+filter_clip = true
+
 [sub_resource type="AtlasTexture" id="all"]
 resource_name = "all"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(32, 0, 32, 32)
+region = Rect2(64, 0, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="ancient_wand"]
+resource_name = "ancient_wand"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(96, 0, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="audio"]
 resource_name = "audio"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(64, 0, 32, 32)
+region = Rect2(128, 0, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="back"]
 resource_name = "back"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(96, 0, 32, 32)
+region = Rect2(160, 0, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="bag"]
 resource_name = "bag"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(128, 0, 32, 32)
+region = Rect2(192, 0, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="bubble_water"]
 resource_name = "bubble_water"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(160, 0, 32, 32)
+region = Rect2(224, 0, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="buff_agility"]
 resource_name = "buff_agility"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(192, 0, 32, 32)
+region = Rect2(0, 32, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="buff_burning"]
 resource_name = "buff_burning"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(224, 0, 32, 32)
+region = Rect2(32, 32, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="buff_recovery"]
+resource_name = "buff_recovery"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(64, 32, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="buff_wet"]
 resource_name = "buff_wet"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(0, 32, 32, 32)
+region = Rect2(96, 32, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="capacity"]
 resource_name = "capacity"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(32, 32, 32, 32)
+region = Rect2(128, 32, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="category_fuel"]
 resource_name = "category_fuel"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(64, 32, 32, 32)
+region = Rect2(160, 32, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="checked"]
 resource_name = "checked"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(96, 32, 32, 32)
+region = Rect2(192, 32, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="close"]
 resource_name = "close"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(128, 32, 32, 32)
+region = Rect2(224, 32, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="cognition_crystal"]
 resource_name = "cognition_crystal"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(160, 32, 32, 32)
+region = Rect2(0, 64, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="compass"]
 resource_name = "compass"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(192, 32, 32, 32)
+region = Rect2(32, 64, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="consumable"]
 resource_name = "consumable"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(224, 32, 32, 32)
+region = Rect2(64, 64, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="container"]
 resource_name = "container"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(0, 64, 32, 32)
+region = Rect2(96, 64, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="crude_axe"]
 resource_name = "crude_axe"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(32, 64, 32, 32)
+region = Rect2(128, 64, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="crude_hammer"]
 resource_name = "crude_hammer"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(64, 64, 32, 32)
+region = Rect2(160, 64, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="crude_pick"]
 resource_name = "crude_pick"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(96, 64, 32, 32)
+region = Rect2(192, 64, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="display"]
 resource_name = "display"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(128, 64, 32, 32)
+region = Rect2(224, 64, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="drop"]
 resource_name = "drop"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(160, 64, 32, 32)
+region = Rect2(0, 96, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="dropdown"]
 resource_name = "dropdown"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(192, 64, 32, 32)
+region = Rect2(32, 96, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="empty"]
 resource_name = "empty"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(224, 64, 32, 32)
+region = Rect2(64, 96, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="equip"]
 resource_name = "equip"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(0, 96, 32, 32)
+region = Rect2(96, 96, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="fuel"]
 resource_name = "fuel"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(32, 96, 32, 32)
+region = Rect2(128, 96, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="gel_paste"]
 resource_name = "gel_paste"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(64, 96, 32, 32)
+region = Rect2(160, 96, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="glass_vial"]
 resource_name = "glass_vial"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(96, 96, 32, 32)
+region = Rect2(192, 96, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="hammer"]
 resource_name = "hammer"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(128, 96, 32, 32)
+region = Rect2(224, 96, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="hand"]
 resource_name = "hand"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(160, 96, 32, 32)
+region = Rect2(0, 128, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="magic_glycerin"]
+resource_name = "magic_glycerin"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(32, 128, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="mat_bubble_fruit"]
 resource_name = "mat_bubble_fruit"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(192, 96, 32, 32)
+region = Rect2(64, 128, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="mat_crystal"]
 resource_name = "mat_crystal"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(224, 96, 32, 32)
+region = Rect2(96, 128, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="mat_fiber"]
 resource_name = "mat_fiber"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(0, 128, 32, 32)
+region = Rect2(128, 128, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="mat_gel"]
 resource_name = "mat_gel"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(32, 128, 32, 32)
+region = Rect2(160, 128, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="mat_metal"]
 resource_name = "mat_metal"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(64, 128, 32, 32)
+region = Rect2(192, 128, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="mat_moss"]
 resource_name = "mat_moss"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(96, 128, 32, 32)
+region = Rect2(224, 128, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="mat_parts"]
 resource_name = "mat_parts"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(128, 128, 32, 32)
+region = Rect2(0, 160, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="mat_pebble"]
 resource_name = "mat_pebble"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(160, 128, 32, 32)
+region = Rect2(32, 160, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="mat_resin"]
 resource_name = "mat_resin"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(192, 128, 32, 32)
+region = Rect2(64, 160, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="mat_wood"]
 resource_name = "mat_wood"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(224, 128, 32, 32)
+region = Rect2(96, 160, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="material"]
 resource_name = "material"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(0, 160, 32, 32)
+region = Rect2(128, 160, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="mortar"]
 resource_name = "mortar"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(32, 160, 32, 32)
+region = Rect2(160, 160, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="mystery"]
 resource_name = "mystery"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(64, 160, 32, 32)
+region = Rect2(192, 160, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="perfect_branch"]
 resource_name = "perfect_branch"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(96, 160, 32, 32)
+region = Rect2(224, 160, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="perfect_seed"]
 resource_name = "perfect_seed"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(128, 160, 32, 32)
+region = Rect2(0, 192, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="potion_heal"]
 resource_name = "potion_heal"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(160, 160, 32, 32)
+region = Rect2(32, 192, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="potion_jump"]
 resource_name = "potion_jump"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(192, 160, 32, 32)
+region = Rect2(64, 192, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="pour"]
 resource_name = "pour"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(224, 160, 32, 32)
+region = Rect2(96, 192, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="recipe_scroll"]
 resource_name = "recipe_scroll"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(0, 192, 32, 32)
+region = Rect2(128, 192, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="reinforced_bowl"]
 resource_name = "reinforced_bowl"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(32, 192, 32, 32)
+region = Rect2(160, 192, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="settings"]
 resource_name = "settings"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(64, 192, 32, 32)
+region = Rect2(192, 192, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="shield"]
 resource_name = "shield"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(96, 192, 32, 32)
+region = Rect2(224, 192, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="simple_wand"]
 resource_name = "simple_wand"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(128, 192, 32, 32)
+region = Rect2(0, 224, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="simple_workbench"]
 resource_name = "simple_workbench"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(160, 192, 32, 32)
+region = Rect2(32, 224, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="slider_grip"]
 resource_name = "slider_grip"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(192, 192, 32, 32)
+region = Rect2(64, 224, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="slime"]
 resource_name = "slime"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(224, 192, 32, 32)
+region = Rect2(96, 224, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="station"]
 resource_name = "station"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(0, 224, 32, 32)
+region = Rect2(128, 224, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="stone_mortar"]
 resource_name = "stone_mortar"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(32, 224, 32, 32)
+region = Rect2(160, 224, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="take"]
 resource_name = "take"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(64, 224, 32, 32)
+region = Rect2(192, 224, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="thorn_seed"]
+resource_name = "thorn_seed"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(224, 224, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="tool"]
 resource_name = "tool"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(96, 224, 32, 32)
+region = Rect2(0, 256, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="unchecked"]
 resource_name = "unchecked"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(128, 224, 32, 32)
+region = Rect2(32, 256, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="unequip"]
 resource_name = "unequip"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(160, 224, 32, 32)
+region = Rect2(64, 256, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="use"]
 resource_name = "use"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(192, 224, 32, 32)
+region = Rect2(96, 256, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="weapon"]
+resource_name = "weapon"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(128, 256, 32, 32)
 filter_clip = true
 
 [sub_resource type="AtlasTexture" id="wood_bowl"]
 resource_name = "wood_bowl"
 atlas = ExtResource("1_x7jfq")
-region = Rect2(224, 224, 32, 32)
+region = Rect2(160, 256, 32, 32)
 filter_clip = true
 
 [resource]
@@ -398,10 +434,26 @@ animations = [{
 }, {
 "frames": [{
 "duration": 1.0,
+"texture": SubResource("alchemy_workbench")
+}],
+"loop": 1,
+"name": &"alchemy_workbench",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
 "texture": SubResource("all")
 }],
 "loop": 1,
 "name": &"all",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("ancient_wand")
+}],
+"loop": 1,
+"name": &"ancient_wand",
 "speed": 5.0
 }, {
 "frames": [{
@@ -450,6 +502,14 @@ animations = [{
 }],
 "loop": 1,
 "name": &"buff_burning",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("buff_recovery")
+}],
+"loop": 1,
+"name": &"buff_recovery",
 "speed": 5.0
 }, {
 "frames": [{
@@ -626,6 +686,14 @@ animations = [{
 }],
 "loop": 1,
 "name": &"hand",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("magic_glycerin")
+}],
+"loop": 1,
+"name": &"magic_glycerin",
 "speed": 5.0
 }, {
 "frames": [{
@@ -862,6 +930,14 @@ animations = [{
 }, {
 "frames": [{
 "duration": 1.0,
+"texture": SubResource("thorn_seed")
+}],
+"loop": 1,
+"name": &"thorn_seed",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
 "texture": SubResource("tool")
 }],
 "loop": 1,
@@ -890,6 +966,14 @@ animations = [{
 }],
 "loop": 1,
 "name": &"use",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("weapon")
+}],
+"loop": 1,
+"name": &"weapon",
 "speed": 5.0
 }, {
 "frames": [{

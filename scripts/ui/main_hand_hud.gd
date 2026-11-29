@@ -132,6 +132,7 @@ func refresh() -> void:
 		_menu.hide()
 	_count.visible = def != null and (held.count > 1 or (def.is_consumable and def.max_stack > 1))
 	_count.text = "×%d" % held.count if _count.visible else ""
+	_slot_panel.tooltip_text = held.get_inspection_contents() + ("\n按 T 向光标发射" if def.is_wand() else "") if def != null and def.is_chargeable_weapon() else ""
 	_slot_inner.queue_redraw()
 
 func _draw_indicators() -> void:
@@ -141,13 +142,13 @@ func _draw_indicators() -> void:
 	var def := held.get_def()
 	if def == null:
 		return
-	if def.is_container and not held.contents.is_empty():
-		var capacity := held.get_container_capacity()
+	if (def.is_container or def.is_chargeable_weapon()) and not held.contents.is_empty():
+		var capacity := held.get_channel_capacity()
 		if capacity > 0.0:
 			var height := clampi(roundi(20 * held.get_contents_total_units() / capacity), 1, 20)
 			_slot_inner.draw_rect(Rect2(6, 24, 3, 20), Color("#555c58"))
 			_slot_inner.draw_rect(Rect2(6, 44 - height, 3, height), Color("#92d6d8"))
-	if def.max_stack == 1 and (def.category == "tool" or def.is_container):
+	if def.max_stack == 1 and (def.category in ["tool", "weapon"] or def.is_container):
 		var track := Rect2(13, SLOT_SIZE - 10, SLOT_SIZE - 26, 4)
 		_slot_inner.draw_rect(track, Color("#737670"))
 		track.size.x = clampi(roundi(track.size.x * held.durability / 100.0), 0, int(track.size.x))

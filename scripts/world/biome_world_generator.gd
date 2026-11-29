@@ -71,6 +71,8 @@ var _grass_gradient: Gradient
 var art_style: ArtStyleController
 var terrain_material: ShaderMaterial
 var stats: Dictionary = {}
+# Replicas reserve the same placements and consume the same RNG draws.
+var spawn_ground_pickup_bodies := true
 
 func configure(def: WorldDefinition, p_seed: int = 0) -> void:
 	world_def = def if def != null else WorldDefinition.create_world_a(p_seed)
@@ -409,7 +411,7 @@ func _emit_progress(cb: Callable, ratio: float, status_text: String) -> void:
 func _build_ponds_and_relief(root: Node3D, terrain_mat: Material) -> void:
 	var particles := preload("res://scripts/visual/world_particles.gd").new()
 	particles.name = "WorldParticles"
-	particles.setup(terrain_mat as ShaderMaterial, water_depth, WATER_LEVEL)
+	particles.setup(terrain_mat as ShaderMaterial, water_depth, WATER_LEVEL, sample_height, get_turf_at)
 	root.add_child(particles)
 	ponds.build(root.get_node("Ponds"), water_depth, terrain_mat)
 	for relief in reliefs:
@@ -1068,8 +1070,8 @@ func _sample_ground_moss_palette() -> Array[Color]:
 	return [mid_c, tip_c]
 
 func _spawn_ground_pebbles(root: Node3D) -> void:
-	var pickups_grp := root.get_node_or_null("GroundPickups") as Node3D
-	if pickups_grp == null:
+	var pickups_grp: Node3D
+	if spawn_ground_pickup_bodies:
 		pickups_grp = Node3D.new()
 		pickups_grp.name = "GroundPickups"
 		root.add_child(pickups_grp)
@@ -1089,14 +1091,16 @@ func _spawn_ground_pebbles(root: Node3D) -> void:
 			continue
 		if not _can_place(px, pz, 0.65):
 			continue
-		var inst := ItemInstance.new("mat_pebble", 1, _rng.randf_range(75.0, 100.0))
-		var pi := PhysicalItem.new()
-		pi.name = "GroundPebble_%d" % (spawned + 1)
-		pickups_grp.add_child(pi)
-		pi.setup_from_instance(inst)
-		var py := sample_height(px, pz) + pi._base_half_extents.y + 0.02
-		pi.position = Vector3(px, py, pz)
-		pi.rotation = Vector3(0.0, _rng.randf_range(0.0, TAU), 0.0)
+		var quality := _rng.randf_range(75.0, 100.0)
+		var yaw := _rng.randf_range(0.0, TAU)
+		if pickups_grp != null:
+			var pi := PhysicalItem.new()
+			pi.name = "GroundPebble_%d" % (spawned + 1)
+			pickups_grp.add_child(pi)
+			pi.setup_from_instance(ItemInstance.new("mat_pebble", 1, quality))
+			var py := sample_height(px, pz) + pi._base_half_extents.y + 0.02
+			pi.position = Vector3(px, py, pz)
+			pi.rotation = Vector3(0.0, yaw, 0.0)
 		_record_placed(px, pz, 0.55)
 		spawned += 1
 	stats["pebbles"] = spawned
@@ -1184,11 +1188,16 @@ func _spawn_biome_prop(parent: Node3D, idx: int, biome: int, pos: Vector3) -> vo
 					_add_ghibli_rock_cluster(parent, "RuinRock_%d" % idx, pos, _rng.randf_range(1.20, 3.15),
 						mossy_b, Color(0.62, 0.66, 0.76, 1.0), moss_mid, moss_tip, m_amt)
 
-func grow_planted_tree(parent: Node3D, pos: Vector3) -> HarvestableProp:
-	return _add_stylized_tree_prop(parent, "PlantedTree", pos, _rng.randf_range(5.2, 7.4),
-		Color("#72ae64"), Color("#a2c770"), Color("#967354"), true)
+func grow_planted_tree(parent: Node3D, pos: Vector3, planted := true) -> HarvestableProp:
+	var world_rng := _rng
+	_rng = RandomNumberGenerator.new()
+	_rng.seed = hash(Vector3i((pos * 100.0).round())) ^ world_rng.seed
+	var tree := _add_stylized_tree_prop(parent, "PlantedTree", pos, _rng.randf_range(5.2, 7.4),
+		Color("#72ae64"), Color("#a2c770"), Color("#967354"), planted, false)
+	_rng = world_rng
+	return tree
 
-func _add_stylized_tree_prop(parent: Node3D, pname: String, pos: Vector3, height: float, leaf_tint: Color, leaf_tip_tint: Color, bark_tint: Color, planted := false) -> HarvestableProp:
+func _add_stylized_tree_prop(parent: Node3D, pname: String, pos: Vector3, height: float, leaf_tint: Color, leaf_tip_tint: Color, bark_tint: Color, planted := false, allow_random_unstable := true) -> HarvestableProp:
 	if StylizedTreeLibrary.get_variant_count() <= 0:
 		return null
 
@@ -1213,7 +1222,7 @@ func _add_stylized_tree_prop(parent: Node3D, pname: String, pos: Vector3, height
 	body.attach_visual_mesh(tree_mi)
 	body.guaranteed_branch = planted
 	parent.add_child(body)
-	if not planted and is_world_a and Vector2(pos.x,pos.z).length() > 20.0 and (_rng.randf() < 0.07 or int(stats.get("unstable_trees", 0)) == 0):
+	if allow_random_unstable and not planted and is_world_a and Vector2(pos.x,pos.z).length() > 20.0 and (_rng.randf() < 0.07 or int(stats.get("unstable_trees", 0)) == 0):
 		body.make_unstable()
 		stats["unstable_trees"] = int(stats.get("unstable_trees", 0)) + 1
 
@@ -1250,14 +1259,15 @@ func _add_ghibli_rock_prop(
 		rock_tint: Color,
 		moss_tint: Color,
 		moss_tip_tint: Color,
-		moss_amount: float = -1.0) -> void:
+		moss_amount: float = -1.0, variation_rng: RandomNumberGenerator = null) -> void:
 	var vcount: int = StylizedRockLibraryScript.get_variant_count()
 	if vcount <= 0:
 		return
-	var variant := _rng.randi_range(0, vcount - 1)
+	var rng := variation_rng if variation_rng != null else _rng
+	var variant := rng.randi_range(0, vcount - 1)
 	var rock_mi: MeshInstance3D = StylizedRockLibraryScript.create_rock_mesh_instance(
 		variant, target_scale, is_mossy, rock_tint, moss_tint, moss_tip_tint, moss_amount)
-	var yaw_deg := _rng.randf_range(0.0, 360.0)
+	var yaw_deg := rng.randf_range(0.0, 360.0)
 	rock_mi.rotation_degrees = Vector3(0.0, yaw_deg, 0.0)
 
 	var raw_aabb: AABB = StylizedRockLibraryScript.get_variant_aabb(variant)

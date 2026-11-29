@@ -121,7 +121,9 @@ static func use_item(target: Object, item: ItemInstance, units: float, channel: 
 	# Gathering can still strike with bare-hand force while holding a non-impact tool.
 	offered.merge(context.get("fallback_actions", {}), false)
 	var sample := {}
-	if units > 0.0 and item.get_channel_capacity(channel) > 0.0:
+	var definition := item.get_def()
+	var locked_charge := channel == "contents" and definition != null and definition.is_chargeable_weapon()
+	if units > 0.0 and item.get_channel_capacity(channel) > 0.0 and not locked_charge:
 		sample = Mixture.sample(item.get_channel_parts(channel), units)
 	if sample.is_empty():
 		return resolve(target, offered, context)

@@ -4,15 +4,19 @@ extends Node
 const Mix = preload("res://scripts/data/mixture.gd")
 const Resolver = preload("res://scripts/interaction/interaction_resolver.gd")
 
+const WAND_CAST_COOLDOWN_MS := 1000
+
 const PORTAL_METAL_COST := 3
 const PORTAL_FUEL_COST := 1.0
 
+signal dose_consumed(sample: Dictionary, vessel_radius: float)
 signal inventory_changed()
 signal inventory_reset()
 signal main_hand_changed(item: ItemInstance)
 signal items_auto_ejected(ejected_instances: Array[ItemInstance])
 signal item_destroyed_by_durability(item_id: String, count: int)
 
+var _wand_ready_at_ms := 0
 var stacks: Array[ItemInstance] = []
 var main_hand_item: ItemInstance = null
 var slime_stats: SlimeStats = null
@@ -23,6 +27,7 @@ func setup(stats: SlimeStats) -> void:
 		slime_stats.mass_changed.connect(_on_mass_changed)
 
 func reset() -> void:
+	_wand_ready_at_ms = 0
 	stacks.clear()
 	main_hand_item = null
 	main_hand_changed.emit(null)
@@ -68,7 +73,7 @@ func get_containers(include_main_hand := false) -> Array[ItemInstance]:
 	var out: Array[ItemInstance] = []
 	for s in stacks:
 		var def := s.get_def()
-		if def != null and def.is_container and s.durability > 0.001:
+		if def != null and def.is_container and not def.is_chargeable_weapon() and s.durability > 0.001:
 			out.append(s)
 	if include_main_hand and main_hand_item != null and main_hand_item.get_container_capacity() > 0.0 and main_hand_item.durability > 0.001:
 		out.append(main_hand_item)
@@ -151,8 +156,46 @@ func try_repair_portal() -> bool:
 	return true
 
 # Transfer between owned carriers. Only the accepted fraction leaves the source.
+func get_pour_targets(source: ItemInstance) -> Array[ItemInstance]:
+	var targets: Array[ItemInstance] = []
+	if not owns_instance(source) or source.get_container_capacity() <= 0.0:
+		return targets
+	targets = get_containers(true)
+	for candidate in stacks + [main_hand_item]:
+		if candidate == null or candidate.durability <= 0.001:
+			continue
+		var definition: ItemDefinition = candidate.get_def()
+		if definition != null and definition.is_chargeable_weapon():
+			targets.append(candidate)
+	targets.erase(source)
+	return targets
+
+func is_wand_cooling_down() -> bool:
+	return Time.get_ticks_msec() < _wand_ready_at_ms
+
+func take_wand_dose() -> Dictionary:
+	var wand := main_hand_item
+	var definition := wand.get_def() if wand != null else null
+	if is_wand_cooling_down() or definition == null or not definition.is_wand() or wand.durability <= 0.001:
+		return {}
+	var units := 0.10
+	if definition.wear_per_charge_unit > 0.0:
+		units = minf(units, wand.durability / definition.wear_per_charge_unit)
+	var sample := wand.take_weapon_charge(units)
+	if not sample.is_empty():
+		_wand_ready_at_ms = Time.get_ticks_msec() + WAND_CAST_COOLDOWN_MS
+		if definition.wear_per_charge_unit > 0.0:
+			damage_instance(wand, ItemInstance.Mixture.total(sample) * definition.wear_per_charge_unit)
+		else:
+			inventory_changed.emit()
+	return sample
+
 func transfer_contents(source: ItemInstance, target: ItemInstance, units: float) -> Dictionary:
 	if not owns_instance(source) or not owns_instance(target) or source == target:
+		return {}
+	var target_definition := target.get_def()
+	if target_definition != null and target_definition.is_chargeable_weapon() and (source.get_container_capacity() <= 0.0
+			or target.durability <= 0.001):
 		return {}
 	var moved := source.transfer_to(target, units)
 	if not moved.is_empty():
@@ -358,30 +401,24 @@ func discover_recipe(sample: String, from_scroll: bool = false, scroll: ItemInst
 func damage_instance(inst: ItemInstance, amount: float) -> bool:
 	if inst == null or amount <= 0.0:
 		return false
-	if inst == main_hand_item:
-		main_hand_item.durability = maxf(0.0, main_hand_item.durability - amount)
-		if main_hand_item.durability <= 0.001:
-			var did := main_hand_item.item_id
-			var dcnt := main_hand_item.count
-			main_hand_item = null
-			item_destroyed_by_durability.emit(did, dcnt)
-			main_hand_changed.emit(null)
-			inventory_changed.emit()
-			return true
-		main_hand_changed.emit(main_hand_item)
-		inventory_changed.emit()
-		return false
-	var idx := stacks.find(inst)
-	if idx < 0:
+	var held := inst == main_hand_item
+	var index := -1 if held else stacks.find(inst)
+	if not held and index < 0:
 		return false
 	inst.durability = maxf(0.0, inst.durability - amount)
-	var broken := false
-	if inst.durability <= 0.001:
-		broken = true
-		var did := inst.item_id
-		var dcnt := inst.count
-		stacks.remove_at(idx)
-		item_destroyed_by_durability.emit(did, dcnt)
+	var broken := inst.durability <= 0.001
+	if broken:
+		inst.durability = 0.0
+		var def := inst.get_def()
+		if def != null and def.is_chargeable_weapon():
+			inst.contents.clear()
+		if held:
+			main_hand_item = null
+		else:
+			stacks.remove_at(index)
+		item_destroyed_by_durability.emit(inst.item_id, inst.count)
+	if held:
+		main_hand_changed.emit(main_hand_item)
 	inventory_changed.emit()
 	return broken
 
@@ -389,7 +426,7 @@ func empty_container_at(stack_index: int) -> bool:
 	if stack_index < 0 or stack_index >= stacks.size():
 		return false
 	var s := stacks[stack_index]
-	if s.contents.is_empty():
+	if s.get_container_capacity() <= 0.0 or s.contents.is_empty():
 		return false
 	s.empty_container()
 	inventory_changed.emit()
@@ -442,13 +479,14 @@ func _use_item(s: ItemInstance, stack_index: int, drink_units := ItemInstance.BA
 	if def.category == "knowledge":
 		return discover_recipe("", true, s)
 	# Reserve the requested dose before applying any effects.
-	if def.is_container:
+	if def.is_container and not def.is_chargeable_weapon():
 		var sample := s.get_drink_sample(drink_units)
 		var blocker := ItemInstance.get_drink_blocker(sample)
 		if not blocker.is_empty():
 			return {"ok": false, "reason": blocker}
 		var consumed := s.take_sample(Mix.total(sample))
 		var actions := Resolver.consume_sample(slime_stats, consumed)
+		dose_consumed.emit(consumed, def.shatter_radius)
 		inventory_changed.emit()
 		return {"ok": true, "effect": "container_use", "healed": _healed_by_dose(actions), "effects": actions,
 			"sample": consumed, "message": "饮用 %.2f 份，%s" % [Mix.total(consumed), _describe_consumption(actions)]}
@@ -461,7 +499,8 @@ func _use_item(s: ItemInstance, stack_index: int, drink_units := ItemInstance.BA
 	# same unit must no longer be available to listeners such as auto-eject.
 	var last := s.count == 1
 	_spend_unit(s)
-	var actions := Resolver.consume_sample(slime_stats, {s.item_id: 1.0})
+	var sample := {s.item_id: 1.0}
+	var actions := Resolver.consume_sample(slime_stats, sample)
 	if actions.is_empty():
 		if last and stack_index == -1 and main_hand_item == null:
 			main_hand_item = s
@@ -470,6 +509,7 @@ func _use_item(s: ItemInstance, stack_index: int, drink_units := ItemInstance.BA
 		else:
 			s.count += 1
 		return {"ok": false, "reason": "no_effect"}
+	dose_consumed.emit(sample, def.shatter_radius)
 	inventory_changed.emit()
 	var healed := _healed_by_dose(actions)
 	if actions.size() == 1 and healed > 0.0:
@@ -485,7 +525,7 @@ static func _describe_consumption(actions: Dictionary) -> String:
 	var messages := PackedStringArray()
 	var healed := _healed_by_dose(actions)
 	if healed > 0.0:
-		messages.append("恢复 +%.2f kg" % healed)
+		messages.append("将持续恢复 %.2f kg" % healed)
 	var lost := minf(0.0, float(actions.get("heal", 0.0))) + minf(0.0, float(actions.get("heal_fraction", 0.0)))
 	for id in ["impact", Resolver.DAMAGE_STRENGTH]:
 		lost -= float(actions.get(id, 0.0))

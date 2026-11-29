@@ -38,6 +38,8 @@ var inventory: Inventory
 var camera_rig: CameraRig
 var nav_agent: NavigationAgent3D
 
+const HeldItem := preload("res://scripts/visual/held_item.gd")
+var _held_item: HeldItem
 var _visual_root: Node3D
 var _body_mesh: MeshInstance3D
 var _body_material: ShaderMaterial
@@ -80,6 +82,7 @@ var _last_anim_step: int = -1
 var _anim_force_snap: bool = true
 var _attack_anim_active: bool = false
 var _attack_anim_time: float = 0.0
+var _casting_wand: bool = false
 var _visual_ground_y_offset: float = 0.0
 var _move_marker_breath_time: float = 0.0
 
@@ -113,6 +116,10 @@ func _ready() -> void:
 		_build_slime_visuals()
 		_build_charge_arrow()
 		_build_nav_agent()
+	_held_item = HeldItem.new()
+	_held_item.attach(_body_mesh)
+	add_child(_held_item)
+	_refresh_held_item()
 	_ensure_path_dots()
 	_configure_move_marker_visuals()
 	_configure_charge_arrow_visuals()
@@ -273,6 +280,8 @@ func _get_visual_ground_y_offset_at(wx: float, wz: float) -> float:
 	return 0.0
 
 func setup(p_stats: SlimeStats, p_inv: Inventory, p_cam: CameraRig) -> void:
+	if inventory != null and inventory.main_hand_changed.is_connected(_refresh_held_item):
+		inventory.main_hand_changed.disconnect(_refresh_held_item)
 	slime_stats = p_stats
 	inventory = p_inv
 	camera_rig = p_cam
@@ -280,8 +289,22 @@ func setup(p_stats: SlimeStats, p_inv: Inventory, p_cam: CameraRig) -> void:
 		slime_stats.mass_changed.connect(_on_mass_changed)
 	if inventory != null and not inventory.inventory_changed.is_connected(_update_water_density):
 		inventory.inventory_changed.connect(_update_water_density)
+	if inventory != null:
+		inventory.main_hand_changed.connect(_refresh_held_item)
+	_refresh_held_item()
 	_update_water_density()
 	_apply_size_from_mass()
+
+func animate_wand_cast(direction: Vector3) -> void:
+	_casting_wand = true
+	if _visual_root != null and Vector2(direction.x, direction.z).length_squared() > 0.0001:
+		_visual_root.rotation.y = atan2(direction.x, direction.z)
+	play_attack_anim()
+
+func _refresh_held_item(_item: ItemInstance = null) -> void:
+	if is_instance_valid(_held_item) and _held_item.is_inside_tree():
+		var item := inventory.main_hand_item if inventory != null else null
+		_held_item.show_item(item.item_id if item != null else "")
 
 func get_body_height() -> float:
 	var body_scale := slime_stats.get_size_scale() if slime_stats != null else 1.0
@@ -338,6 +361,7 @@ func reset_position(pos: Vector3 = Vector3(0, 0.15, 0.8)) -> void:
 	_visual_ground_y_offset = 0.0
 	_move_marker_breath_time = 0.0
 	_attack_anim_active = false
+	_casting_wand = false
 	_attack_anim_time = 0.0
 	_jelly_squash = 0.0
 	_anim_force_snap = true
@@ -666,6 +690,9 @@ func handle_space_released() -> void:
 	_begin_airborne(Vector3(_aim_dir.x * h_speed, v_speed, _aim_dir.z * h_speed))
 	jumped.emit(q)
 
+func launch_from_explosion(impulse: Vector3) -> void:
+	launch_from_trap(impulse)
+
 func launch_from_trap(launch_velocity: Vector3) -> void:
 	if (slime_stats != null and slime_stats.is_dead) or launch_velocity.y <= 0.0:
 		return
@@ -691,7 +718,16 @@ func _update_aim_from_world_pos(aim_world_pos: Vector3) -> void:
 	if d.length() > 0.05:
 		_aim_dir = d.normalized()
 
+var _flame_interval := 0.0
+
 func _process(delta: float) -> void:
+	_flame_interval = maxf(0.0, _flame_interval - delta)
+	if _flame_interval <= 0.0 and slime_stats != null and not slime_stats.is_dead:
+		var burning := slime_stats.effects.get_strength("burning")
+		if burning > 0.0:
+			var height := get_body_height()
+			get_tree().call_group("world_particles", "actor_flames", global_position + Vector3.UP * height * 0.65, height * 0.42, burning)
+			_flame_interval = 0.075
 	if _move_marker != null and _move_marker.visible:
 		_move_marker_breath_time += delta
 		var wave := sin(_move_marker_breath_time * 4.2)
@@ -752,11 +788,7 @@ func _physics_process(delta: float) -> void:
 
 	_paddle_over_bank_lip()
 	var hvel := Vector2(velocity.x, velocity.z)
-	if _visual_root != null:
-		if state == MoveState.CHARGING:
-			_visual_root.rotation.y = atan2(_aim_dir.x, _aim_dir.z)
-		elif hvel.length() > 0.15:
-			_visual_root.rotation.y = atan2(velocity.x, velocity.z)
+	_update_movement_facing()
 
 	move_and_slide()
 	if state == MoveState.MOVING and get_slide_collision_count() > 0:
@@ -806,7 +838,7 @@ func _push_cargo(walk_velocity: Vector3, delta: float) -> void:
 	for i in get_slide_collision_count():
 		var contact := get_slide_collision(i)
 		var cargo := contact.get_collider() as PhysicalItem
-		if cargo == null or cargo.freeze or absf(contact.get_normal().y) > 0.65:
+		if cargo == null or cargo.is_claimed or absf(contact.get_normal().y) > 0.65:
 			continue
 		var normal := contact.get_normal()
 		var direction := Vector3(-normal.x, 0.0, -normal.z).normalized()
@@ -814,6 +846,10 @@ func _push_cargo(walk_velocity: Vector3, delta: float) -> void:
 		if closing_speed > 0.0:
 			var body_mass := slime_stats.mass if slime_stats != null else GameConfig.SLIME_INITIAL_MASS
 			var impulse := minf(cargo.mass * closing_speed, body_mass * CARGO_PUSH_RESPONSE * closing_speed * delta)
+			if cargo.freeze:
+				if cargo.network_item_id > 0 and not multiplayer.is_server():
+					get_tree().call_group("shared_items", "request_push", cargo, direction * impulse)
+				continue
 			cargo.apply_central_impulse(direction * impulse)
 			return
 
@@ -1188,6 +1224,17 @@ func _apply_size_from_mass() -> void:
 	if _visual_root != null:
 		_visual_root.scale = Vector3.ONE * sc
 
+func get_movement_facing_yaw() -> float:
+	if state == MoveState.CHARGING:
+		return atan2(_aim_dir.x, _aim_dir.z)
+	if Vector2(velocity.x, velocity.z).length_squared() > 0.15 * 0.15:
+		return atan2(velocity.x, velocity.z)
+	return _visual_root.rotation.y if _visual_root != null else 0.0
+
+func _update_movement_facing() -> void:
+	if _visual_root != null and not _casting_wand:
+		_visual_root.rotation.y = get_movement_facing_yaw()
+
 func _update_jelly_animation(delta: float) -> void:
 	if _visual_root == null:
 		return
@@ -1209,6 +1256,9 @@ func _step_posterized_animation(delta: float) -> void:
 		_attack_anim_time += maxf(delta, 0.0)
 		if _attack_anim_time >= ATTACK_ANIM_DURATION:
 			_attack_anim_active = false
+			if _casting_wand:
+				_casting_wand = false
+				_update_movement_facing()
 			_attack_anim_time = 0.0
 			_anim_force_snap = true
 
@@ -1234,23 +1284,9 @@ func _apply_posterized_pose(q_time: float) -> void:
 	var horiz_speed := Vector2(velocity.x, velocity.z).length()
 
 	if _attack_anim_active:
-		var p := clampf(_attack_anim_time / ATTACK_ANIM_DURATION, 0.0, 1.0)
-		if p < 0.35:
-			var t := p / 0.35
-			local_offset.z = lerpf(0.18, 0.36, t)
-			sy = lerpf(1.16, 0.80, t)
-			sxz = lerpf(0.90, 1.18, t)
-			tilt_x = lerpf(0.18, 0.26, t)
-			eye_squint_y = 0.78
-		else:
-			var t := (p - 0.35) / 0.65
-			var rebound := sin(t * PI) * 0.14
-			local_offset.z = lerpf(0.36, 0.0, t)
-			sy = lerpf(0.80, 1.0, t) + rebound
-			sxz = lerpf(1.18, 1.0, t) - rebound * 0.55
-			tilt_x = lerpf(0.26, 0.0, t)
-			eye_squint_y = lerpf(0.82, 1.0, t)
-	elif state == MoveState.CHARGING:
+		apply_attack_pose(_body_mesh, _shadow_caster, _eye_l, _eye_r, _attack_anim_time)
+		return
+	if state == MoveState.CHARGING:
 		var q := clampf(_charge_time / GameConfig.JUMP_CHARGE_MAX, 0.0, 1.0)
 		var wobble := sin(q_time * 14.0) * 0.03 * q
 		sy = 1.0 - q * 0.34 + wobble
@@ -1269,13 +1305,8 @@ func _apply_posterized_pose(q_time: float) -> void:
 		tilt_z = 0.052 * cos(q_time * 2.4)
 		tilt_x = 0.03 * wave + 0.028 * horiz_speed
 	elif state == MoveState.MOVING or horiz_speed >= 0.08:
-		var w := sin(_walk_bob)
-		var hop := maxf(0.0, w)
-		sy = 1.0 + w * 0.10 - _jelly_squash
-		sxz = 1.0 - w * 0.055 + _jelly_squash * 0.55
-		local_offset.y = hop * 0.055
-		tilt_x = 0.09 + hop * 0.05
-		tilt_z = cos(_walk_bob * 0.5) * 0.055
+		apply_walk_pose(_body_mesh, _shadow_caster, _eye_l, _eye_r, _walk_bob, _jelly_squash)
+		return
 	else:
 		# Idle breathing: volume-preserving bun pulse with flat bottom flush at y = 0.0
 		var breath := sin(q_time * idle_breath_speed)
@@ -1287,27 +1318,61 @@ func _apply_posterized_pose(q_time: float) -> void:
 	sy = clampf(sy, 0.55, 1.45)
 	sxz = clampf(sxz, 0.65, 1.45)
 
-	var body_scale := Vector3(sxz, sy, sxz)
-	var body_rot := Vector3(tilt_x, 0.0, tilt_z)
-	_body_mesh.scale = body_scale
-	_body_mesh.position = local_offset
-	_body_mesh.rotation = body_rot
+	apply_slime_pose(_body_mesh, _shadow_caster, _eye_l, _eye_r, Vector3(sxz, sy, sxz), Vector3(tilt_x, 0.0, tilt_z), local_offset, eye_squint_y)
 
-	if _shadow_caster != null:
-		_shadow_caster.scale = body_scale
-		_shadow_caster.position = local_offset
-		_shadow_caster.rotation = body_rot
+static func apply_attack_pose(body: Node3D, shadow: Node3D, left_eye: Node3D, right_eye: Node3D, elapsed: float) -> void:
+	var sy: float
+	var sxz: float
+	var tilt_x: float
+	var local_offset := Vector3.ZERO
+	var eye_squint_y: float
+	var p := clampf(elapsed / ATTACK_ANIM_DURATION, 0.0, 1.0)
+	if p < 0.35:
+		var t := p / 0.35
+		local_offset.z = lerpf(0.18, 0.36, t)
+		sy = lerpf(1.16, 0.80, t)
+		sxz = lerpf(0.90, 1.18, t)
+		tilt_x = lerpf(0.18, 0.26, t)
+		eye_squint_y = 0.78
+	else:
+		var t := (p - 0.35) / 0.65
+		var rebound := sin(t * PI) * 0.14
+		local_offset.z = lerpf(0.36, 0.0, t)
+		sy = lerpf(0.80, 1.0, t) + rebound
+		sxz = lerpf(1.18, 1.0, t) - rebound * 0.55
+		tilt_x = lerpf(0.26, 0.0, t)
+		eye_squint_y = lerpf(0.82, 1.0, t)
+
+	apply_slime_pose(body, shadow, left_eye, right_eye, Vector3(sxz, sy, sxz), Vector3(tilt_x, 0.0, 0.0), local_offset, eye_squint_y)
+
+static func apply_walk_pose(body: Node3D, shadow: Node3D, left_eye: Node3D, right_eye: Node3D, phase: float, squash: float = 0.0) -> void:
+	var wave := sin(phase)
+	var hop := maxf(0.0, wave)
+	var height := clampf(1.0 + wave * 0.10 - squash, 0.55, 1.45)
+	var width := clampf(1.0 - wave * 0.055 + squash * 0.55, 0.65, 1.45)
+	var tilt := Vector3(0.09 + hop * 0.05, 0.0, cos(phase * 0.5) * 0.055)
+	apply_slime_pose(body, shadow, left_eye, right_eye, Vector3(width, height, width), tilt, Vector3.UP * hop * 0.055, 1.0)
+
+static func apply_slime_pose(body: Node3D, shadow: Node3D, left_eye: Node3D, right_eye: Node3D, body_scale: Vector3, body_rot: Vector3, local_offset: Vector3, eye_squint_y: float) -> void:
+	body.scale = body_scale
+	body.position = local_offset
+	body.rotation = body_rot
+
+	if shadow != null:
+		shadow.scale = body_scale
+		shadow.position = local_offset
+		shadow.rotation = body_rot
 
 	var eye_sy := clampf(eye_squint_y, 0.65, 1.15)
-	if _eye_l != null:
-		_eye_l.position = local_offset + Vector3(EYE_L_BASE_POS.x * sxz, EYE_L_BASE_POS.y * sy, EYE_L_BASE_POS.z * sxz)
-		_eye_l.scale = Vector3(1.0, eye_sy, 1.0)
-	if _eye_r != null:
-		_eye_r.position = local_offset + Vector3(EYE_R_BASE_POS.x * sxz, EYE_R_BASE_POS.y * sy, EYE_R_BASE_POS.z * sxz)
-		_eye_r.scale = Vector3(1.0, eye_sy, 1.0)
+	if left_eye != null:
+		left_eye.position = local_offset + Vector3(EYE_L_BASE_POS.x * body_scale.x, EYE_L_BASE_POS.y * body_scale.y, EYE_L_BASE_POS.z * body_scale.x)
+		left_eye.scale = Vector3(1.0, eye_sy, 1.0)
+	if right_eye != null:
+		right_eye.position = local_offset + Vector3(EYE_R_BASE_POS.x * body_scale.x, EYE_R_BASE_POS.y * body_scale.y, EYE_R_BASE_POS.z * body_scale.x)
+		right_eye.scale = Vector3(1.0, eye_sy, 1.0)
 
 func play_attack_anim(target_world_pos: Vector3 = Vector3.ZERO) -> void:
-	if target_world_pos != Vector3.ZERO:
+	if not _casting_wand and target_world_pos != Vector3.ZERO:
 		var dir := target_world_pos - global_position
 		dir.y = 0.0
 		if dir.length() > 0.01:

@@ -264,7 +264,7 @@ void fragment() {
 		}
 	}
 
-	ALBEDO = clamp(base_col, vec3(0.0), vec3(1.0));
+	ALBEDO = clamp(base_col * COLOR.rgb, vec3(0.0), vec3(1.0));
 	ALPHA = mask_sample.a;
 	ALPHA_SCISSOR_THRESHOLD = alpha_scissor;
 	EMISSION = emit_col;

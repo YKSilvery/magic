@@ -1,0 +1,610 @@
+extends Node
+
+const MIXTURE := preload("res://scripts/data/mixture.gd")
+const UPDATE_SECONDS := 0.12
+const INTEREST_ENTER_RADIUS := 48.0
+const INTEREST_EXIT_RADIUS := 56.0
+const INTEREST_CELL_SIZE := 24.0
+const POSITION_CHANGE_SQUARED := 0.0004
+const DURABILITY_CHANGE := 0.05
+const CHEST_FLOAT := preload("res://scripts/world/chest_loot_float.gd")
+
+var _sequence := 0
+var _items := {}
+var _sent_states := {}
+var _pending_frames: Array[Dictionary] = []
+var _claims := {}
+var _brewing_users := {}
+var _brewing_requests := {}
+var _brewing_request_id := 0
+var _refinement_requests := {}
+var _last_refinement_request := {}
+var _pickup_pending := {}
+var _early_drops: Array[WeakRef] = []
+var _elapsed := 0.0
+var _push_elapsed := 0.0
+var _pending_pushes := {}
+var _network_open := false
+var _was_server := false
+var _replicated_key := ""
+
+func _ready() -> void:
+	add_to_group("shared_items")
+
+func is_online() -> bool:
+	return get_parent().active() and get_parent().game != null
+
+func _process(delta: float) -> void:
+	if not is_online():
+		if _network_open:
+			_clear_network()
+		_network_open = false
+		return
+	_network_open = true
+	_was_server = multiplayer.is_server()
+	var game = get_parent().game
+	if game.is_generating_world or _world_key().is_empty():
+		return
+	_elapsed += delta
+	if multiplayer.is_server():
+		if _elapsed >= UPDATE_SECONDS:
+			_elapsed = 0.0
+			_update_host()
+	else:
+		_flush_replica_frames()
+		_push_elapsed += delta
+		if _push_elapsed >= UPDATE_SECONDS:
+			_push_elapsed = 0.0
+			for id in _pending_pushes:
+				_push_item.rpc_id(1, _world_key(), int(id), _pending_pushes[id])
+			_pending_pushes.clear()
+		if not _early_drops.is_empty():
+			var drops := _early_drops.duplicate()
+			_early_drops.clear()
+			for reference: WeakRef in drops:
+				_submit_drop(reference.get_ref())
+
+func _clear_network() -> void:
+	for id in _refinement_requests.keys():
+		_refinement_result(id, false)
+	_last_refinement_request.clear()
+	for id in _items:
+		var body := _body(int(id))
+		if body != null:
+			if _was_server:
+				body.network_item_id = 0
+				body.loot_owner_peer = 0
+				body.is_claimed = false
+			else:
+				body.queue_free()
+	_items.clear()
+	_sent_states.clear()
+	_claims.clear()
+	_brewing_users.clear()
+	_brewing_requests.clear()
+	_pickup_pending.clear()
+	_pending_pushes.clear()
+	_pending_frames.clear()
+	_early_drops.clear()
+	_replicated_key = ""
+
+func _update_host() -> void:
+	var session := get_parent()
+	var key := _world_key()
+	var connected := multiplayer.get_peers()
+	for peer in _last_refinement_request.keys():
+		if peer not in connected:
+			_last_refinement_request.erase(peer)
+	for peer in _sent_states.keys():
+		if not session.ready_peers.has(peer):
+			_sent_states.erase(peer)
+	for id in _claims.keys():
+		if not session.ready_peers.has(_claims[id]):
+			_claims.erase(id)
+			var drop := _body(id)
+			if is_instance_valid(drop):
+				drop.is_claimed = false
+	for id in _items.keys():
+		var existing := _body(id)
+		if not is_instance_valid(existing) or existing.is_queued_for_deletion():
+			_items.erase(id)
+			_claims.erase(id)
+			_brewing_users.erase(id)
+
+	var interest := _index_ground_items()
+	var encoded := {}
+	for peer in session.ready_peers:
+		if not connected.has(int(peer)):
+			continue
+		var avatar := _actor(int(peer))
+		if avatar == null:
+			continue
+		var cache: Dictionary = _sent_states.get(peer, {})
+		var full: bool = cache.get("key") != key
+		var prior: Dictionary = cache.get("items", {}) if not full else {}
+		var delta := _items_delta(interest, avatar.global_position, prior, encoded)
+		if full or not delta.changes.is_empty() or not delta.removed.is_empty():
+			_receive_items.rpc_id(int(peer), key, full, delta.changes, delta.removed)
+		_sent_states[peer] = {"key": key, "items": delta.visible}
+
+func _index_ground_items() -> Dictionary:
+	var session := get_parent()
+	var tracker: CargoTracker = session.game.cargo_tracker
+	var cells := {}
+	var cargo := {}
+	for node in get_tree().get_nodes_in_group("physical_items"):
+		var body := node as PhysicalItem
+		if body == null or body.is_queued_for_deletion() or (body.is_claimed and not _claims.has(body.network_item_id)):
+			continue
+		if body.network_item_id == 0:
+			_register_host_item(body)
+		if body.loot_owner_peer > 1 and not session.ready_peers.has(body.loot_owner_peer):
+			body.loot_owner_peer = 0
+		var offset := body.global_position - tracker.ship_center
+		if absf(offset.x) < GameConfig.SHIP_HALF_W and absf(offset.z) < GameConfig.SHIP_HALF_D \
+				and tracker.is_aabb_fully_inside(body.get_world_aabb()):
+			cargo[body.network_item_id] = body
+			continue
+		var cell := _interest_cell(Vector2(body.global_position.x, body.global_position.z))
+		if not cells.has(cell):
+			cells[cell] = []
+		cells[cell].append(body)
+	return {"cells": cells, "cargo": cargo}
+
+func _interest_cell(pos: Vector2) -> Vector2i:
+	return Vector2i((pos / INTEREST_CELL_SIZE).floor())
+
+func _items_delta(interest: Dictionary, at: Vector3, prior: Dictionary, encoded: Dictionary) -> Dictionary:
+	var center := Vector2(at.x, at.z)
+	var margin := Vector2.ONE * INTEREST_EXIT_RADIUS
+	var first := _interest_cell(center - margin)
+	var last := _interest_cell(center + margin)
+	var nearby: Dictionary = interest.cargo.duplicate()
+	for x in range(first.x, last.x + 1):
+		for z in range(first.y, last.y + 1):
+			for body: PhysicalItem in interest.cells.get(Vector2i(x, z), []):
+				var id := body.network_item_id
+				var radius := INTEREST_EXIT_RADIUS if prior.has(id) else INTEREST_ENTER_RADIUS
+				var pos := Vector2(body.global_position.x, body.global_position.z)
+				if pos.distance_squared_to(center) <= radius * radius:
+					nearby[id] = body
+	var visible := {}
+	var changes := {}
+	var removed: Array[int] = []
+	for id in nearby:
+		var body: PhysicalItem = nearby[id]
+		var previous: Dictionary = prior.get(id, {})
+		if _matches_last_sent(body, previous):
+			visible[id] = previous
+			continue
+		if not encoded.has(id):
+			encoded[id] = _encode(body)
+		visible[id] = encoded[id]
+		changes[id] = encoded[id]
+	for id in prior:
+		if not nearby.has(id):
+			removed.append(int(id))
+	return {"visible": visible, "changes": changes, "removed": removed}
+
+func _matches_last_sent(body: PhysicalItem, previous: Dictionary) -> bool:
+	if previous.is_empty() or previous.count != body.count or previous.owner != body.loot_owner_peer:
+		return false
+	if previous.cargo != (body.get_parent() == get_parent().game.persistent_cargo):
+		return false
+	if absf(float(previous.dur) - body.durability) > DURABILITY_CHANGE or (body.durability == 100.0 and previous.dur != 100.0):
+		return false
+	var last_transform: Transform3D = previous.transform
+	var transform := body.global_transform
+	return last_transform.origin.distance_squared_to(transform.origin) < POSITION_CHANGE_SQUARED \
+			and last_transform.basis.is_equal_approx(transform.basis) \
+			and float(previous.get("brew_wear", 0.0)) == body.brewing_wear_applied \
+			and previous.contents == body.contents and previous.states == body.states \
+			and previous.surface == body.surface_channels
+
+func _register_host_item(body: PhysicalItem) -> void:
+	_sequence += 1
+	body.network_item_id = _sequence
+	_items[_sequence] = weakref(body)
+
+func _body(id: int) -> PhysicalItem:
+	var reference: WeakRef = _items.get(id)
+	return reference.get_ref() if reference != null else null
+
+func _encode(body: PhysicalItem) -> Dictionary:
+	return {"item": body.item_id, "count": body.count, "dur": body.durability,
+		"brew_wear": body.brewing_wear_applied,
+		"contents": body.contents.duplicate(true), "states": body.states.duplicate(true),
+		"surface": body.surface_channels.duplicate(true), "transform": body.global_transform,
+		"cargo": body.get_parent() == get_parent().game.persistent_cargo, "owner": body.loot_owner_peer}
+
+@rpc("authority", "call_remote", "reliable")
+func _receive_items(key: String, full: bool, changes: Dictionary, removed: Array[int]) -> void:
+	_pending_frames.append({"key": key, "full": full, "changes": changes, "removed": removed})
+
+func _flush_replica_frames() -> void:
+	var key := _world_key()
+	for frame in _pending_frames.duplicate():
+		if frame.key != key:
+			continue
+		var changes: Dictionary = frame.changes
+		if not _replicated_key.is_empty() and _replicated_key != key:
+			_discard_frames_for(_replicated_key)
+		_replicated_key = key
+		if bool(frame.full):
+			for id in _items.keys():
+				if not changes.has(id):
+					_remove_replica(int(id))
+		for id in frame.removed:
+			_remove_replica(id)
+		for id in changes:
+			_apply_replica(int(id), changes[id])
+		_pending_frames.erase(frame)
+
+func _discard_frames_for(key: String) -> void:
+	for frame in _pending_frames.duplicate():
+		if frame.key == key:
+			_pending_frames.erase(frame)
+
+func _remove_replica(id: int) -> void:
+	var body := _body(id)
+	_items.erase(id)
+	if is_instance_valid(body):
+		body.is_claimed = true
+		body.queue_free()
+
+func _apply_replica(id: int, data: Dictionary) -> void:
+	var game = get_parent().game
+	var parent: Node3D = game.persistent_cargo if data.cargo else game.world_controller.get_world_items_parent()
+	if not is_instance_valid(parent):
+		return
+	var body := _body(id)
+	if not is_instance_valid(body) or body.is_queued_for_deletion():
+		body = PhysicalItem.new()
+		body.network_item_id = id
+		parent.add_child(body)
+		body.setup_from_instance(_decode(data))
+		body.freeze = true
+		_items[id] = weakref(body)
+		if int(data.owner) > 0:
+			body.add_child(CHEST_FLOAT.new())
+	else:
+		if body.get_parent() != parent:
+			body.reparent(parent, true)
+		var mass_changed: bool = body.contents != data.contents or body.surface_channels != data.surface
+		body.contents = data.contents.duplicate(true)
+		body.surface_channels = data.surface.duplicate(true)
+		if body.count != int(data.count):
+			body.update_count(int(data.count))
+		elif mass_changed:
+			body.refresh_mass_and_buoyancy()
+		body.durability = float(data.dur)
+		body.states = data.states.duplicate(true)
+		body._sync_state_group()
+		body._update_hp_bar_visual()
+	body.brewing_wear_applied = float(data.get("brew_wear", 0.0))
+	body.freeze = true
+	body.loot_owner_peer = int(data.owner)
+	body.global_transform = data.transform
+
+func _decode(data: Dictionary) -> ItemInstance:
+	return ItemInstance.new(data.item, int(data.count), float(data.dur), data.contents, data.states, data.surface)
+
+func register_local_drop(body: PhysicalItem) -> void:
+	if not is_online() or multiplayer.is_server():
+		return
+	body.freeze = true
+	_early_drops.append(weakref(body))
+
+func _submit_drop(body: PhysicalItem) -> void:
+	if not is_instance_valid(body) or body.is_queued_for_deletion():
+		return
+	_spawn_drop.rpc_id(1, _world_key(), _encode(body), body.linear_velocity, body.angular_velocity)
+	body.is_claimed = true
+	body.queue_free()
+
+@rpc("any_peer", "call_remote", "reliable")
+func _spawn_drop(key: String, data: Dictionary, velocity: Vector3, spin: Vector3) -> void:
+	var peer := multiplayer.get_remote_sender_id()
+	if not _accept(peer, key) or not velocity.is_finite() or not spin.is_finite():
+		return
+	var definition := ItemDatabase.get_item(String(data.get("item", "")))
+	var xf: Variant = data.get("transform")
+	if definition == null or definition.requires_container or not xf is Transform3D:
+		return
+	if not xf.is_finite() or absf(xf.basis.determinant()) < 0.00001 or xf.origin.distance_to(_actor(peer).global_position) > 14.0:
+		return
+	var amount: Variant = data.get("count")
+	var durability: Variant = data.get("dur")
+	if not amount is int or amount <= 0 or amount > definition.max_stack:
+		return
+	if not durability is float or not is_finite(durability) or durability <= 0.0 or durability > 100.0:
+		return
+	for field in ["contents", "states", "surface"]:
+		if not data.get(field) is Dictionary:
+			return
+	if not _valid_drop_contents(ItemInstance.new(definition.id, amount), data):
+		return
+	var instance := _decode(data)
+	xf = Transform3D(xf.basis.orthonormalized(), xf.origin)
+	var body := PhysicalItem.new()
+	var parent: Node3D = get_parent().game.world_controller.get_world_items_parent()
+	parent.add_child(body)
+	body.setup_from_instance(instance)
+	body.global_transform = xf
+	body.linear_velocity = velocity.limit_length(14.0)
+	body.angular_velocity = spin.limit_length(12.0)
+	_register_host_item(body)
+
+func _valid_drop_contents(instance: ItemInstance, data: Dictionary) -> bool:
+	if not _valid_mixture(data.contents, instance.get_channel_capacity()):
+		return false
+	for channel in data.surface:
+		if not channel is String or channel == "contents":
+			return false
+		var parts: Variant = data.surface[channel]
+		if not parts is Dictionary or not _valid_mixture(parts, instance.get_channel_capacity(channel)):
+			return false
+	for id in data.states:
+		if not id is String or not data.states[id] is Dictionary:
+			return false
+		var state: Dictionary = data.states[id]
+		var remaining: Variant = state.get("remaining", 0.0)
+		var strength: Variant = state.get("strength", 1.0)
+		if not _finite_number(remaining) or not _finite_number(strength):
+			return false
+		var multipliers: Variant = state.get("action_multipliers", {})
+		if not multipliers is Dictionary:
+			return false
+		for action in multipliers:
+			if not action is String or not _finite_number(multipliers[action]):
+				return false
+	return true
+
+func _valid_mixture(parts: Dictionary, capacity: float) -> bool:
+	for id in parts:
+		var amount: Variant = parts[id]
+		if not id is String or ItemDatabase.get_item(id) == null or not _finite_number(amount) or float(amount) <= 0.0:
+			return false
+	return MIXTURE.fits(MIXTURE.total(parts), capacity)
+
+func _finite_number(value: Variant) -> bool:
+	return (value is int or value is float) and is_finite(float(value))
+
+func request_pickup(body: PhysicalItem) -> bool:
+	if not is_online():
+		return false
+	var id := body.network_item_id
+	if multiplayer.is_server() and id == 0:
+		_register_host_item(body)
+		id = body.network_item_id
+	if id <= 0 or _pickup_pending.has(id):
+		return true
+	if multiplayer.is_server():
+		_grant_pickup(id, 1)
+	else:
+		_pickup_pending[id] = true
+		_pickup_item.rpc_id(1, _world_key(), id)
+	return true
+
+@rpc("any_peer", "call_remote", "reliable")
+func _pickup_item(key: String, id: int) -> void:
+	var peer := multiplayer.get_remote_sender_id()
+	if not _accept(peer, key) or not _grant_pickup(id, peer):
+		_receive_pickup.rpc_id(peer, id, {})
+
+func _grant_pickup(id: int, peer: int) -> bool:
+	var body := _body(id)
+	var actor := _actor(peer)
+	if not is_instance_valid(body) or body.is_claimed or not is_instance_valid(actor):
+		return false
+	if actor.global_position.distance_to(body.global_position) > 3.0:
+		return false
+	if body.loot_owner_peer != 0 and body.loot_owner_peer != peer:
+		if peer == 1:
+			get_parent().game.hud.show_toast("这是开启宝箱的队友的战利品。")
+		return false
+	var def := body.get_def()
+	if def == null or not def.can_pick_up:
+		return false
+	body.is_claimed = true
+	_claims[id] = peer
+	if peer == 1:
+		_finish_pickup(id, peer, _store_pickup(_encode(body)))
+	else:
+		_receive_pickup.rpc_id(peer, id, _encode(body))
+	return true
+
+@rpc("authority", "call_remote", "reliable")
+func _receive_pickup(id: int, data: Dictionary) -> void:
+	if not _pickup_pending.erase(id):
+		return
+	if data.is_empty():
+		get_parent().game.hud.show_toast("该物品当前无法领取。")
+		return
+	var taken := _store_pickup(data)
+	_pickup_done.rpc_id(1, id, taken)
+
+func _store_pickup(data: Dictionary) -> int:
+	var inventory: Inventory = get_parent().game.inventory
+	var item := _decode(data)
+	var def := item.get_def()
+	var taken := 0
+	if item.has_instance_data() or def.is_container or def.is_mortar_tool or def.max_stack <= 1:
+		if inventory.add_instance(item):
+			taken = item.count
+	else:
+		taken = inventory.add_item(item.item_id, item.count, item.durability)
+	get_parent().game.hud.show_toast("吸收了 %s ×%d" % [def.display_name, taken] if taken > 0 else "负重不足，物品仍留在地面。")
+	return taken
+
+@rpc("any_peer", "call_remote", "reliable")
+func _pickup_done(id: int, taken: int) -> void:
+	if multiplayer.is_server():
+		_finish_pickup(id, multiplayer.get_remote_sender_id(), taken)
+
+func _finish_pickup(id: int, peer: int, taken: int) -> void:
+	if int(_claims.get(id, -1)) != peer:
+		return
+	_claims.erase(id)
+	var body := _body(id)
+	if not is_instance_valid(body):
+		return
+	body.update_count(body.count - clampi(taken, 0, body.count))
+	body.is_claimed = body.count <= 0
+
+func request_push(body: PhysicalItem, impulse: Vector3) -> void:
+	if is_online() and not multiplayer.is_server():
+		var id := body.network_item_id
+		_pending_pushes[id] = Vector3(_pending_pushes.get(id, Vector3.ZERO)) + impulse
+
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func _push_item(key: String, id: int, impulse: Vector3) -> void:
+	var peer := multiplayer.get_remote_sender_id()
+	if not _accept(peer, key) or not impulse.is_finite():
+		return
+	var body := _body(id)
+	if is_instance_valid(body) and not body.is_claimed and not body.freeze and body.global_position.distance_to(_actor(peer).global_position) <= 2.7:
+		var flat := Vector3(impulse.x, 0.0, impulse.z)
+		body.apply_central_impulse(flat.limit_length(body.mass * 1.8))
+
+func open_brewing_station(body: PhysicalItem, callback: Callable) -> void:
+	if multiplayer.is_server():
+		if body.network_item_id <= 0:
+			_register_host_item(body)
+		_grant_brewing_station(1, body, callback)
+		return
+	_brewing_request_id += 1
+	_brewing_requests[_brewing_request_id] = callback
+	_open_brewing_station.rpc_id(1, _world_key(), body.network_item_id, _brewing_request_id)
+
+func _grant_brewing_station(peer: int, body: PhysicalItem, reply: Callable) -> void:
+	if not is_instance_valid(body) or body.is_claimed or not body.get_def().is_brewing_station:
+		reply.call({}, 0.0, 0.0)
+		return
+	var id := body.network_item_id
+	var lease: Dictionary = _brewing_users.get(id, {})
+	if not lease.is_empty() and lease.key == _world_key() and (lease.peer == 1 or lease.peer in multiplayer.get_peers()):
+		reply.call({}, 0.0, 0.0)
+		return
+	_brewing_users[id] = {"peer": peer, "key": _world_key()}
+	reply.call(body.contents.duplicate(true), body.durability, body.brewing_wear_applied)
+
+@rpc("any_peer", "call_remote", "reliable")
+func _open_brewing_station(key: String, id: int, request_id: int) -> void:
+	var peer := multiplayer.get_remote_sender_id()
+	var body := _body(id)
+	if not _accept(peer, key) or not is_instance_valid(body) or body.global_position.distance_to(_actor(peer).global_position) > 5.0:
+		_brewing_station_opened.rpc_id(peer, request_id, {}, 0.0, 0.0)
+		return
+	_grant_brewing_station(peer, body, func(contents: Dictionary, durability: float, applied_wear: float):
+		_brewing_station_opened.rpc_id(peer, request_id, contents, durability, applied_wear))
+
+@rpc("authority", "call_remote", "reliable")
+func _brewing_station_opened(request_id: int, contents: Dictionary, durability: float, applied_wear: float) -> void:
+	var callback: Callable = _brewing_requests.get(request_id, Callable())
+	_brewing_requests.erase(request_id)
+	if callback.is_valid():
+		callback.call(contents, durability, applied_wear)
+
+func update_brewing_station(body: PhysicalItem, contents: Dictionary, wear: float) -> void:
+	if multiplayer.is_server():
+		_apply_brewing_update(1, body, contents, wear)
+	else:
+		_update_brewing_station.rpc_id(1, _world_key(), body.network_item_id, contents, wear)
+
+@rpc("any_peer", "call_remote", "reliable")
+func _update_brewing_station(key: String, id: int, contents: Dictionary, wear: float) -> void:
+	var peer := multiplayer.get_remote_sender_id()
+	if multiplayer.is_server() and _accept(peer, key):
+		_apply_brewing_update(peer, _body(id), contents, wear)
+
+func refine_at_station(body: PhysicalItem, previous: Dictionary, contents: Dictionary, callback: Callable) -> void:
+	if multiplayer.is_server():
+		callback.call(is_instance_valid(body) and body.contents == previous
+				and _apply_brewing_update(1, body, contents, BrewingMinigame.REFINEMENT_WEAR, true))
+		return
+	_brewing_request_id += 1
+	_refinement_requests[_brewing_request_id] = callback
+	_refine_at_station.rpc_id(1, _world_key(), body.network_item_id, _brewing_request_id, previous, contents)
+
+@rpc("any_peer", "call_remote", "reliable")
+func _refine_at_station(key: String, id: int, request_id: int, previous: Dictionary, contents: Dictionary) -> void:
+	if not multiplayer.is_server():
+		return
+	var peer := multiplayer.get_remote_sender_id()
+	var committed := false
+	if request_id > int(_last_refinement_request.get(peer, 0)):
+		_last_refinement_request[peer] = request_id
+		var body := _body(id)
+		if _accept(peer, key) and is_instance_valid(body) and body.global_position.distance_to(_actor(peer).global_position) <= 5.0:
+			if body.contents == previous:
+				committed = _apply_brewing_update(peer, body, contents, BrewingMinigame.REFINEMENT_WEAR, true)
+	_refinement_result.rpc_id(peer, request_id, committed)
+
+@rpc("authority", "call_remote", "reliable")
+func _refinement_result(request_id: int, committed: bool) -> void:
+	var callback: Callable = _refinement_requests.get(request_id, Callable())
+	_refinement_requests.erase(request_id)
+	if callback.is_valid():
+		callback.call(committed)
+
+func _apply_brewing_update(peer: int, body: PhysicalItem, contents: Dictionary, wear: float, refining: bool = false) -> bool:
+	if not is_instance_valid(body) or body.is_claimed or not body.get_def().is_brewing_station:
+		return false
+	if refining and body.durability < wear:
+		return false
+	var lease: Dictionary = _brewing_users.get(body.network_item_id, {})
+	if lease.get("peer") != peer or lease.get("key") != _world_key():
+		return false
+	if not is_finite(wear) or wear < 0.0 or wear > BrewingMinigame.REFINEMENT_WEAR:
+		return false
+	if not _valid_mixture(contents, body.to_item_instance().get_channel_capacity()):
+		return false
+	body.apply_brewing_update(contents, wear, refining)
+	return true
+
+func close_brewing_station(body: PhysicalItem) -> void:
+	if multiplayer.is_server():
+		_release_brewing_station(1, body.network_item_id)
+	else:
+		_close_brewing_station.rpc_id(1, body.network_item_id)
+
+@rpc("any_peer", "call_remote", "reliable")
+func _close_brewing_station(id: int) -> void:
+	if multiplayer.is_server():
+		_release_brewing_station(multiplayer.get_remote_sender_id(), id)
+
+func _release_brewing_station(peer: int, id: int) -> void:
+	if _brewing_users.has(id) and _brewing_users[id].peer == peer:
+		_brewing_users.erase(id)
+
+func request_station_wear(body: PhysicalItem) -> void:
+	if is_online() and not multiplayer.is_server():
+		_station_wear.rpc_id(1, _world_key(), body.network_item_id)
+
+@rpc("any_peer", "call_remote", "reliable")
+func _station_wear(key: String, id: int) -> void:
+	var peer := multiplayer.get_remote_sender_id()
+	if not _accept(peer, key):
+		return
+	var body := _body(id)
+	if is_instance_valid(body) and body.get_def().station_tier > 0 and body.global_position.distance_to(_actor(peer).global_position) <= 5.0:
+		body.consume_craft_durability(CraftingMinigame.WORKBENCH_CRAFT_WEAR)
+
+func _accept(peer: int, key: String) -> bool:
+	return multiplayer.is_server() and is_online() and get_parent().ready_peers.has(peer) \
+			and key == _world_key() and is_instance_valid(_actor(peer))
+
+func _actor(peer: int) -> Node3D:
+	if peer == 1:
+		return get_parent().game.player
+	for avatar in get_tree().get_nodes_in_group("network_players"):
+		if int(avatar.peer_id) == peer:
+			return avatar
+	return null
+
+func _world_key() -> String:
+	var wc: WorldController = get_parent().game.world_controller
+	if wc == null or wc.get_current_world_def() == null:
+		return ""
+	return "%s/%d" % [wc.get_current_world_id(), wc.get_world_seed()]

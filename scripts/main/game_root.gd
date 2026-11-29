@@ -95,6 +95,9 @@ func _ready() -> void:
 	add_child(vial_aim)
 	_wire_systems()
 	_connect_signals()
+	var coop := preload("res://scripts/net/coop_session.gd").new()
+	coop.name = "CoopSession"
+	add_child(coop)
 	if OS.is_debug_build():
 		_developer_console = load("res://scripts/ui/developer_console.gd").new()
 		_developer_console.set("game", self)
@@ -203,6 +206,7 @@ func _wire_systems() -> void:
 	)
 
 	player.setup(slime_stats, inventory, camera_rig)
+	inventory.dose_consumed.connect(_on_dose_consumed)
 	camera_rig.setup(player, persistent_base, cargo_tracker)
 	camera_rig.bind_display(world_viewport, world_display_material)
 	camera_rig.bind_sun_light(get_node_or_null("SunLight") as DirectionalLight3D)
@@ -233,7 +237,7 @@ func _connect_signals() -> void:
 	inventory.item_destroyed_by_durability.connect(func(iid: String, cnt: int):
 		var def := ItemDatabase.get_item(iid)
 		var nm := def.display_name if def != null else iid
-		hud.show_toast("体内 %s ×%d 因耐久归零损毁！" % [nm, cnt])
+		hud.show_toast("%s ×%d 因耐久归零损毁！" % [nm, cnt])
 	)
 	slime_stats.mass_changed.connect(_on_feedback_mass_changed)
 	slime_stats.direct_damage_taken.connect(func(amt: float, src: String):
@@ -244,7 +248,8 @@ func _connect_signals() -> void:
 		hud.show_toast("受到伤害 -%.1f kg（来源：%s）" % [amt, src])
 	)
 	slime_stats.died.connect(func():
-		clock.is_running = false
+		var session := get_node_or_null("CoopSession")
+		clock.is_running = session != null and session.active()
 		_close_all_modals()
 		audio_synth.play("hurt")
 	)
@@ -258,9 +263,11 @@ func _connect_signals() -> void:
 	)
 	hover_tooltip.repair_requested.connect(func(gate: PortalRuin):
 		if _can_offer_portal_repair(gate):
-			var message := gate.repair(player, inventory)
-			if not message.is_empty():
-				hud.show_toast(message)
+			var fixtures := get_tree().get_first_node_in_group("shared_fixtures")
+			if fixtures == null or not fixtures.request_repair(gate):
+				var message := gate.repair(player, inventory)
+				if not message.is_empty():
+					hud.show_toast(message)
 		hover_tooltip.hide_tooltip()
 	)
 	interaction_controller.status_message.connect(func(msg: String): hud.show_toast(msg))
@@ -269,6 +276,7 @@ func _connect_signals() -> void:
 	interaction_controller.fallen_tree_spawned.connect(_on_fallen_tree_spawned)
 	interaction_controller.fallen_log_attack_performed.connect(_on_fallen_log_attack_performed)
 	interaction_controller.open_crafting_requested.connect(_open_crafting_panel)
+	interaction_controller.open_brewing_requested.connect(_open_brewing_station)
 	interaction_controller.open_research_requested.connect(func(altar: Node3D):
 		_close_all_modals()
 		player.stop_movement()
@@ -340,6 +348,10 @@ func _connect_signals() -> void:
 
 func _start_new_run(_reuse_initial_world: bool = false, custom_seed: int = 0) -> void:
 	if is_generating_world:
+		return
+	var session := get_node_or_null("CoopSession")
+	if session != null and session.has_room():
+		hud.show_toast("请先离开联机房间，再开始新一局。")
 		return
 	_start_new_run_async(custom_seed)
 
@@ -639,8 +651,12 @@ func _unhandled_input(event: InputEvent) -> void:
 						_open_portable_mortar()
 					return
 				KEY_T:
-					if _can_aim_vial():
-						vial_aim.begin(inventory.get_main_hand_item())
+					var held := inventory.get_main_hand_item()
+					var definition := held.get_def() if held != null else null
+					if definition != null and definition.is_wand():
+						_cast_main_hand_wand()
+					elif _can_aim_vial():
+						vial_aim.begin(held)
 					return
 				KEY_R:
 					if not _has_any_panel_open() and not slime_stats.is_dead and not warp_controller.is_warping:
@@ -1070,6 +1086,13 @@ func _open_crafting_panel(station: PhysicalItem = null) -> void:
 	player.stop_movement()
 	crafting_ui.open_panel(station)
 
+func _open_brewing_station(station: PhysicalItem) -> void:
+	if is_generating_world or slime_stats.is_dead or warp_controller.is_warping:
+		return
+	_close_all_modals()
+	player.stop_movement()
+	brewing_ui.open_station_panel(station)
+
 func _open_portable_mortar() -> void:
 	if is_generating_world or slime_stats.is_dead:
 		return
@@ -1202,6 +1225,45 @@ func _on_inventory_drop_requested(stack_index: int, count: int) -> void:
 	interaction_controller.spawn_physical_item(inst, player.global_position)
 	audio_synth.play("drop")
 
+func _cast_main_hand_wand() -> void:
+	if inventory.is_wand_cooling_down() or _has_any_panel_open() or slime_stats.is_dead or warp_controller.is_warping:
+		return
+	var cursor := _vial_cursor()
+	var parent := world_controller.get_world_items_parent()
+	if cursor.x < 0.0 or parent == null:
+		return
+	var flight := preload("res://scripts/world/wand_bolt.gd")
+	var start := flight.cast_origin(player.global_position, world_controller.get_water_depth_at(player.global_position) > 0.0)
+	var aim := camera_rig.raycast_horizontal_plane(cursor, start.y)
+	var actor_hit := camera_rig.raycast_from_viewport_pos(cursor, 1 | 2 | 4 | 128)
+	if not actor_hit.is_empty() and actor_hit.collider != player and actor_hit.collider.has_method("apply_interaction"):
+		aim = actor_hit.position
+	var direction := start.direction_to(aim)
+	if direction.is_zero_approx():
+		return
+	var held := inventory.get_main_hand_item()
+	if held == null or held.get_def() == null or not held.get_def().is_wand():
+		return
+	var ancient := held.item_id == "ancient_wand"
+	var sample := inventory.take_wand_dose()
+	if sample.is_empty():
+		hud.show_toast("法杖尚未充能")
+		return
+	var visible_origin := map_normalized_to_subviewport_pos(Vector2.ZERO, camera_rig.current_overscan_px, camera_rig.subpixel_offset)
+	var visible := Rect2(visible_origin, Vector2(GameConfig.RENDER_WIDTH, GameConfig.RENDER_HEIGHT))
+	var bolt := flight.new()
+	parent.add_child(bolt)
+	player.animate_wand_cast(direction)
+	bolt.launch(player, sample, start, direction, flight.edge_distance(camera_rig.camera, visible, start, direction), ancient)
+
+func _on_dose_consumed(sample: Dictionary, vessel_radius: float) -> void:
+	var combustion := preload("res://scripts/interaction/combustion.gd")
+	var effects := InteractionResolver.dose_effects(sample, {})
+	var radius := vessel_radius if vessel_radius > 0.0 else ItemDatabase.get_item("glass_vial").shatter_radius
+	var area := combustion.profile(sample, radius, effects)
+	if area.explosive and player.is_inside_tree():
+		combustion.burst(player, player.global_position, effects, area, player)
+
 func _throw_main_hand_at(aim: Vector3) -> void:
 	var held := inventory.get_main_hand_item()
 	if held == null or held.get_def().shatter_radius > 0.0 or player.state == PlayerController.MoveState.CHARGING:
@@ -1264,6 +1326,9 @@ func _try_place_item(hit: Dictionary) -> void:
 	if not inventory.owns_instance(item) or slime_stats.is_dead or warp_controller.is_warping:
 		_pending_placement = null
 		return
+	var fixtures := get_tree().get_first_node_in_group("shared_fixtures")
+	if fixtures != null and fixtures.request_plant(hit, item):
+		return
 	if hit.is_empty() or collapse_controller.is_position_collapsed(hit.position) or not world_controller.place_fixture(item.get_def().placed_scene, hit, player.global_position):
 		hud.show_toast("请选择身旁一块空旷的草地或泥土。")
 		return
@@ -1295,7 +1360,7 @@ func _show_item_use(res: Dictionary) -> void:
 	elif eff == "research" or eff == "dose":
 		hud.show_toast(String(res.message))
 	elif eff == "heal":
-		hud.show_toast("食用成功！恢复 +%.1f kg 质量" % float(res.get("amount", 0.0)))
+		hud.show_toast("食用成功！将持续恢复 %.1f kg 质量" % float(res.get("amount", 0.0)))
 	elif eff == "buff":
 		var gained := float(res.effects.get("agility", 0.0))
 		if gained > 0.0:
