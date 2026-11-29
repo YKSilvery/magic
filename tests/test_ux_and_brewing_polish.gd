@@ -150,7 +150,7 @@ func _process(_delta: float) -> bool:
 
 	# 7. Locked recipe (mortar_potion_jump): ??? mode, produces "未知药液", normal buff on drink
 	RecipeUnlockManager.reset_defaults()
-	_assert(not RecipeUnlockManager.is_unlocked("mortar_potion_jump"), "mortar_potion_jump is locked by default")
+	RecipeUnlockManager.lock_recipe("mortar_potion_jump")
 	_assert(not RecipeUnlockManager.is_product_known("potion_jump"), "potion_jump is unknown while recipe is locked")
 	inv.reset()
 	inv.add_item("wood_bowl", 1, 100.0)
@@ -160,6 +160,11 @@ func _process(_delta: float) -> bool:
 	brew._on_grid_item_dropped_at({"item_id": "mat_moss", "stack_index": 1, "durability": 100.0}, drop_pt)
 	brew._on_grid_item_dropped_at({"item_id": "mat_moss", "stack_index": 1, "durability": 100.0}, drop_pt)
 	_assert(brew._mystery_mode and brew._active_recipe_is_locked, "Locked recipe switches left list to ??? mystery mode")
+	var symbols := preload("res://scripts/ui/pixel_icons.gd")
+	_assert(brew._product_icon.texture == symbols.get_symbol("mystery") and brew._product_icon.tooltip_text.contains("未知配方") and not brew._product_icon.tooltip_text.contains("轻跃"), "Unknown preview uses a neutral symbol and conceals the recipe in its tooltip")
+	_assert(brew._recipe_title_lbl.text.is_empty() and brew._start_btn.text.is_empty() and brew._start_btn.tooltip_text.contains("碗中已有原料"), "Unknown recipe and disabled grind action communicate without exposing persistent labels")
+	_assert(brew._container_opt.text.is_empty() and brew._container_opt.disabled and brew._container_opt.tooltip_text.contains("没有"), "Portable bowl excludes itself as a recipient and explains the empty chooser")
+	_assert(brew._stage_input.mouse_filter == Control.MOUSE_FILTER_STOP and brew._stage_input.tooltip_text.contains("向下敲击"), "Interactive pestle surface exposes native gesture instructions")
 	var jump_req := float(ItemDatabase.get_recipe("mortar_potion_jump")["work_required"])
 	brew._advance_grinding(jump_req / eff, true, 0.0)
 	_assert(bowl_stack.get_contents_summary().find("未知药液") >= 0, "Locked recipe output displays as '未知药液' in wood_bowl")
@@ -179,9 +184,9 @@ func _process(_delta: float) -> bool:
 	brew._stop_and_return_active_inputs(true)
 	_assert(inv.get_item_count("mat_pebble") == 1, "Stopping invalid recipe returns mat_pebble intact")
 
-	# 9. Exploration unlock tag unlocks recipe & reveals product name
-	var unlocked_ids := RecipeUnlockManager.unlock_by_exploration_tag("explore_moss_grove")
-	_assert(unlocked_ids.has("mortar_potion_jump") and RecipeUnlockManager.is_product_known("potion_jump"), "Exploration tag unlocks mortar_potion_jump and reveals product name")
+	# Learning the recipe reveals material already in storage.
+	RecipeUnlockManager.enter_layer(1)
+	_assert(RecipeUnlockManager.is_product_known("potion_jump"), "The first layer teaches its ordinary mortar recipes")
 
 	# 10. InventoryUI centered half-screen + inline non-occluding grid expansion
 	var inv_ui := InventoryUI.new()
@@ -192,13 +197,40 @@ func _process(_delta: float) -> bool:
 	inv_ui.setup(stats, inv, null)
 	inv_ui.open_panel()
 	_assert(inv_ui.mouse_filter == Control.MOUSE_FILTER_IGNORE, "InventoryUI outer Control ignores mouse so outer world is exposed")
-	_assert(inv_ui._panel_frame != null and absf(inv_ui._panel_frame.anchor_left - 0.14) < 0.02 and absf(inv_ui._panel_frame.anchor_right - 0.86) < 0.02, "InventoryUI main frame is centered half-screen area")
+	_assert(inv_ui._panel_frame != null and absf(inv_ui._panel_frame.anchor_left - 0.06) < 0.02 and absf(inv_ui._panel_frame.anchor_right - 0.94) < 0.02, "InventoryUI leaves symmetrical outer margins for dropping items")
 	var gw := inv_ui._grid_widget
+	var saved_cell: Control = gw._grid.get_child(0)
+	var saved_action: Button = inv_ui._actions_box.get_child(0)
+	inv_ui.refresh()
+	_assert(gw._grid.get_child(0) == saved_cell and saved_cell.tooltip_text.contains("凝胶果"), "Refreshing preserves the named tooltip target for an unchanged item")
+	_assert(inv_ui._actions_box.get_child(0) == saved_action and saved_action.text.is_empty() and not saved_action.tooltip_text.is_empty(), "Refreshing preserves an icon action and its native tooltip")
 	_assert(gw._grid.get_child_count() == 2, "Grid starts with 2 collapsed cells (gel x3 + pebble x1)")
 	gw._expand_group(gw._groups[0], gw._grid.get_child(0))
 	_assert(gw._expanded_unit_cells.size() == 3 and gw._grid.get_child_count() == 5, "Hover expand inserts 3 inline cells into _grid, pushing pebble behind without occlusion")
 	gw._collapse_expanded(true)
 	_assert(gw._grid.get_child_count() == 2, "Collapse restores grid back to 2 collapsed cells")
+
+	# The same carrier must survive selection, filtering, and a drop onto the hand.
+	var icon_bank := preload("res://scripts/ui/pixel_icons.gd")
+	_assert(inv_ui._category_buttons["fuel"].icon == icon_bank.get_symbol("fuel") and inv_ui._category_buttons["fuel"].icon != icon_bank.get_icon("fuel"), "Fuel tab uses the white category symbol, distinct from the fuel item sprite")
+	var drink_bowl := ItemInstance.new("wood_bowl", 1, 82, {"gel_paste": 0.25})
+	inv.add_instance(drink_bowl)
+	inv.add_instance(ItemInstance.new("glass_vial"))
+	inv_ui._category_buttons["consumable"].pressed.emit()
+	_assert(gw._groups.size() == 2 and gw._groups[1].primary_inst == drink_bowl, "Usable category shows raw food and filled carrier, excludes empty vial")
+	inv_ui._category_buttons["container"].pressed.emit()
+	var beverage: Dictionary = gw._groups[0].collapsed_info
+	_assert(beverage.stack_index == inv.stacks.find(drink_bowl), "Filtered container keeps the original inventory index")
+	inv_ui._on_grid_item_clicked(beverage)
+	_assert(inv_ui._preview_icon.texture == icon_bank.get_icon("wood_bowl"), "Selected item uses its enlarged shared sprite")
+	var cell_sprite: TextureRect = gw._grid.get_child(0).get_child(0).get_node("PixelIcon")
+	_assert(cell_sprite.texture == inv_ui._preview_icon.texture and cell_sprite.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST, "Grid and detail share nearest-filtered item artwork")
+	gw.item_dropped_at.emit(beverage, inv_ui._main_hand_slot.get_global_rect().get_center())
+	_assert(inv.get_main_hand_item() == drink_bowl and drink_bowl.contents == {"gel_paste": 0.25}, "Equipping filtered carrier preserves the exact contents and instance")
+	_assert(is_equal_approx(inv_ui._carry_bar.value, inv.get_total_mass()) and is_equal_approx(inv_ui._carry_bar.max_value, inv.get_max_carry_mass()), "Header meter includes equipped and stored weight")
+	inv_ui._category_buttons["station"].pressed.emit()
+	_assert(gw._groups.is_empty() and gw._empty_state.visible and not gw._empty_state.tooltip_text.is_empty() and inv_ui._actions_box.get_child_count() == 0, "Empty category clears stale item actions")
+	_assert(brew._inv_grid_widget.category_filter == "all" and brew._inv_grid_widget.get_columns() == 1, "Brewing keeps its own independent single-column inventory")
 
 	brew.queue_free()
 	inv_ui.queue_free()

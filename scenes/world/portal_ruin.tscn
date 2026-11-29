@@ -3,6 +3,19 @@
 [ext_resource type="PackedScene" path="res://assets/models/ruins/broken_stone_gate.glb" id="1_model"]
 [ext_resource type="Shader" path="res://shaders/ruin_stone.gdshader" id="2_shader"]
 
+[ext_resource type="Script" path="res://scripts/world/portal_ruin.gd" id="3_portal"]
+[ext_resource type="Shader" path="res://shaders/portal_membrane.gdshader" id="4_film"]
+
+[sub_resource type="ShaderMaterial" id="Mat_film"]
+shader = ExtResource("4_film")
+
+[sub_resource type="QuadMesh" id="Mesh_film"]
+size = Vector2(2.10, 2.28)
+material = SubResource("Mat_film")
+
+[sub_resource type="BoxShape3D" id="Shape_entry"]
+size = Vector3(1.10, 2.00, 0.30)
+
 [sub_resource type="FastNoiseLite" id="Noise_mineral"]
 seed = 471
 frequency = 0.036
@@ -25,7 +38,34 @@ data = PackedVector3Array(-1.1822, 0.268, 0.2986, -1.0632, 0.268, 0.3873, -0.530
 [sub_resource type="ConvexPolygonShape3D" id="Shape_steps"]
 points = PackedVector3Array(-1.12, -0.1, -0.67, -1.12, -0.1, 1.48, -1.12, 0.102, 1.48, -1.12, 0.307, 0.45, -1.12, 0.307, -0.67, 1.46, -0.1, -0.67, 1.46, -0.1, 1.48, 1.46, 0.102, 1.48, 1.46, 0.307, 0.45, 1.46, 0.307, -0.67)
 
-[node name="PortalRuin" type="Node3D"]
+[node name="PortalRuin" type="StaticBody3D" groups=["grass_fringe_props", "portal_ruins", "interactables"]]
+script = ExtResource("3_portal")
+metadata/interact_radius_bonus = 1.1
+collision_layer = 16
+collision_mask = 0
+
+[node name="PickStone" type="CollisionShape3D" parent="."]
+shape = SubResource("Shape_masonry")
+
+[node name="PickOpening" type="CollisionShape3D" parent="."]
+position = Vector3(0.17, 1.31, -0.07)
+shape = SubResource("Shape_entry")
+
+[node name="Membrane" type="MeshInstance3D" parent="."]
+visible = false
+position = Vector3(0.17, 1.45, -0.07)
+mesh = SubResource("Mesh_film")
+cast_shadow = 0
+
+[node name="Entry" type="Area3D" parent="."]
+collision_layer = 0
+collision_mask = 4
+monitoring = false
+monitorable = false
+
+[node name="Opening" type="CollisionShape3D" parent="Entry"]
+position = Vector3(0.17, 1.31, -0.07)
+shape = SubResource("Shape_entry")
 
 [node name="Model" parent="." instance=ExtResource("1_model")]
 

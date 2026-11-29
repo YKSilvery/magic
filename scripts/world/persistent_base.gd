@@ -227,7 +227,7 @@ func get_device_hover_info(device_id: String, detailed: bool, payload: Dictionar
 			}
 		return {
 			"title": "炼金台（舱内设备）%s" % st,
-			"body": "耐久：%d%%（修理消耗：辉能晶×1 + 导能树脂×1，恢复 +30%%）\n每次完成炼制消耗 0.1 单位核心燃料。\n可炼制：跃迁燃料（0~4 单位）、轻跃药剂（60s 跳跃增益）。" % dur,
+			"body": "耐久：%d%%（修理消耗：辉能晶×1 + 导能树脂×1，恢复 +30%%）\n每次完成炼制消耗 0.1 单位核心燃料。\n可炼制：跃迁燃料（0~4 单位）、轻跃药剂（敏捷增益）。" % dur,
 			"accent": Color(0.68, 0.42, 0.95),
 		}
 	else:

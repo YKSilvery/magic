@@ -1,0 +1,902 @@
+[gd_resource type="SpriteFrames" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/ui/pixel_icons.png" id="1_x7jfq"]
+
+[sub_resource type="AtlasTexture" id="advanced_platform"]
+resource_name = "advanced_platform"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(0, 0, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="all"]
+resource_name = "all"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(32, 0, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="audio"]
+resource_name = "audio"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(64, 0, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="back"]
+resource_name = "back"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(96, 0, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="bag"]
+resource_name = "bag"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(128, 0, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="bubble_water"]
+resource_name = "bubble_water"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(160, 0, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="buff_agility"]
+resource_name = "buff_agility"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(192, 0, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="buff_burning"]
+resource_name = "buff_burning"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(224, 0, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="buff_wet"]
+resource_name = "buff_wet"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(0, 32, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="capacity"]
+resource_name = "capacity"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(32, 32, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="category_fuel"]
+resource_name = "category_fuel"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(64, 32, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="checked"]
+resource_name = "checked"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(96, 32, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="close"]
+resource_name = "close"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(128, 32, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="cognition_crystal"]
+resource_name = "cognition_crystal"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(160, 32, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="compass"]
+resource_name = "compass"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(192, 32, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="consumable"]
+resource_name = "consumable"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(224, 32, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="container"]
+resource_name = "container"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(0, 64, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="crude_axe"]
+resource_name = "crude_axe"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(32, 64, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="crude_hammer"]
+resource_name = "crude_hammer"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(64, 64, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="crude_pick"]
+resource_name = "crude_pick"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(96, 64, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="display"]
+resource_name = "display"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(128, 64, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="drop"]
+resource_name = "drop"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(160, 64, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="dropdown"]
+resource_name = "dropdown"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(192, 64, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="empty"]
+resource_name = "empty"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(224, 64, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="equip"]
+resource_name = "equip"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(0, 96, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="fuel"]
+resource_name = "fuel"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(32, 96, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="gel_paste"]
+resource_name = "gel_paste"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(64, 96, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="glass_vial"]
+resource_name = "glass_vial"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(96, 96, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="hammer"]
+resource_name = "hammer"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(128, 96, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="hand"]
+resource_name = "hand"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(160, 96, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="mat_bubble_fruit"]
+resource_name = "mat_bubble_fruit"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(192, 96, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="mat_crystal"]
+resource_name = "mat_crystal"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(224, 96, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="mat_fiber"]
+resource_name = "mat_fiber"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(0, 128, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="mat_gel"]
+resource_name = "mat_gel"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(32, 128, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="mat_metal"]
+resource_name = "mat_metal"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(64, 128, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="mat_moss"]
+resource_name = "mat_moss"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(96, 128, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="mat_parts"]
+resource_name = "mat_parts"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(128, 128, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="mat_pebble"]
+resource_name = "mat_pebble"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(160, 128, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="mat_resin"]
+resource_name = "mat_resin"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(192, 128, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="mat_wood"]
+resource_name = "mat_wood"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(224, 128, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="material"]
+resource_name = "material"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(0, 160, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="mortar"]
+resource_name = "mortar"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(32, 160, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="mystery"]
+resource_name = "mystery"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(64, 160, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="perfect_branch"]
+resource_name = "perfect_branch"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(96, 160, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="perfect_seed"]
+resource_name = "perfect_seed"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(128, 160, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="potion_heal"]
+resource_name = "potion_heal"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(160, 160, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="potion_jump"]
+resource_name = "potion_jump"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(192, 160, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="pour"]
+resource_name = "pour"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(224, 160, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="recipe_scroll"]
+resource_name = "recipe_scroll"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(0, 192, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="reinforced_bowl"]
+resource_name = "reinforced_bowl"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(32, 192, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="settings"]
+resource_name = "settings"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(64, 192, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="shield"]
+resource_name = "shield"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(96, 192, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="simple_wand"]
+resource_name = "simple_wand"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(128, 192, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="simple_workbench"]
+resource_name = "simple_workbench"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(160, 192, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="slider_grip"]
+resource_name = "slider_grip"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(192, 192, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="slime"]
+resource_name = "slime"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(224, 192, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="station"]
+resource_name = "station"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(0, 224, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="stone_mortar"]
+resource_name = "stone_mortar"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(32, 224, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="take"]
+resource_name = "take"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(64, 224, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="tool"]
+resource_name = "tool"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(96, 224, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="unchecked"]
+resource_name = "unchecked"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(128, 224, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="unequip"]
+resource_name = "unequip"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(160, 224, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="use"]
+resource_name = "use"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(192, 224, 32, 32)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="wood_bowl"]
+resource_name = "wood_bowl"
+atlas = ExtResource("1_x7jfq")
+region = Rect2(224, 224, 32, 32)
+filter_clip = true
+
+[resource]
+animations = [{
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("advanced_platform")
+}],
+"loop": 1,
+"name": &"advanced_platform",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("all")
+}],
+"loop": 1,
+"name": &"all",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("audio")
+}],
+"loop": 1,
+"name": &"audio",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("back")
+}],
+"loop": 1,
+"name": &"back",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("bag")
+}],
+"loop": 1,
+"name": &"bag",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("bubble_water")
+}],
+"loop": 1,
+"name": &"bubble_water",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("buff_agility")
+}],
+"loop": 1,
+"name": &"buff_agility",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("buff_burning")
+}],
+"loop": 1,
+"name": &"buff_burning",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("buff_wet")
+}],
+"loop": 1,
+"name": &"buff_wet",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("capacity")
+}],
+"loop": 1,
+"name": &"capacity",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("category_fuel")
+}],
+"loop": 1,
+"name": &"category_fuel",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("checked")
+}],
+"loop": 1,
+"name": &"checked",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("close")
+}],
+"loop": 1,
+"name": &"close",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("cognition_crystal")
+}],
+"loop": 1,
+"name": &"cognition_crystal",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("compass")
+}],
+"loop": 1,
+"name": &"compass",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("consumable")
+}],
+"loop": 1,
+"name": &"consumable",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("container")
+}],
+"loop": 1,
+"name": &"container",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("crude_axe")
+}],
+"loop": 1,
+"name": &"crude_axe",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("crude_hammer")
+}],
+"loop": 1,
+"name": &"crude_hammer",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("crude_pick")
+}],
+"loop": 1,
+"name": &"crude_pick",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("display")
+}],
+"loop": 1,
+"name": &"display",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("drop")
+}],
+"loop": 1,
+"name": &"drop",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("dropdown")
+}],
+"loop": 1,
+"name": &"dropdown",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("empty")
+}],
+"loop": 1,
+"name": &"empty",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("equip")
+}],
+"loop": 1,
+"name": &"equip",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("fuel")
+}],
+"loop": 1,
+"name": &"fuel",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("gel_paste")
+}],
+"loop": 1,
+"name": &"gel_paste",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("glass_vial")
+}],
+"loop": 1,
+"name": &"glass_vial",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("hammer")
+}],
+"loop": 1,
+"name": &"hammer",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("hand")
+}],
+"loop": 1,
+"name": &"hand",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("mat_bubble_fruit")
+}],
+"loop": 1,
+"name": &"mat_bubble_fruit",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("mat_crystal")
+}],
+"loop": 1,
+"name": &"mat_crystal",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("mat_fiber")
+}],
+"loop": 1,
+"name": &"mat_fiber",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("mat_gel")
+}],
+"loop": 1,
+"name": &"mat_gel",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("mat_metal")
+}],
+"loop": 1,
+"name": &"mat_metal",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("mat_moss")
+}],
+"loop": 1,
+"name": &"mat_moss",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("mat_parts")
+}],
+"loop": 1,
+"name": &"mat_parts",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("mat_pebble")
+}],
+"loop": 1,
+"name": &"mat_pebble",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("mat_resin")
+}],
+"loop": 1,
+"name": &"mat_resin",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("mat_wood")
+}],
+"loop": 1,
+"name": &"mat_wood",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("material")
+}],
+"loop": 1,
+"name": &"material",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("mortar")
+}],
+"loop": 1,
+"name": &"mortar",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("mystery")
+}],
+"loop": 1,
+"name": &"mystery",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("perfect_branch")
+}],
+"loop": 1,
+"name": &"perfect_branch",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("perfect_seed")
+}],
+"loop": 1,
+"name": &"perfect_seed",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("potion_heal")
+}],
+"loop": 1,
+"name": &"potion_heal",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("potion_jump")
+}],
+"loop": 1,
+"name": &"potion_jump",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("pour")
+}],
+"loop": 1,
+"name": &"pour",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("recipe_scroll")
+}],
+"loop": 1,
+"name": &"recipe_scroll",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("reinforced_bowl")
+}],
+"loop": 1,
+"name": &"reinforced_bowl",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("settings")
+}],
+"loop": 1,
+"name": &"settings",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("shield")
+}],
+"loop": 1,
+"name": &"shield",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("simple_wand")
+}],
+"loop": 1,
+"name": &"simple_wand",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("simple_workbench")
+}],
+"loop": 1,
+"name": &"simple_workbench",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("slider_grip")
+}],
+"loop": 1,
+"name": &"slider_grip",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("slime")
+}],
+"loop": 1,
+"name": &"slime",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("station")
+}],
+"loop": 1,
+"name": &"station",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("stone_mortar")
+}],
+"loop": 1,
+"name": &"stone_mortar",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("take")
+}],
+"loop": 1,
+"name": &"take",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("tool")
+}],
+"loop": 1,
+"name": &"tool",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("unchecked")
+}],
+"loop": 1,
+"name": &"unchecked",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("unequip")
+}],
+"loop": 1,
+"name": &"unequip",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("use")
+}],
+"loop": 1,
+"name": &"use",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("wood_bowl")
+}],
+"loop": 1,
+"name": &"wood_bowl",
+"speed": 5.0
+}]

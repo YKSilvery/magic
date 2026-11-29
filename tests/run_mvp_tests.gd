@@ -41,26 +41,26 @@ func _test_t04_slime_mass_volume_encumbrance() -> void:
 	inv.setup(stats)
 
 	_assert_near(stats.mass, 100.0, 0.001, "T04: Initial mass is 100 kg")
-	_assert_near(stats.get_max_carry_mass(), 60.0, 0.001, "T04: Initial W_max is 0.60 * 100 = 60.0 kg")
+	_assert_near(stats.get_max_carry_mass(), 30.0, 0.001, "T04: Initial W_max is 0.30 * 100 = 30.0 kg")
 	_assert_true(inv.get_max_volume() == INF, "T04: Inventory volume is infinite (merged into mass limit)")
 
-	# Add 28 crystals (2.0 kg each = 56.0 kg) + 13 resin (0.3 kg each = 3.9 kg) => total mass 59.9 kg <= 60.0 kg
-	var a1 := inv.add_item("mat_crystal", 28)
+	# Add 13 crystals (2.0 kg each = 26.0 kg) + 13 resin (0.3 kg each = 3.9 kg) => total mass 29.9 kg <= 30.0 kg
+	var a1 := inv.add_item("mat_crystal", 13)
 	var a2 := inv.add_item("mat_resin", 13)
-	_assert_true(a1 == 28 and a2 == 13, "T04: Added 28 crystal + 13 resin filling W_max 60.0 kg")
-	_assert_near(inv.get_total_mass(), 59.9, 0.001, "T04: Total mass W = 59.9 kg")
+	_assert_true(a1 == 13 and a2 == 13, "T04: Added 13 crystal + 13 resin filling W_max 30.0 kg")
+	_assert_near(inv.get_total_mass(), 29.9, 0.001, "T04: Total mass W = 29.9 kg")
 
-	# Check mobility formula k_load = 1 / (1 + W / M) = 1 / (1 + 59.9 / 100)
-	var expected_k := 1.0 / (1.0 + 59.9 / 100.0)
-	_assert_near(stats.get_encumbrance_mult(59.9), expected_k, 0.0005, "T04: Encumbrance curve matches 1/(1+W/M)")
+	# Check mobility formula k_load = 1 / (1 + W / M) = 1 / (1 + 29.9 / 100)
+	var expected_k := 1.0 / (1.0 + 29.9 / 100.0)
+	_assert_near(stats.get_encumbrance_mult(29.9), expected_k, 0.0005, "T04: Encumbrance curve matches 1/(1+W/M)")
 
-	# Trying to add 1 more resin (0.3 -> 60.2 > 60.0) should be rejected (0 added)
+	# Trying to add 1 more resin (0.3 -> 30.2 > 30.0) should be rejected (0 added)
 	var a3 := inv.add_item("mat_resin", 1)
 	_assert_true(a3 == 0, "T04: Mass overflow rejected when adding item")
 
-	# Drop mass from 100 -> 90 (W_max becomes 54.0, current mass 59.9 -> excess 5.9 kg)
+	# Drop mass from 100 -> 90 (W_max becomes 27.0, current mass 29.9 -> excess 2.9 kg)
 	# Minimum-unit-count auto-eject:
-	# - 3 crystals (2.0 * 3 = 6.0 kg >= 5.9) => 3 units! (vs 20 resins)
+	# - 2 crystals cover the excess with the fewest ejected units.
 	var eject_state := {"count": 0, "crystals": 0}
 	inv.items_auto_ejected.connect(func(arr: Array[ItemInstance]):
 		for inst in arr:
@@ -70,8 +70,8 @@ func _test_t04_slime_mass_volume_encumbrance() -> void:
 	)
 	stats.apply_damage(10.0, true, "test")
 	_assert_near(stats.mass, 90.0, 0.001, "T04: Mass reduced to 90 kg")
-	_assert_true(eject_state["count"] == 3 and eject_state["crystals"] == 3, "T04: Auto-eject chose minimum unit count (3 crystals instead of resins)")
-	_assert_true(inv.get_total_mass() <= stats.get_max_carry_mass() + 0.0001, "T04: Remaining mass <= new W_max (54.0 kg)")
+	_assert_true(eject_state["count"] == 2 and eject_state["crystals"] == 2, "T04: Auto-eject chose minimum unit count (2 crystals instead of resins)")
+	_assert_true(inv.get_total_mass() <= stats.get_max_carry_mass() + 0.0001, "T04: Remaining mass <= new W_max (27.0 kg)")
 
 	# No auto-heal after ticking 10 seconds
 	stats.tick(10.0)
@@ -101,11 +101,11 @@ func _test_t05_and_t09_cargo_and_payload_formula() -> void:
 	pi_in.setup_from_instance(ItemInstance.new("mat_crystal", 10, 100.0))
 	pi_in.global_position = Vector3(0.0, 0.5, 0.0)
 
-	# 3. Place 1 physical resin straddling ship wall (x = 2.5 = SHIP_HALF_W) -> must NOT count as inside!
+	# Center the resin on the cargo boundary so the test is independent of its model radius.
 	var pi_edge := PhysicalItem.new()
 	host.add_child(pi_edge)
 	pi_edge.setup_from_instance(ItemInstance.new("mat_resin", 1, 100.0))
-	pi_edge.global_position = Vector3(GameConfig.SHIP_HALF_W, 0.5, 0.0)
+	pi_edge.global_position = Vector3(tracker.interior_aabb.end.x, 0.5, 0.0)
 
 	# 4. Place 1 physical moss outside ship (x = 8.0) -> outside!
 	var pi_out := PhysicalItem.new()
@@ -163,12 +163,24 @@ func _test_t11_collapse_linear_and_clock() -> void:
 	var stats := SlimeStats.new()
 	var inv := Inventory.new()
 	inv.setup(stats)
-	inv.add_item("mat_crystal", 1)
+	inv.add_item("mat_crystal", 1, 64.0)
+	inv.add_item("crude_axe", 1, 80.0)
+	inv.equip_to_main_hand_from_stack(1)
+	var axe := inv.get_main_hand_item()
 	var base := PersistentBase.new()
 	host.add_child(base)
 	var dummy_player := Node3D.new()
 	host.add_child(dummy_player)
 	dummy_player.global_position = Vector3(15.0, 0.0, 0.0) # 15m from center
+
+	var loose := PhysicalItem.new()
+	host.add_child(loose)
+	loose.setup_raw("mat_pebble", 1, 70.0)
+	loose.global_position = dummy_player.global_position
+	var sheltered := PhysicalItem.new()
+	host.add_child(sheltered)
+	sheltered.setup_raw("mat_pebble", 1, 70.0)
+	sheltered.global_position = Vector3.ZERO
 
 	var cc := CollapseController.new()
 	host.add_child(cc)
@@ -186,14 +198,30 @@ func _test_t11_collapse_linear_and_clock() -> void:
 	_assert_near(cc.current_radius, 12.0, 0.05, "T11: Midpoint collapse R = 12.0m (linear)")
 	_assert_true(cc.is_position_collapsed(dummy_player.global_position), "T11: Player at 15m is inside collapsed zone (R=12m)")
 
-	# Tick 2 seconds of collapse damage/decay on player & inventory
+	# Tick exposure while the axe is held, then stow it and move into safety.
 	var m_before := stats.mass
-	var d_before := inv.stacks[0].durability
+	var packed := inv.stacks[0]
 	cc._process(2.0)
 	_assert_near(m_before - stats.mass, 2.0, 0.05, "T11: Collapse DoT deals 1.0 kg/s")
-	_assert_near(d_before - inv.stacks[0].durability, 10.0, 0.05, "T11: Collapse decays carried item durability 5.0/s")
+	_assert_near(packed.durability, 64.0, 0.001, "T11: Backpack contents stay sheltered outside the circle")
+	_assert_near(axe.durability, 70.0, 0.001, "T11: Equipped axe loses 5 durability/s outside")
+	_assert_near(loose.durability, 60.0, 0.001, "T11: Loose item loses 5 durability/s outside")
+	_assert_near(sheltered.durability, 70.0, 0.001, "T11: Loose item inside the circle stays intact")
 	_assert_true(stats.in_collapse_zone, "T11: Collapse mobility debuff active")
 	_assert_near(stats.get_total_move_mult(0.0), stats.get_state_mobility() * 0.8, 0.01, "T11: Collapse applies x0.8 mobility multiplier")
+
+	inv.unequip_main_hand()
+	cc._process(1.0)
+	_assert_near(axe.durability, 70.0, 0.001, "T11: Putting the axe away immediately stops exposure")
+	inv.equip_to_main_hand_from_stack(inv.stacks.find(axe))
+	dummy_player.global_position = Vector3.ZERO
+	cc._process(1.0)
+	_assert_near(axe.durability, 70.0, 0.001, "T11: Equipped axe is safe inside the circle")
+	_assert_near(loose.durability, 50.0, 0.001, "T11: Ground exposure follows the item while the player is safe")
+	dummy_player.global_position = loose.global_position
+	cc._process(14.0)
+	_assert_true(inv.get_main_hand_item() == null and loose.is_claimed, "T11: Exposed items break at zero durability")
+	_assert_near(packed.durability, 64.0, 0.001, "T11: The bagged crystal survives the same exposure")
 
 	inv.free()
 	stats.free()
@@ -293,7 +321,7 @@ func _test_t12_death_and_gel_recovery() -> void:
 	inv.add_item("mat_moss", 1)
 	var moss_res := inv.use_item_at(0)
 	_assert_true(moss_res["ok"], "T12: Consuming raw mat_moss succeeds")
-	_assert_true(stats.active_buffs.has("buff_moss_raw"), "T12: Raw mat_moss grants tiny jump buff")
+	_assert_true(stats.effects.get_strength("agility") > 0.0, "T12: Raw mat_moss adds a small amount of agility")
 
 	var state := {"died": false}
 	stats.died.connect(func(): state["died"] = true)
@@ -332,7 +360,7 @@ func _test_t13_wooden_bowl_container_mixing_overflow_and_wear() -> void:
 	var sip := inv.use_item_at(0)
 	_assert_true(sip["ok"], "T13: Drinking from mixed wooden bowl succeeds")
 	_assert_true(stats.mass > before_m + 5.0, "T13: Mixed sip restores mass from gel_paste portion")
-	_assert_true(stats.active_buffs.has("buff_jump"), "T13: Mixed sip applies jump buff from potion_jump portion")
+	_assert_true(stats.effects.get_strength("agility") > 0.0, "T13: Mixed sip adds agility from the potion_jump portion")
 
 	# Wooden bowl durability wear breaks it at 0
 	var broke := inv.damage_instance(bowl, 85.0)
@@ -343,11 +371,11 @@ func _test_t13_wooden_bowl_container_mixing_overflow_and_wear() -> void:
 	rn.setup("mat_gel", 3)
 	_assert_near(rn.max_hp, 60.0, 0.001, "T14: mat_gel node with yield 3 has 60 HP")
 	var h1 := rn.apply_harvest_attack(20.0)
-	_assert_true(bool(h1["hit"]) and int(h1["dropped"]) == 1 and rn.remaining_yield == 2, "T14: First attack (20 dmg) drops 1 unit (HP 60->40)")
+	_assert_true(bool(h1["hit"]) and int(h1["dropped"]) == 0 and rn.remaining_yield == 3 and is_equal_approx(rn.current_hp, 40.0), "T14: First attack brings HP from 60 to 40 and retains the yield")
 	var h2 := rn.apply_harvest_attack(20.0)
-	_assert_true(bool(h2["hit"]) and int(h2["dropped"]) == 1 and rn.remaining_yield == 1, "T14: Second attack (20 dmg) drops 1 unit (HP 40->20)")
+	_assert_true(bool(h2["hit"]) and int(h2["dropped"]) == 0 and rn.remaining_yield == 3 and is_equal_approx(rn.current_hp, 20.0), "T14: Second attack brings HP from 40 to 20 without drops")
 	var h3 := rn.apply_harvest_attack(20.0)
-	_assert_true(bool(h3["hit"]) and int(h3["dropped"]) == 1 and bool(h3["depleted"]), "T14: Third attack depletes resource node")
+	_assert_true(bool(h3["hit"]) and int(h3["dropped"]) in range(1, 5) and bool(h3["depleted"]) and rn.remaining_yield == 0 and is_zero_approx(rn.current_hp), "T14: Final attack breaks the node and releases its 1–4 drops")
 	rn.free()
 
 	inv.free()

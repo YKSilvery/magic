@@ -70,6 +70,8 @@ static func build_item_visual(item_id: String, scale_factor: float = 1.0) -> Nod
 			_add_mesh(root, c1, Vector3(0, 0.25, 0), Vector3.ZERO, main_mat)
 			var s2 := SphereMesh.new(); s2.radius = 0.08; s2.height = 0.16
 			_add_mesh(root, s2, Vector3(0.11, 0.08, 0.06), Vector3.ZERO, main_mat)
+		"mat_bubble_fruit":
+			preload("res://scripts/world/magic_resource_art.gd").build(root, item_id, true)
 		"mat_gel":
 			main_mat = make_toon_material(col, col, 0.24, 0.48, 0.28)
 			var berry := SphereMesh.new(); berry.radius = 0.17; berry.height = 0.30
@@ -124,7 +126,7 @@ static func build_item_visual(item_id: String, scale_factor: float = 1.0) -> Nod
 			var cap_b := CylinderMesh.new(); cap_b.top_radius = 0.11; cap_b.bottom_radius = 0.11; cap_b.height = 0.05
 			_add_mesh(root, cap_b, Vector3(0, 0.03, 0), Vector3.ZERO, cap_mat)
 			_add_mesh(root, cap_b, Vector3(0, 0.29, 0), Vector3.ZERO, cap_mat)
-		"potion_jump", "potion_heal", "glass_vial":
+		"potion_jump", "potion_heal", "bubble_water", "glass_vial":
 			var glass_mat := make_toon_alpha_material(Color(0.75, 0.92, 1.0, 0.45), Color.BLACK, 0.0, 0.70, 0.45)
 			var body := SphereMesh.new(); body.radius = 0.14; body.height = 0.26
 			_add_mesh(root, body, Vector3(0, 0.13, 0), Vector3.ZERO, glass_mat)
@@ -174,6 +176,112 @@ static func build_item_visual(item_id: String, scale_factor: float = 1.0) -> Nod
 			var vice_mat := make_toon_material(Color(0.45, 0.50, 0.58), Color.BLACK, 0.0, 0.55, 0.25)
 			var vice := BoxMesh.new(); vice.size = Vector3(0.10, 0.07, 0.08)
 			_add_mesh(root, vice, Vector3(0.12, 0.31, 0.06), Vector3.ZERO, vice_mat)
+		"perfect_seed":
+			var nut := SphereMesh.new()
+			nut.radius = 0.14
+			nut.height = 0.34
+			nut.radial_segments = 7
+			nut.rings = 3
+			_add_mesh(root, nut, Vector3(0, 0.15, 0), Vector3(0, 0, 0.4), main_mat)
+			_rod(root, Vector3(-0.05, 0.29, 0), Vector3(-0.13, 0.36, 0.02), 0.035, 0.005, make_toon_material(Color("#90af66")))
+		"perfect_branch", "simple_wand":
+			var bark := make_toon_material(Color("#9e7551"))
+			var tip := make_toon_material(Color("#cbac79"))
+			var base := Vector3(-0.10, 0.023, 0)
+			var fork := Vector3(0.04, 0.32, 0.02)
+			_rod(root, base, fork, 0.032, 0.025, bark)
+			_rod(root, fork, Vector3(0.15, 0.49, -0.01), 0.026, 0.009, tip)
+			_rod(root, fork, Vector3(0.008, 0.44, 0.055), 0.019, 0.004, bark)
+			if item_id == "simple_wand":
+				var fiber := make_toon_material(Color("#b19bc1"))
+				var axis := (fork - base).normalized()
+				for i in 4:
+					var at := fork - axis * (0.024 * i)
+					_rod(root, at, at + axis * 0.018, 0.034, 0.033, fiber)
+				_rod(root, fork, Vector3(0.19, 0.22, 0.012), 0.013, 0.005, fiber)
+		"crude_pick", "crude_hammer":
+			var haft := make_toon_material(Color("#956b46"))
+			var binding := make_toon_material(Color("#c29762"))
+			var flint := make_toon_material(Color("#7c8887"))
+			var bright := make_toon_material(Color("#a5b1a5"))
+			var grip := Vector3(-0.085, 0.012, 0)
+			var joint := Vector3(0.045, 0.39, 0)
+			var axis := (joint - grip).normalized()
+			_rod(root, grip, joint + axis * 0.055, 0.031, 0.026, haft)
+			if item_id == "crude_pick":
+				var elbow := joint + Vector3(0.13, -0.018, 0)
+				_rod(root, joint - Vector3(0.13, 0.045, 0), joint, 0.014, 0.048, flint, 5)
+				_rod(root, joint, elbow, 0.054, 0.034, bright, 5)
+				_rod(root, elbow, elbow + Vector3(0.062, -0.096, 0), 0.034, 0.003, flint, 5)
+			else:
+				var cross := Vector3(0.96, -0.27, 0)
+				_rod(root, joint - cross * 0.132, joint + cross * 0.12, 0.093, 0.103, flint, 8)
+				_rod(root, joint + cross * 0.12, joint + cross * 0.14, 0.103, 0.082, bright, 8)
+			for offset in [-0.064, -0.032]:
+				_rod(root, joint + axis * offset, joint + axis * (offset + 0.022), 0.04, 0.04, binding)
+		"mat_fiber":
+			var fiber := make_toon_material(Color("#9989ab"))
+			var pale := make_toon_material(Color("#cab2d0"))
+			for i in 5:
+				var angle := i * TAU / 5.0
+				var offset := Vector3(0, sin(angle), cos(angle))
+				var tip := Vector3(0.16 + i * 0.008, 0.09, 0) - offset * 0.055
+				var middle := Vector3(0, 0.06, 0) + offset * 0.022
+				var strand := pale if i % 2 == 0 else fiber
+				_rod(root, Vector3(-0.18, 0.035, 0) + offset * 0.055, middle, 0.006, 0.019, strand, 5)
+				_rod(root, middle, tip, 0.019, 0.004, strand, 5)
+			_rod(root, Vector3(-0.03, 0.061, 0), Vector3(0.012, 0.064, 0), 0.045, 0.043, make_toon_material(Color("#ae885b")))
+		"mat_metal":
+			var ore := make_toon_material(Color("#707f81"))
+			var copper := make_toon_material(Color("#c1956e"))
+			_add_prism(root, Vector3(0, 0.058, 0), Vector3(0.24, 0.51, 0.56), 0.145, 0.18, ore)
+			_add_prism(root, Vector3(0.085, 0.052, 0.04), Vector3(0.38, 0.19, -0.36), 0.092, 0.135, ore)
+			_rod(root, Vector3(-0.065, 0.104, 0.041), Vector3(0.048, 0.154, -0.025), 0.025, 0.012, copper, 4)
+			_rod(root, Vector3(0.057, 0.092, 0.095), Vector3(0.102, 0.116, 0.038), 0.018, 0.008, copper, 4)
+		"mat_parts":
+			var bronze := make_toon_material(Color("#ad8d61"))
+			var ring := TorusMesh.new()
+			ring.inner_radius = 0.06
+			ring.outer_radius = 0.134
+			ring.rings = 12
+			ring.ring_segments = 6
+			_add_mesh(root, ring, Vector3(0, 0.044, 0), Vector3.ZERO, bronze)
+			for i in 8:
+				var angle := TAU * i / 8.0
+				_block(root, Vector3(cos(angle), 0.35, -sin(angle)) * 0.132, Vector3(0.056, 0.052, 0.047), Vector3(0, angle, 0), bronze)
+		"cognition_crystal":
+			var stone := make_toon_material(Color("#84cdc1"), Color("#6cb1ae"), 0.20)
+			var frame := make_toon_material(Color("#be9e68"))
+			var foot := Vector3(0, 0.05, 0)
+			var waist := Vector3(0, 0.16, 0)
+			_rod(root, foot, waist, 0.018, 0.099, stone, 5)
+			_rod(root, waist, Vector3(0.018, 0.34, 0), 0.099, 0.008, stone, 5)
+			var ring := TorusMesh.new()
+			ring.inner_radius = 0.095
+			ring.outer_radius = 0.113
+			ring.rings = 12
+			ring.ring_segments = 5
+			_add_mesh(root, ring, waist, Vector3(0.25, 0, -0.36), frame)
+		"advanced_platform":
+			var iron := make_toon_material(Color("#566661"))
+			var deck := make_toon_material(Color("#95a495"))
+			var trim := make_toon_material(Color("#ba945c"))
+			_block(root, Vector3(0, 0.38, 0), Vector3(0.82, 0.085, 0.54), Vector3.ZERO, deck)
+			for x in [-0.31, 0.31]:
+				_block(root, Vector3(x, 0.17, 0), Vector3(0.10, 0.34, 0.42), Vector3.ZERO, iron)
+				_block(root, Vector3(x, 0.039, 0), Vector3(0.17, 0.078, 0.46), Vector3.ZERO, trim)
+			_block(root, Vector3(0, 0.43, 0), Vector3(0.44, 0.035, 0.35), Vector3.ZERO, iron)
+			_block(root, Vector3(0, 0.455, 0), Vector3(0.29, 0.024, 0.22), Vector3.ZERO, trim)
+			for x in [-0.31, 0.31]:
+				_rod(root, Vector3(x, 0.426, -0.13), Vector3(x, 0.51, -0.13), 0.055, 0.043, trim)
+		"recipe_scroll":
+			var parchment := make_toon_material(Color("#d6c397"))
+			var seal := make_toon_material(Color("#9e6653"))
+			_block(root, Vector3(0, 0.04, 0), Vector3(0.205, 0.026, 0.26), Vector3.ZERO, parchment)
+			for z in [-0.125, 0.125]:
+				_rod(root, Vector3(-0.116, 0.049, z), Vector3(0.116, 0.049, z), 0.042, 0.042, parchment, 8)
+			_block(root, Vector3(0.018, 0.057, 0), Vector3(0.033, 0.009, 0.24), Vector3.ZERO, seal)
+			_rod(root, Vector3(0.012, 0.061, 0.02), Vector3(0.012, 0.076, 0.02), 0.037, 0.035, seal, 8)
 		"crude_axe":
 			var axe_pivot := Node3D.new()
 			axe_pivot.name = "CrudeAxePivot"
@@ -287,6 +395,21 @@ static func compute_local_aabb(node: Node3D, apply_root_scale: bool = true) -> A
 	if apply_root_scale and node.scale != Vector3.ONE:
 		combined = Transform3D(Basis.from_scale(node.scale), Vector3.ZERO) * combined
 	return combined
+
+static func _rod(parent: Node3D, start: Vector3, end: Vector3, base_radius: float, tip_radius: float, mat: Material, sides: int = 6) -> void:
+	var mesh := CylinderMesh.new()
+	mesh.bottom_radius = base_radius
+	mesh.top_radius = tip_radius
+	mesh.radial_segments = sides
+	mesh.rings = 0
+	mesh.height = start.distance_to(end)
+	var rotation := Quaternion(Vector3.UP, (end - start).normalized()).get_euler()
+	_add_mesh(parent, mesh, (start + end) * 0.5, rotation, mat)
+
+static func _block(parent: Node3D, center: Vector3, size: Vector3, rotation: Vector3, mat: Material) -> void:
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	_add_mesh(parent, mesh, center, rotation, mat)
 
 static func _add_prism(parent: Node3D, pos: Vector3, rot: Vector3, radius: float, height: float, mat: Material) -> void:
 	var cm := CylinderMesh.new()

@@ -10,7 +10,7 @@ global uniform float sim_time;
 
 group_uniforms TilemapTurf;
 uniform sampler2D tile_value_tex : filter_nearest, repeat_disable;
-uniform float world_size : hint_range(16.0, 512.0) = 128.0;
+uniform float world_size : hint_range(16.0, 1024.0) = 128.0;
 uniform float tile_size : hint_range(0.4, 4.0) = 1.25;
 uniform float dirt_threshold : hint_range(0.05, 0.75) = 0.28;
 uniform vec2 noise_seed_offset = vec2(13.7, 29.4);

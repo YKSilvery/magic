@@ -5,6 +5,9 @@ extends Node3D
 const OVERSCAN_PX: int = 2
 const OCCLUDER_FADE_ALPHA: float = 0.28
 const OCCLUDER_FADE_DURATION: float = 0.28
+const FOLLOW_DISTANCE := 28.0
+const VIEW_FAR := 120.0
+const MASONRY_HEADROOM := 19.0
 const ShakeFXScript := preload("res://scripts/visual/shake_fx.gd")
 
 var camera: Camera3D
@@ -25,6 +28,8 @@ var _bound_viewport: SubViewport
 var _outline_viewport: SubViewport
 var _outline_camera: Camera3D
 var _occluded_meshes: Dictionary = {}
+var _sun_light: DirectionalLight3D
+var _sun_shadow_distance := 0.0
 var _shake_fx: RefCounted = null
 var _current_shake_offset: Vector2 = Vector2.ZERO
 
@@ -35,6 +40,19 @@ func _ensure_shake_fx() -> RefCounted:
 
 func add_camera_shake(intensity: float, duration: float, frequency: float = 20.0, decay_power: float = 1.8) -> void:
 	_ensure_shake_fx().call("add_impulse", intensity, duration, frequency, decay_power, Vector2.ZERO)
+
+# Local impacts are measured at the player, independently of camera zoom and follow lag.
+func shake_at(source: Vector3, amplitude: float, duration: float, frequency := 22.0, decay := 1.8, reach := 24.0) -> void:
+	if not is_instance_valid(target):
+		return
+	var distance := target.global_position.distance_to(source)
+	var weight := 1.0 - smoothstep(1.0, reach, distance)
+	if weight > 0.001:
+		add_camera_shake(amplitude * weight * weight, duration * lerpf(0.3, 1.0, weight), frequency, decay)
+
+func shake_impact_at(source: Vector3, strength: float) -> void:
+	var power := clampf(strength, 0.0, 2.0)
+	shake_at(source, 0.52 * power, 0.19 + power * 0.29, lerpf(24, 16, power * 0.5), 1.65, 16.0 + 8.0 * power)
 
 func set_continuous_camera_shake(channel: String, intensity: float, frequency: float = 22.0) -> void:
 	_ensure_shake_fx().call("set_continuous", channel, intensity, frequency)
@@ -65,6 +83,12 @@ func bind_display(p_viewport: SubViewport, p_display_mat: ShaderMaterial) -> voi
 	display_material = p_display_mat
 	current_overscan_px = OVERSCAN_PX if (pixel_snap_enabled and not Engine.is_editor_hint()) else 0
 	_sync_viewport_and_ortho_size()
+	_apply_camera_transform()
+
+func bind_sun_light(light: DirectionalLight3D) -> void:
+	_sun_light = light
+	if _sun_light != null:
+		_sun_shadow_distance = _sun_light.directional_shadow_max_distance
 	_apply_camera_transform()
 
 func bind_outline_mask(p_viewport: SubViewport, p_camera: Camera3D) -> void:
@@ -144,7 +168,7 @@ func _ready() -> void:
 		camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 		camera.size = GameConfig.CAMERA_ORTHO_SIZE
 		camera.near = 0.5
-		camera.far = 120.0
+		camera.far = VIEW_FAR
 		camera.current = true
 		add_child(camera)
 	base_ortho_size = camera.size if camera.size > 0.0 else GameConfig.CAMERA_ORTHO_SIZE
@@ -154,20 +178,24 @@ func _ready() -> void:
 	_apply_camera_transform()
 
 func setup(p_target: Node3D, p_base: PersistentBase, p_tracker: CargoTracker) -> void:
+	add_to_group("impact_camera")
 	target = p_target
 	persistent_base = p_base
 	cargo_tracker = p_tracker
 	if target != null:
 		global_position = target.global_position
 
+var developer_console_open := false
+
 func _process(delta: float) -> void:
 	if Engine.is_editor_hint():
 		return
 	var rot_input := 0.0
-	if Input.is_key_pressed(KEY_Q):
-		rot_input -= 1.0
-	if Input.is_key_pressed(KEY_E):
-		rot_input += 1.0
+	if not developer_console_open:
+		if Input.is_key_pressed(KEY_Q):
+			rot_input -= 1.0
+		if Input.is_key_pressed(KEY_E):
+			rot_input += 1.0
 	_step_yaw_rotation(rot_input, delta)
 
 	if target != null and is_instance_valid(target):
@@ -194,13 +222,25 @@ func _apply_camera_transform() -> void:
 	if camera == null:
 		return
 	var pitch := deg_to_rad(pitch_deg)
-	var dist := 28.0
-	var horiz := cos(pitch) * dist
-	var vert := sin(pitch) * dist
+	var horiz := cos(pitch) * FOLLOW_DISTANCE
+	var vert := sin(pitch) * FOLLOW_DISTANCE
 	var offset := Vector3(sin(yaw_angle) * horiz, vert, cos(yaw_angle) * horiz)
-	var unsnapped_world := global_position + offset
+	var focus := global_position + Vector3(0.0, 0.4, 0.0)
 	camera.position = offset
-	camera.look_at(global_position + Vector3(0.0, 0.4, 0.0), Vector3.UP)
+	camera.look_at(focus, Vector3.UP)
+
+	# An orthographic camera can move along its view axis without changing
+	# framing. Place the near plane above tall masonry even at the bottom of
+	# the frame, where a low viewing angle otherwise cuts through the roof.
+	var back := camera.global_basis.z
+	var view_up := camera.global_basis.y
+	var half_frame := get_effective_ortho_size() * 0.5
+	var near_distance := (MASONRY_HEADROOM + half_frame * view_up.y) / back.y + camera.near
+	var extra_depth := maxf(near_distance - camera.global_position.distance_to(focus), 0.0)
+	var unsnapped_world := camera.global_position + back * extra_depth
+	camera.far = VIEW_FAR + extra_depth
+	if is_instance_valid(_sun_light):
+		_sun_light.directional_shadow_max_distance = _sun_shadow_distance + extra_depth
 
 	if _current_shake_offset.length_squared() > 0.0:
 		var cam_basis := camera.global_transform.basis
@@ -229,7 +269,7 @@ func _update_roof_and_occluders(delta: float = 0.016) -> void:
 	if space == null:
 		return
 
-	var cam_pos := camera.global_position
+	var cam_pos := camera.global_position - camera.global_basis.z * camera.near
 	var player_pos := target.global_position + Vector3(0, 0.45, 0)
 	var hit_meshes: Dictionary = {}
 
@@ -270,15 +310,38 @@ static func set_mesh_camera_fade(mi: MeshInstance3D, faded: bool, alpha_val: flo
 	if mi == null or not is_instance_valid(mi):
 		return
 	if faded:
-		var proxy := _ensure_shadow_proxy(mi)
-		if proxy != null:
-			proxy.transform = mi.transform
-			proxy.visible = true
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if not mi.has_meta("_camera_fade_state"):
+			var surface_materials: Dictionary[int, Material] = {}
+			var original_override := mi.material_override
+			var original_shadow := mi.cast_shadow
+			if original_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+				var proxy := _ensure_shadow_proxy(mi)
+				if proxy != null:
+					proxy.transform = mi.transform
+					proxy.visible = true
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if original_override != null:
+				mi.material_override = original_override.duplicate() as Material
+			elif mi.mesh != null:
+				for surface in mi.mesh.get_surface_count():
+					var active_material := mi.get_active_material(surface)
+					if active_material == null:
+						continue
+					surface_materials[surface] = mi.get_surface_override_material(surface)
+					mi.set_surface_override_material(surface, active_material.duplicate() as Material)
+			mi.set_meta("_camera_fade_state", {
+				"material": original_override,
+				"surfaces": surface_materials,
+				"shadow": original_shadow,
+			})
 		_apply_fade_to_mesh_materials(mi, true, alpha_val)
-	else:
-		_apply_fade_to_mesh_materials(mi, false, 1.0)
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	elif mi.has_meta("_camera_fade_state"):
+		var state: Dictionary = mi.get_meta("_camera_fade_state")
+		mi.material_override = state["material"]
+		for surface in state["surfaces"]:
+			mi.set_surface_override_material(surface, state["surfaces"][surface])
+		mi.cast_shadow = state["shadow"]
+		mi.remove_meta("_camera_fade_state")
 		if mi.has_meta("_shadow_proxy"):
 			var proxy = mi.get_meta("_shadow_proxy")
 			if proxy is MeshInstance3D and is_instance_valid(proxy):
@@ -346,13 +409,20 @@ func raycast_from_viewport_pos(vp_pos: Vector2, collision_mask: int, include_are
 		return {}
 	var origin := camera.project_ray_origin(vp_pos)
 	var dir := camera.project_ray_normal(vp_pos)
-	var query := PhysicsRayQueryParameters3D.create(origin, origin + dir * 120.0, collision_mask)
+	var query := PhysicsRayQueryParameters3D.create(origin, origin + dir * (camera.far - camera.near), collision_mask)
 	query.collide_with_areas = include_areas
 	query.collide_with_bodies = true
 	return space.intersect_ray(query)
 
-# Returns ONLY the single closest (front-most) object along the mouse ray, respecting wall/ground occlusion.
+# Clicks and tooltips select the same nearest interactable along the mouse ray.
+func raycast_interactable(vp_pos: Vector2) -> Dictionary:
+	return raycast_from_viewport_pos(vp_pos, 1 << 4, false)
+
 func raycast_hover_frontmost(vp_pos: Vector2) -> Dictionary:
+	var picked := raycast_interactable(vp_pos)
+	if not picked.is_empty():
+		return picked
+	# The player and hazard areas also have inspection-only tooltips.
 	# Mask includes Ground(1), Walls(2), Player(3), PhysicalItems(4), Interactables/Hazards(5)
 	var mask := (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4)
 	return raycast_from_viewport_pos(vp_pos, mask, true)

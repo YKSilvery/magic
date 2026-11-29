@@ -1,8 +1,15 @@
 class_name InventoryUI
 extends Control
 
+const LiquidAmountDialog = preload("res://scripts/ui/liquid_amount_dialog.gd")
+var _pour_dialog: LiquidAmountDialog
+
 const _UIPanelStyle = preload("res://scripts/ui/ui_panel_style.gd")
 const _InventoryGridWidget = preload("res://scripts/ui/inventory_grid_widget.gd")
+
+const Workshop = preload("res://scripts/ui/workshop_ui.gd")
+const _Icons = preload("res://scripts/ui/pixel_icons.gd")
+const CATEGORIES := {"all": "全部物品", "material": "材料", "consumable": "可食用", "tool": "工具", "container": "容器", "station": "设施", "fuel": "燃料", "knowledge": "知识"}
 
 signal drop_requested(stack_index: int, count: int)
 signal main_hand_drop_requested()
@@ -12,7 +19,7 @@ signal empty_container_requested(stack_index: int)
 signal open_crafting_requested()
 signal closed()
 
-const MAIN_HAND_SLOT_SIZE: int = 92
+const MAIN_HAND_SLOT_SIZE: int = 66
 const DRAG_THRESHOLD_PX: float = 8.0
 
 var slime_stats: SlimeStats
@@ -20,21 +27,25 @@ var inventory: Inventory
 var warp_controller: WarpController
 
 var _panel_frame: PanelContainer
-var _summary_lbl: Label
+var _capacity_meter: HBoxContainer
 var _grid_panel: PanelContainer
 var _grid_widget: _InventoryGridWidget
 var _main_hand_slot: PanelContainer
 var _main_hand_inner: Control
-var _preview_holder: Node3D
+var _details_panel: PanelContainer
+var _preview_icon: TextureRect
+var _preview_frame: PanelContainer
+var _preview_type_icon: TextureRect
+var _category_buttons := {}
+var _carry_bar: ProgressBar
+var _slime_status: TextureRect
 var _preview_name_lbl: Label
-var _preview_props_lbl: Label
 var _preview_dur_bar: ProgressBar
 var _preview_desc_lbl: Label
 var _actions_box: GridContainer
-var _preview_item_id: String = ""
 
 var _selected_info: Dictionary = {}
-var _hovered_info: Dictionary = {}
+var _action_state: Array = []
 
 var _mh_hovered: bool = false
 var _mh_press_active: bool = false
@@ -42,17 +53,15 @@ var _mh_dragging: bool = false
 var _mh_press_start_pos: Vector2 = Vector2.ZERO
 var _mh_press_info: Dictionary = {}
 var _mh_drag_ghost: PanelContainer = null
-var _mh_drag_ghost_hint: Label = null
+var _mh_drag_ghost_hint: TextureRect = null
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	visible = false
 	_build_ui()
-
-func _process(delta: float) -> void:
-	if visible and _preview_holder != null:
-		_preview_holder.rotation.y += delta * 1.15
+	_pour_dialog = LiquidAmountDialog.new()
+	add_child(_pour_dialog)
 
 func _exit_tree() -> void:
 	_cancel_mh_drag()
@@ -82,10 +91,11 @@ func setup(p_stats: SlimeStats, p_inv: Inventory, p_warp: WarpController) -> voi
 	if slime_stats != null and not slime_stats.mass_changed.is_connected(_on_mass_changed):
 		slime_stats.mass_changed.connect(_on_mass_changed)
 	if _grid_widget != null:
-		_grid_widget.setup(inventory, warp_controller)
+		_grid_widget.setup(inventory, warp_controller, false)
 
 func _on_mass_changed(_new_mass: float, _old_mass: float) -> void:
-	refresh()
+	if visible and inventory != null and _carry_bar != null:
+		_refresh_capacity()
 
 func _on_main_hand_changed(_item: ItemInstance) -> void:
 	refresh()
@@ -106,260 +116,220 @@ func toggle() -> void:
 
 func _build_ui() -> void:
 	_UIPanelStyle.apply_pixel_theme_overrides(self)
-
 	_panel_frame = PanelContainer.new()
-	_panel_frame.anchor_left = 0.14
-	_panel_frame.anchor_right = 0.86
-	_panel_frame.anchor_top = 0.14
-	_panel_frame.anchor_bottom = 0.86
+	_panel_frame.anchor_left = 0.06
+	_panel_frame.anchor_right = 0.94
+	_panel_frame.anchor_top = 0.08
+	_panel_frame.anchor_bottom = 0.92
 	_panel_frame.mouse_filter = Control.MOUSE_FILTER_STOP
-	_UIPanelStyle.apply_chamfer_panel(_panel_frame, 5, 4, Color(0.08, 0.09, 0.11, 0.94), Color(1.0, 1.0, 1.0, 0.92), 0.0, 0.0)
+	_UIPanelStyle.frame(_panel_frame)
 	add_child(_panel_frame)
 
 	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 16)
-	margin.add_theme_constant_override("margin_right", 16)
-	margin.add_theme_constant_override("margin_top", 14)
-	margin.add_theme_constant_override("margin_bottom", 12)
+	for side in ["left", "right", "top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 12)
 	_panel_frame.add_child(margin)
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 8)
+	margin.add_child(content)
 
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 10)
-	margin.add_child(vbox)
-
-	# Top header
 	var header := HBoxContainer.new()
-	header.add_theme_constant_override("separation", 8)
-	vbox.add_child(header)
-
-	var title := Label.new()
-	title.text = "身体背包 (I / Tab)"
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.add_theme_font_size_override("font_size", 26)
-	header.add_child(title)
-
-	var craft_btn := Button.new()
-	craft_btn.text = "制作 (C)"
-	craft_btn.custom_minimum_size = Vector2(108, 38)
-	craft_btn.add_theme_font_size_override("font_size", 18)
-	craft_btn.pressed.connect(func():
+	header.add_theme_constant_override("separation", 12)
+	content.add_child(header)
+	var bag := _make_symbol("bag", 40, "身体背包（I / Tab）")
+	header.add_child(bag)
+	header.add_child(VSeparator.new())
+	_capacity_meter = HBoxContainer.new()
+	_capacity_meter.alignment = BoxContainer.ALIGNMENT_CENTER
+	_capacity_meter.add_theme_constant_override("separation", 7)
+	_capacity_meter.mouse_filter = Control.MOUSE_FILTER_STOP
+	header.add_child(_capacity_meter)
+	_capacity_meter.add_child(_make_symbol("capacity", 28))
+	_carry_bar = ProgressBar.new()
+	_carry_bar.show_percentage = false
+	_carry_bar.step = 0.0
+	_carry_bar.add_theme_stylebox_override("fill", _UIPanelStyle.make_chamfer_panel(1, 1, _UIPanelStyle.MINT, _UIPanelStyle.MINT, 0, 0))
+	_carry_bar.custom_minimum_size = Vector2(174, 10)
+	_carry_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_carry_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_capacity_meter.add_child(_carry_bar)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(spacer)
+	var craft := Button.new()
+	craft.name = "CraftButton"
+	Workshop.action_button(craft, "hammer", "打开制作（C）")
+	craft.custom_minimum_size = Vector2(40, 40)
+	craft.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	craft.pressed.connect(func():
 		close_panel()
 		open_crafting_requested.emit()
 	)
-	header.add_child(craft_btn)
-
-	var close_btn := Button.new()
-	close_btn.text = "关闭"
-	close_btn.custom_minimum_size = Vector2(82, 38)
-	close_btn.add_theme_font_size_override("font_size", 18)
-	close_btn.pressed.connect(func():
+	header.add_child(craft)
+	var close := Button.new()
+	close.name = "CloseButton"
+	Workshop.action_button(close, "close", "关闭背包（I / Tab）")
+	close.custom_minimum_size = Vector2(40, 40)
+	close.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	close.pressed.connect(func():
 		close_panel()
 		closed.emit()
 	)
-	header.add_child(close_btn)
+	header.add_child(close)
+	content.add_child(HSeparator.new())
 
-	_summary_lbl = Label.new()
-	_summary_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
-	_summary_lbl.add_theme_font_size_override("font_size", 16)
-	_summary_lbl.add_theme_color_override("font_color", Color(0.84, 0.90, 0.96))
-	vbox.add_child(_summary_lbl)
-
-	var sep := HSeparator.new()
-	vbox.add_child(sep)
-
-	# Main body: Left grid + Main Hand row, Right detail panel
 	var body := HBoxContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	body.add_theme_constant_override("separation", 12)
-	vbox.add_child(body)
+	body.add_theme_constant_override("separation", 10)
+	content.add_child(body)
+	var rail := VBoxContainer.new()
+	rail.add_theme_constant_override("separation", 3)
+	body.add_child(rail)
+	var toggles := ButtonGroup.new()
+	for id: String in CATEGORIES:
+		var tab := Button.new()
+		tab.name = id
+		Workshop.action_button(tab, "mystery" if id == "knowledge" else id, CATEGORIES[id])
+		tab.add_theme_constant_override("icon_max_width", 25)
+		tab.custom_minimum_size = Vector2(44, 33)
+		tab.toggle_mode = true
+		tab.button_group = toggles
+		tab.button_pressed = id == "all"
+		tab.pressed.connect(_on_category_pressed.bind(id))
+		tab.add_theme_stylebox_override("pressed", _UIPanelStyle.make_chamfer_panel(2, 2, Color("#476548"), _UIPanelStyle.MINT, 4, 2))
+		tab.add_theme_stylebox_override("hover_pressed", tab.get_theme_stylebox("pressed"))
+		_category_buttons[id] = tab
+		rail.add_child(tab)
 
-	var left_col := VBoxContainer.new()
-	left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	left_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	left_col.add_theme_constant_override("separation", 10)
-	body.add_child(left_col)
-
+	var stack_column := VBoxContainer.new()
+	stack_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stack_column.add_theme_constant_override("separation", 5)
+	body.add_child(stack_column)
 	_grid_panel = PanelContainer.new()
-	_grid_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_grid_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_UIPanelStyle.apply_chamfer_panel(_grid_panel, 3, 3, Color(0.07, 0.08, 0.10, 0.90), Color(1.0, 1.0, 1.0, 0.92), 10.0, 10.0)
-	left_col.add_child(_grid_panel)
-
+	_UIPanelStyle.apply_chamfer_panel(_grid_panel, 2, 2, _UIPanelStyle.WELL, Color("#425a4a"), 7, 7)
+	stack_column.add_child(_grid_panel)
 	_grid_widget = _InventoryGridWidget.new()
 	_grid_widget.configure(0, 96, _panel_frame, true)
-	_grid_widget.item_hovered.connect(_on_grid_item_hovered)
-	_grid_widget.item_hover_ended.connect(_on_grid_item_hover_ended)
 	_grid_widget.item_clicked.connect(_on_grid_item_clicked)
 	_grid_widget.item_dragged_outside.connect(_on_grid_item_dragged_outside)
 	_grid_widget.item_dropped_at.connect(_on_grid_item_dropped_at)
 	_grid_panel.add_child(_grid_widget)
 	if inventory != null:
-		_grid_widget.setup(inventory, warp_controller)
+		_grid_widget.setup(inventory, warp_controller, false)
 
-	# Dedicated compact Main Hand row right below the grid
-	var mh_bar := PanelContainer.new()
-	mh_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_UIPanelStyle.apply_chamfer_panel(mh_bar, 3, 3, Color(0.08, 0.09, 0.12, 0.92), Color(1.0, 1.0, 1.0, 0.92), 12.0, 8.0)
-	left_col.add_child(mh_bar)
+	_details_panel = PanelContainer.new()
+	_UIPanelStyle.inset(_details_panel)
+	body.add_child(_details_panel)
+	var details := VBoxContainer.new()
+	details.add_theme_constant_override("separation", 7)
+	_details_panel.add_child(details)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.follow_focus = true
+	details.add_child(scroll)
+	var rv := VBoxContainer.new()
+	rv.add_theme_constant_override("separation", 8)
+	rv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(rv)
 
-	var mh_row := HBoxContainer.new()
-	mh_row.add_theme_constant_override("separation", 12)
-	mh_row.alignment = BoxContainer.ALIGNMENT_BEGIN
-	mh_bar.add_child(mh_row)
+	var item_header := HBoxContainer.new()
+	item_header.add_theme_constant_override("separation", 10)
+	rv.add_child(item_header)
+	_preview_frame = PanelContainer.new()
+	_preview_frame.mouse_filter = Control.MOUSE_FILTER_STOP
+	_preview_frame.custom_minimum_size = Vector2(100, 100)
+	_UIPanelStyle.apply_chamfer_panel(_preview_frame, 2, 2, _UIPanelStyle.SURFACE, _UIPanelStyle.LINE, 0, 0)
+	item_header.add_child(_preview_frame)
+	var image_area := Control.new()
+	image_area.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_preview_frame.add_child(image_area)
+	_preview_icon = _InventoryGridWidget.add_centered_icon(image_area, null, 96)
+	var item_text := VBoxContainer.new()
+	item_text.alignment = BoxContainer.ALIGNMENT_CENTER
+	item_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	item_header.add_child(item_text)
+	_preview_name_lbl = _label("", 21, _UIPanelStyle.CREAM)
+	_preview_name_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	item_text.add_child(_preview_name_lbl)
+	_preview_type_icon = _make_symbol("", 24)
+	_preview_type_icon.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_preview_type_icon.mouse_filter = Control.MOUSE_FILTER_STOP
+	item_text.add_child(_preview_type_icon)
+	rv.add_child(HSeparator.new())
+	_preview_dur_bar = ProgressBar.new()
+	_preview_dur_bar.show_percentage = false
+	_preview_dur_bar.custom_minimum_size = Vector2(0, 10)
+	_preview_dur_bar.mouse_filter = Control.MOUSE_FILTER_STOP
+	rv.add_child(_preview_dur_bar)
+	_preview_desc_lbl = _label("", 15, _UIPanelStyle.MUTED)
+	_preview_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rv.add_child(_preview_desc_lbl)
+	_actions_box = GridContainer.new()
+	_actions_box.columns = 4
+	_actions_box.add_theme_constant_override("h_separation", 5)
+	_actions_box.add_theme_constant_override("v_separation", 4)
+	details.add_child(_actions_box)
 
+	content.add_child(HSeparator.new())
+	var footer := HBoxContainer.new()
+	footer.add_theme_constant_override("separation", 12)
+	content.add_child(footer)
 	_main_hand_slot = PanelContainer.new()
 	_main_hand_slot.custom_minimum_size = Vector2(MAIN_HAND_SLOT_SIZE, MAIN_HAND_SLOT_SIZE)
-	_main_hand_slot.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	_main_hand_slot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_main_hand_slot.mouse_filter = Control.MOUSE_FILTER_STOP
 	_main_hand_slot.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_style_main_hand_slot(false, false)
-	mh_row.add_child(_main_hand_slot)
-
+	footer.add_child(_main_hand_slot)
 	_main_hand_inner = Control.new()
-	_main_hand_inner.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_main_hand_inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_main_hand_slot.add_child(_main_hand_inner)
-
 	_main_hand_slot.mouse_entered.connect(_on_main_hand_mouse_entered)
 	_main_hand_slot.mouse_exited.connect(_on_main_hand_mouse_exited)
 	_main_hand_slot.gui_input.connect(_on_main_hand_gui_input)
+	var footer_spacer := Control.new()
+	footer_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	footer.add_child(footer_spacer)
+	_slime_status = _make_symbol("slime", 40, "身体状态")
+	footer.add_child(_slime_status)
+	resized.connect(_fit_frame)
+	_fit_frame()
 
-	var mh_text_col := VBoxContainer.new()
-	mh_text_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	mh_text_col.alignment = BoxContainer.ALIGNMENT_CENTER
-	mh_text_col.add_theme_constant_override("separation", 4)
-	mh_row.add_child(mh_text_col)
+func _fit_frame() -> void:
+	if _panel_frame == null or size.x < 320:
+		return
+	var side := clampf((size.x - 860.0) / (2.0 * size.x), 0.018, 0.06)
+	var top := clampf((size.y - 530.0) / (2.0 * size.y), 0.015, 0.08)
+	_panel_frame.anchor_left = side
+	_panel_frame.anchor_right = 1.0 - side
+	_panel_frame.anchor_top = top
+	_panel_frame.anchor_bottom = 1.0 - top
+	_details_panel.custom_minimum_size.x = clampf(size.x * (1.0 - 2.0 * side) * 0.31, 238, 390)
 
-	var mh_title := Label.new()
-	mh_title.text = "主手"
-	mh_title.add_theme_font_size_override("font_size", 19)
-	mh_title.add_theme_color_override("font_color", Color(0.55, 0.96, 0.84))
-	mh_text_col.add_child(mh_title)
+func _make_symbol(id: String, pixels: int, hint: String = "") -> TextureRect:
+	var rect := TextureRect.new()
+	rect.texture = _Icons.get_symbol(id)
+	rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	rect.custom_minimum_size = Vector2(pixels, pixels)
+	rect.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	rect.tooltip_text = hint
+	rect.accessibility_name = hint
+	rect.mouse_filter = Control.MOUSE_FILTER_STOP if not hint.is_empty() else Control.MOUSE_FILTER_IGNORE
+	return rect
 
-	var mh_hint := Label.new()
-	mh_hint.text = "主手槽（拖入物品即可手持）"
-	mh_hint.autowrap_mode = TextServer.AUTOWRAP_WORD
-	mh_hint.add_theme_font_size_override("font_size", 14)
-	mh_hint.add_theme_color_override("font_color", Color(0.76, 0.82, 0.90))
-	mh_text_col.add_child(mh_hint)
+func _label(value: String, font_size: int, tint: Color) -> Label:
+	var label := Label.new()
+	label.text = value
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", tint)
+	return label
 
-	# Right fixed-width detail panel
-	var right_panel := PanelContainer.new()
-	right_panel.custom_minimum_size = Vector2(256, 0)
-	right_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_UIPanelStyle.apply_chamfer_panel(right_panel, 4, 3, Color(0.09, 0.10, 0.12, 0.94), Color(1.0, 1.0, 1.0, 0.92), 12.0, 10.0)
-	body.add_child(right_panel)
-
-	var rv := VBoxContainer.new()
-	rv.add_theme_constant_override("separation", 8)
-	right_panel.add_child(rv)
-
-	var pv_box := PanelContainer.new()
-	pv_box.custom_minimum_size = Vector2(180, 180)
-	pv_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	_UIPanelStyle.apply_chamfer_panel(pv_box, 3, 3, Color(0.06, 0.07, 0.09, 0.96), Color(1.0, 1.0, 1.0, 0.92), 4.0, 4.0)
-	rv.add_child(pv_box)
-
-	var vp_c := SubViewportContainer.new()
-	vp_c.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	vp_c.stretch = true
-	vp_c.stretch_shrink = 4
-	vp_c.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	vp_c.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var pix_sh := load("res://shaders/pixelate_3d_ui.gdshader") as Shader
-	if pix_sh != null:
-		var smat := ShaderMaterial.new()
-		smat.shader = pix_sh
-		smat.set_shader_parameter("color_steps", 12.0)
-		smat.set_shader_parameter("enable_outline", true)
-		vp_c.material = smat
-	pv_box.add_child(vp_c)
-
-	var vp := SubViewport.new()
-	vp.own_world_3d = true
-	vp.transparent_bg = true
-	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	vp.msaa_3d = Viewport.MSAA_DISABLED
-	vp.gui_disable_input = true
-	vp_c.add_child(vp)
-
-	var root3d := Node3D.new()
-	vp.add_child(root3d)
-
-	var we := WorldEnvironment.new()
-	var env := Environment.new()
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.68, 0.74, 0.82)
-	env.ambient_light_energy = 0.95
-	we.environment = env
-	root3d.add_child(we)
-
-	var dl := DirectionalLight3D.new()
-	dl.rotation_degrees = Vector3(-35.0, 25.0, 0.0)
-	dl.light_energy = 1.15
-	dl.shadow_enabled = true
-	root3d.add_child(dl)
-
-	var cam := Camera3D.new()
-	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
-	cam.size = 1.25
-	cam.position = Vector3(0.0, 0.24, 4.0)
-	cam.rotation = Vector3.ZERO
-	root3d.add_child(cam)
-
-	_preview_holder = Node3D.new()
-	root3d.add_child(_preview_holder)
-
-	_preview_name_lbl = Label.new()
-	_preview_name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_preview_name_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
-	_preview_name_lbl.add_theme_font_size_override("font_size", 21)
-	_preview_name_lbl.add_theme_color_override("font_color", Color(0.55, 0.96, 0.84))
-	rv.add_child(_preview_name_lbl)
-
-	_preview_props_lbl = Label.new()
-	_preview_props_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
-	_preview_props_lbl.add_theme_font_size_override("font_size", 15)
-	_preview_props_lbl.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0))
-	rv.add_child(_preview_props_lbl)
-
-	_preview_dur_bar = ProgressBar.new()
-	_preview_dur_bar.min_value = 0.0
-	_preview_dur_bar.max_value = 100.0
-	_preview_dur_bar.value = 100.0
-	_preview_dur_bar.show_percentage = false
-	_preview_dur_bar.custom_minimum_size = Vector2(0, 12)
-	_preview_dur_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var dur_bg := StyleBoxFlat.new()
-	dur_bg.bg_color = Color(0.05, 0.06, 0.10, 0.95)
-	_preview_dur_bar.add_theme_stylebox_override("background", dur_bg)
-	rv.add_child(_preview_dur_bar)
-
-	_preview_desc_lbl = Label.new()
-	_preview_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
-	_preview_desc_lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_preview_desc_lbl.add_theme_font_size_override("font_size", 15)
-	_preview_desc_lbl.add_theme_color_override("font_color", Color(0.76, 0.82, 0.90))
-	rv.add_child(_preview_desc_lbl)
-
-	var act_sep := HSeparator.new()
-	rv.add_child(act_sep)
-
-	_actions_box = GridContainer.new()
-	_actions_box.columns = 2
-	_actions_box.add_theme_constant_override("h_separation", 6)
-	_actions_box.add_theme_constant_override("v_separation", 6)
-	_actions_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rv.add_child(_actions_box)
-
-	# Bottom subtle hint
-	var hint_lbl := Label.new()
-	hint_lbl.text = "悬停堆叠展开单件耐久 · 拖入主手槽手持 · 拖出面板外吐出到地面"
-	hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint_lbl.add_theme_font_size_override("font_size", 14)
-	hint_lbl.add_theme_color_override("font_color", Color(0.62, 0.70, 0.80))
-	vbox.add_child(hint_lbl)
+func _on_category_pressed(id: String) -> void:
+	_grid_widget.set_category(id)
+	_selected_info = {}
+	refresh(false)
 
 func _build_main_hand_info(inst: ItemInstance) -> Dictionary:
 	var info := _InventoryGridWidget.build_item_info_for_instance(inst, -1)
@@ -370,14 +340,14 @@ func _build_main_hand_info(inst: ItemInstance) -> Dictionary:
 func _style_main_hand_slot(hovered: bool, selected: bool) -> void:
 	if _main_hand_slot == null:
 		return
-	var bg := Color(0.10, 0.11, 0.13, 0.94)
-	var border := Color(1.0, 1.0, 1.0, 0.92)
+	var bg := _UIPanelStyle.SURFACE
+	var border := _UIPanelStyle.LINE
 	if selected:
-		bg = Color(0.20, 0.21, 0.24, 0.98)
-		border = Color(1.0, 1.0, 1.0, 1.0)
+		bg = Color("#344f3e")
+		border = _UIPanelStyle.MINT
 	if hovered:
-		bg = Color(0.28, 0.29, 0.32, 0.98)
-		border = Color(1.0, 1.0, 1.0, 1.0)
+		bg = Color("#3d5847")
+		border = _UIPanelStyle.CREAM
 	_UIPanelStyle.apply_chamfer_panel(_main_hand_slot, 3, 2, bg, border, 0.0, 0.0)
 
 func _refresh_main_hand_slot() -> void:
@@ -389,35 +359,23 @@ func _refresh_main_hand_slot() -> void:
 
 	var mh: ItemInstance = inventory.get_main_hand_item() if inventory != null else null
 	if mh == null:
-		var empty_lbl := Label.new()
-		empty_lbl.text = "空"
-		empty_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		empty_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		empty_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		empty_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		empty_lbl.add_theme_font_size_override("font_size", 18)
-		empty_lbl.add_theme_color_override("font_color", Color(0.55, 0.62, 0.72, 0.85))
-		_main_hand_inner.add_child(empty_lbl)
+		_InventoryGridWidget.add_centered_icon(_main_hand_inner, _Icons.get_symbol("hand"), 32)
+		_main_hand_slot.tooltip_text = "主手 · 空\n拖入一件物品以手持。"
 	else:
+		_main_hand_slot.tooltip_text = "主手 · %s\n拖回背包以卸下，拖出面板以吐出。%s" % [mh.get_def().display_name, _throw_hint(mh.get_def())]
 		var info := _build_main_hand_info(mh)
 		_InventoryGridWidget.populate_item_slot_contents(_main_hand_inner, info, MAIN_HAND_SLOT_SIZE)
 
+	_main_hand_slot.accessibility_name = _main_hand_slot.tooltip_text
 	_style_main_hand_slot(_mh_hovered, bool(_selected_info.get("is_main_hand", false)))
 
 func _on_main_hand_mouse_entered() -> void:
 	_mh_hovered = true
 	_style_main_hand_slot(true, bool(_selected_info.get("is_main_hand", false)))
-	var mh: ItemInstance = inventory.get_main_hand_item() if inventory != null else null
-	if mh != null:
-		_hovered_info = _build_main_hand_info(mh)
-		_update_detail_panel(_hovered_info)
 
 func _on_main_hand_mouse_exited() -> void:
 	_mh_hovered = false
 	_style_main_hand_slot(false, bool(_selected_info.get("is_main_hand", false)))
-	if not _mh_dragging:
-		_hovered_info = {}
-		_update_detail_panel(_selected_info)
 
 func _on_main_hand_gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
@@ -462,6 +420,7 @@ func _input(event: InputEvent) -> void:
 			else:
 				if not info.is_empty():
 					_selected_info = info
+					_grid_widget.mark_selected({})
 					_update_detail_panel(_selected_info)
 					_rebuild_action_buttons(_selected_info)
 					_style_main_hand_slot(_mh_hovered, true)
@@ -482,24 +441,9 @@ func _start_mh_drag(cur_pos: Vector2) -> void:
 
 	var item_id := String(_mh_press_info.get("item_id", ""))
 	if not item_id.is_empty():
-		var icon_vp := _InventoryGridWidget._build_static_3d_icon(item_id)
-		icon_vp.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		icon_vp.offset_left = 4
-		icon_vp.offset_top = 4
-		icon_vp.offset_right = -4
-		icon_vp.offset_bottom = -14
-		inner.add_child(icon_vp)
+		_InventoryGridWidget.add_centered_icon(inner, _Icons.get_icon(item_id), 64, -3)
 
-	_mh_drag_ghost_hint = Label.new()
-	_mh_drag_ghost_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_mh_drag_ghost_hint.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	_mh_drag_ghost_hint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_mh_drag_ghost_hint.offset_bottom = -2
-	_mh_drag_ghost_hint.add_theme_font_size_override("font_size", 13)
-	_mh_drag_ghost_hint.add_theme_color_override("font_outline_color", Color(0.04, 0.05, 0.08, 0.95))
-	_mh_drag_ghost_hint.add_theme_constant_override("outline_size", 3)
-	_mh_drag_ghost_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	inner.add_child(_mh_drag_ghost_hint)
+	_mh_drag_ghost_hint = _InventoryGridWidget.add_drag_symbol(inner)
 
 	add_child(_mh_drag_ghost)
 	_update_mh_drag_ghost(cur_pos)
@@ -514,20 +458,21 @@ func _update_mh_drag_ghost(cur_pos: Vector2) -> void:
 	if is_outside:
 		if warp_locked:
 			_UIPanelStyle.apply_chamfer_panel(_mh_drag_ghost, 3, 2, Color(0.28, 0.14, 0.14, 0.90), Color(0.95, 0.45, 0.45, 0.95), 0.0, 0.0)
-			_mh_drag_ghost_hint.text = "跃迁锁定"
-			_mh_drag_ghost_hint.add_theme_color_override("font_color", Color(1.0, 0.55, 0.55))
+			_mh_drag_ghost_hint.texture = _Icons.get_symbol("close")
 		else:
 			_UIPanelStyle.apply_chamfer_panel(_mh_drag_ghost, 3, 2, Color(0.26, 0.18, 0.10, 0.92), Color(1.0, 0.78, 0.36, 1.0), 0.0, 0.0)
-			_mh_drag_ghost_hint.text = "松手吐出"
-			_mh_drag_ghost_hint.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
+			_mh_drag_ghost_hint.texture = _Icons.get_symbol("drop")
 	elif over_grid:
 		_UIPanelStyle.apply_chamfer_panel(_mh_drag_ghost, 3, 2, Color(0.14, 0.22, 0.24, 0.94), Color(0.55, 0.96, 0.84, 1.0), 0.0, 0.0)
-		_mh_drag_ghost_hint.text = "收回背包"
-		_mh_drag_ghost_hint.add_theme_color_override("font_color", Color(0.75, 1.0, 0.92))
+		_mh_drag_ghost_hint.texture = _Icons.get_symbol("unequip")
 	else:
 		_UIPanelStyle.apply_chamfer_panel(_mh_drag_ghost, 3, 2, Color(0.16, 0.17, 0.19, 0.92), Color(1.0, 1.0, 1.0, 0.98), 0.0, 0.0)
-		_mh_drag_ghost_hint.text = "主手"
-		_mh_drag_ghost_hint.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0))
+		_mh_drag_ghost_hint.texture = _Icons.get_symbol("hand")
+
+func cancel_active_drag() -> void:
+	_cancel_mh_drag()
+	if _grid_widget != null:
+		_grid_widget.cancel_drag()
 
 func _cancel_mh_drag() -> void:
 	_mh_press_active = false
@@ -547,21 +492,14 @@ func _on_grid_item_dropped_at(info: Dictionary, global_pos: Vector2) -> void:
 			var mh := inventory.get_main_hand_item()
 			if mh != null:
 				_selected_info = _build_main_hand_info(mh)
+				_grid_widget.mark_selected({})
 				_update_detail_panel(_selected_info)
 				_rebuild_action_buttons(_selected_info)
 				_style_main_hand_slot(_mh_hovered, true)
 
-func _on_grid_item_hovered(info: Dictionary) -> void:
-	_hovered_info = info.duplicate()
-	_update_detail_panel(_hovered_info)
-
-func _on_grid_item_hover_ended() -> void:
-	_hovered_info = {}
-	if not _selected_info.is_empty():
-		_update_detail_panel(_selected_info)
-
 func _on_grid_item_clicked(info: Dictionary) -> void:
 	_selected_info = info.duplicate()
+	_grid_widget.mark_selected(_selected_info)
 	_update_detail_panel(_selected_info)
 	_rebuild_action_buttons(_selected_info)
 	_style_main_hand_slot(_mh_hovered, false)
@@ -570,32 +508,20 @@ func _on_grid_item_dragged_outside(stack_index: int, count: int) -> void:
 	if stack_index >= 0 and count > 0:
 		drop_requested.emit(stack_index, count)
 
-func _set_preview_mesh(item_id: String) -> void:
-	if _preview_holder == null:
-		return
-	if item_id == _preview_item_id and _preview_holder.get_child_count() > 0:
-		return
-	_preview_item_id = item_id
-	for c in _preview_holder.get_children():
-		c.queue_free()
-	if item_id.is_empty():
-		return
-	var vis := ItemMeshBuilder.build_item_visual(item_id, 1.85)
-	_preview_holder.add_child(vis)
-
 func _update_detail_panel(info: Dictionary) -> void:
 	if _preview_name_lbl == null:
 		return
 	var item_id := String(info.get("item_id", ""))
 	if item_id.is_empty():
-		_set_preview_mesh("")
-		_preview_name_lbl.text = "无物品"
-		_preview_props_lbl.text = ""
+		_preview_icon.texture = null
+		_preview_frame.tooltip_text = ""
+		_preview_type_icon.visible = false
+		_preview_name_lbl.text = ""
 		_preview_dur_bar.visible = false
-		_preview_desc_lbl.text = "悬停左侧格位查看 3D 模型与单件耐久，点击选中进行操作。"
+		_preview_desc_lbl.text = ""
 		return
 
-	_set_preview_mesh(item_id)
+	_preview_icon.texture = _Icons.get_icon(item_id)
 	var def := ItemDatabase.get_item(item_id)
 	var inst: ItemInstance = info.get("inst", null)
 	var dur: float = clampf(float(info.get("durability", inst.durability if inst != null else 100.0)), 0.0, 100.0)
@@ -603,28 +529,38 @@ func _update_detail_panel(info: Dictionary) -> void:
 	var is_unit: bool = bool(info.get("is_expanded_unit", false))
 
 	_preview_name_lbl.text = def.display_name if def != null else item_id
+	var category := def.category if def != null else ""
+	_preview_type_icon.tooltip_text = CATEGORIES.get(category, "")
+	_preview_type_icon.accessibility_name = _preview_type_icon.tooltip_text
+	_preview_type_icon.texture = _Icons.get_symbol("mystery" if category == "knowledge" else category)
+	_preview_type_icon.visible = _preview_type_icon.texture != null
 
 	var dur_label := def.get_durability_label() if def != null else "耐久"
 	var dur_prefix := "单件%s" % dur_label if is_unit else ("%s" % dur_label if cnt <= 1 else "平均%s" % dur_label)
 	var prop_lines: Array[String] = []
 	if bool(info.get("is_main_hand", false)):
-		prop_lines.append("槽位: 主手（手持中）")
-	prop_lines.append("%s: %d%%" % [dur_prefix, int(round(dur))])
+		prop_lines.append("手持中")
+	prop_lines.append("%s　%d%%" % [dur_prefix, int(round(dur))])
 
 	if def != null:
-		var unit_m := def.mass_kg
-		if is_unit or cnt <= 1:
-			var m_val := inst.get_total_mass() if (inst != null and not is_unit and inst.count == 1) else unit_m
-			prop_lines.append("质量: %.2f kg" % m_val)
-		else:
-			prop_lines.append("数量: ×%d  |  总重: %.2f kg" % [cnt, unit_m * float(cnt)])
+		var contents_mass := 0.0
+		var total_mass := def.mass_kg * cnt
+		# Plain grouped stacks have a representative instance. Stateful stacks are never grouped.
+		if inst != null and inst.has_instance_data() and inst.count == cnt and not is_unit:
+			total_mass = inst.get_total_mass()
+			contents_mass = inst.get_contents_mass()
+		prop_lines.append_array(ItemInstance.get_inspection_weights(def, cnt, total_mass, contents_mass))
 		if def.is_container and inst != null:
-			prop_lines.append("盛装 (%.1f/%.1f): %s" % [
-				inst.get_contents_total_units(),
-				def.container_capacity,
-				inst.get_contents_summary(),
-			])
-	_preview_props_lbl.text = "\n".join(prop_lines)
+			prop_lines.append(inst.get_inspection_contents())
+			var dose := inst.get_contents_total_units() if info.get("is_main_hand", false) else ItemInstance.BACKPACK_DRINK_UNITS
+			var effects := inst.get_inspection_drink(dose)
+			if not effects.is_empty():
+				prop_lines.append(effects)
+		prop_lines.append_array(def.get_inspection_properties())
+	_preview_frame.tooltip_text = "\n".join(prop_lines)
+	_preview_frame.accessibility_name = "%s\n%s" % [_preview_name_lbl.text, _preview_frame.tooltip_text]
+	_preview_dur_bar.tooltip_text = "%s　%d%%" % [dur_prefix, roundi(dur)]
+	_preview_dur_bar.accessibility_name = _preview_dur_bar.tooltip_text
 
 	_preview_dur_bar.visible = true
 	_preview_dur_bar.value = dur
@@ -637,12 +573,33 @@ func _update_detail_panel(info: Dictionary) -> void:
 		fill_sb.bg_color = Color(0.95, 0.34, 0.30)
 	_preview_dur_bar.add_theme_stylebox_override("fill", fill_sb)
 
-	_preview_desc_lbl.text = def.description if def != null else ""
+	if def != null and not def.description.is_empty():
+		prop_lines.append("")
+		prop_lines.append(def.description)
+	_preview_desc_lbl.text = "\n".join(prop_lines)
 
 func _rebuild_action_buttons(info: Dictionary) -> void:
 	if _actions_box == null:
 		return
+	# Keep the same native tooltip, focus and popup while unrelated inventory state changes.
+	var state: Array = []
+	if inventory != null and not info.is_empty():
+		var index: int = info.get("stack_index", -1)
+		var held: bool = info.get("is_main_hand", false)
+		var subject := inventory.get_main_hand_item() if held else (inventory.stacks[index] if index >= 0 and index < inventory.stacks.size() else null)
+		state = [subject, index, held, warp_controller != null and warp_controller.is_warping]
+		if not held and subject != null and subject.get_def().is_container:
+			state.append(subject.contents.is_empty())
+			state.append(ItemInstance.get_drink_blocker(subject.contents))
+			if not subject.contents.is_empty():
+				for target in inventory.get_containers(true):
+					if target != subject:
+						state.append([target, target == inventory.main_hand_item, target.get_contents_total_units(), target.get_container_capacity()])
+	if state == _action_state:
+		return
+	_action_state = state
 	for c in _actions_box.get_children():
+		_actions_box.remove_child(c)
 		c.queue_free()
 
 	if inventory == null or info.is_empty():
@@ -654,14 +611,14 @@ func _rebuild_action_buttons(info: Dictionary) -> void:
 		var mh := inventory.get_main_hand_item()
 		if mh == null:
 			return
-		var unequip_btn := _make_action_btn("卸下主手")
+		var unequip_btn := _make_action_btn("unequip", "卸下主手")
 		unequip_btn.pressed.connect(func():
 			if inventory != null:
 				inventory.unequip_main_hand()
 		)
 		_actions_box.add_child(unequip_btn)
 
-		var drop_mh_btn := _make_action_btn("吐出到地面")
+		var drop_mh_btn := _make_action_btn("drop", "吐出到地面" + ("（跃迁中锁定）" if warp_locked else ""))
 		drop_mh_btn.disabled = warp_locked
 		drop_mh_btn.pressed.connect(func(): main_hand_drop_requested.emit())
 		_actions_box.add_child(drop_mh_btn)
@@ -677,12 +634,13 @@ func _rebuild_action_buttons(info: Dictionary) -> void:
 	if def == null:
 		return
 
-	var equip_btn := _make_action_btn("装备主手")
+	var equip_btn := _make_action_btn("equip", "装备主手 · " + _throw_hint(def))
 	equip_btn.pressed.connect(func():
 		if inventory != null and inventory.equip_to_main_hand_from_stack(idx):
 			var mh := inventory.get_main_hand_item()
 			if mh != null:
 				_selected_info = _build_main_hand_info(mh)
+				_grid_widget.mark_selected({})
 				_update_detail_panel(_selected_info)
 				_rebuild_action_buttons(_selected_info)
 				_style_main_hand_slot(_mh_hovered, true)
@@ -690,89 +648,95 @@ func _rebuild_action_buttons(info: Dictionary) -> void:
 	_actions_box.add_child(equip_btn)
 
 	if def.is_mortar_tool:
-		var mortar_btn := _make_action_btn("捣药")
+		var mortar_btn := _make_action_btn("mortar", "捣药")
 		mortar_btn.pressed.connect(func(): mortar_requested.emit(idx))
+		_UIPanelStyle.accent_button(mortar_btn)
 		_actions_box.add_child(mortar_btn)
 
 	if def.is_container:
 		if not inst.contents.is_empty():
-			var drink_btn := _make_action_btn("饮用")
+			var blocker := ItemInstance.get_drink_blocker(inst.contents)
+			var drink_btn := _make_action_btn("use", "饮用" if blocker.is_empty() else blocker)
+			drink_btn.disabled = not blocker.is_empty()
 			drink_btn.pressed.connect(func(): use_requested.emit(idx))
+			_UIPanelStyle.accent_button(drink_btn)
 			_actions_box.add_child(drink_btn)
 
-			var emp_btn := _make_action_btn("倒空")
+			var targets := inventory.get_containers(true)
+			targets.erase(inst)
+			if not targets.is_empty():
+				var pour := MenuButton.new()
+				_make_action_btn("pour", "分装液体 · 选择目标容器和份数，按原比例转移。", pour)
+				pour.flat = false
+				var popup := pour.get_popup()
+				for i in targets.size():
+					var target := targets[i]
+					var amounts := "%s / %s" % [ItemInstance.format_units(target.get_contents_total_units()),
+						ItemInstance.format_units(target.get_container_capacity())]
+					var label := target.get_def().display_name + ("（主手）" if target == inventory.main_hand_item else "")
+					popup.add_icon_item(_Icons.get_icon(target.item_id), "%s · %s" % [label, amounts], i)
+					popup.set_item_tooltip(i, target.get_contents_summary(true))
+					popup.set_item_disabled(i, target.get_contents_total_units() >= target.get_container_capacity())
+				popup.id_pressed.connect(func(id: int):
+					var target := targets[id]
+					var limit := minf(inst.get_contents_total_units(), target.get_container_capacity() - target.get_contents_total_units())
+					_pour_dialog.choose(target, limit, func(units: float): inventory.transfer_contents(inst, target, units))
+				)
+				_actions_box.add_child(pour)
+
+			var emp_btn := _make_action_btn("empty", "倒空")
 			emp_btn.pressed.connect(func(): empty_container_requested.emit(idx))
 			_actions_box.add_child(emp_btn)
-	elif def.is_consumable:
-		var use_btn := _make_action_btn("食用/使用")
+	elif def.placed_scene != null or def.is_consumable or def.category == "knowledge":
+		var use_btn := _make_action_btn("use", "阅读卷轴" if def.category == "knowledge" else ("选择地面放置" if def.placed_scene != null else "食用/使用"))
 		use_btn.pressed.connect(func(): use_requested.emit(idx))
+		_UIPanelStyle.accent_button(use_btn)
 		_actions_box.add_child(use_btn)
 
-	var drop1_btn := _make_action_btn("吐出1个")
+	var drop1_btn := _make_action_btn("drop", "吐出 1 个" + ("（跃迁中锁定）" if warp_locked else ""))
 	drop1_btn.disabled = warp_locked
 	drop1_btn.pressed.connect(func(): drop_requested.emit(idx, 1))
 	_actions_box.add_child(drop1_btn)
 
-func _make_action_btn(label_text: String) -> Button:
-	var btn := Button.new()
-	btn.text = label_text
-	btn.custom_minimum_size = Vector2(0, 34)
-	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn.add_theme_font_size_override("font_size", 16)
+func _throw_hint(def: ItemDefinition) -> String:
+	return "按住 T 瞄准，松开投掷，命中时碎裂。" if def.shatter_radius > 0.0 else "按 R 向光标投掷。"
+
+func _make_action_btn(symbol: String, hint: String, btn: Button = null) -> Button:
+	if btn == null:
+		btn = Button.new()
+	Workshop.action_button(btn, symbol, hint)
+	btn.custom_minimum_size = Vector2(40, 40)
 	return btn
 
-func refresh() -> void:
-	if not visible or inventory == null or slime_stats == null or _summary_lbl == null:
-		return
-
-	_cancel_mh_drag()
-
+func _refresh_capacity() -> void:
 	var carry_w := inventory.get_total_mass()
 	var wmax := inventory.get_max_carry_mass()
-	var mob := slime_stats.get_total_move_mult(carry_w)
-	var wb_str := "工作台:有" if inventory.has_workbench() else "工作台:无"
-	_summary_lbl.text = "质量 %.1f/%.0f kg  |  负重 %.2f/%.1f kg  |  机动 %.2f×  |  %s" % [
-		slime_stats.mass, slime_stats.max_mass, carry_w, wmax, mob, wb_str
-	]
+	_capacity_meter.tooltip_text = "体内容量 · 负重 %.2f / %.2f kg" % [carry_w, wmax]
+	_capacity_meter.accessibility_name = _capacity_meter.tooltip_text
+	_carry_bar.max_value = maxf(wmax, 0.001)
+	_carry_bar.value = carry_w
+	_slime_status.tooltip_text = "质量 %.1f kg\n机动 %.2f×" % [
+		slime_stats.mass, slime_stats.get_total_move_mult(carry_w)]
+	_slime_status.accessibility_name = _slime_status.tooltip_text
 
-	if _grid_widget != null:
-		_grid_widget.refresh()
-
-	var mh := inventory.get_main_hand_item()
-
-	if bool(_selected_info.get("is_main_hand", false)):
-		if mh != null:
-			_selected_info = _build_main_hand_info(mh)
-		elif not inventory.stacks.is_empty():
-			var first := inventory.stacks[0]
-			_selected_info = _InventoryGridWidget.build_item_info_for_instance(first, 0)
-		else:
-			_selected_info = {}
-	elif inventory.stacks.is_empty():
-		if mh != null:
-			_selected_info = _build_main_hand_info(mh)
-		else:
-			_selected_info = {}
-	else:
-		# Keep existing selection valid if stack_index still matches, otherwise select first stack
-		var sel_idx: int = int(_selected_info.get("stack_index", -1))
-		var sel_id: String = String(_selected_info.get("item_id", ""))
-		if sel_idx < 0 or sel_idx >= inventory.stacks.size() or inventory.stacks[sel_idx].item_id != sel_id:
-			var first := inventory.stacks[0]
-			_selected_info = _InventoryGridWidget.build_item_info_for_instance(first, 0)
-		else:
-			var cur := inventory.stacks[sel_idx]
-			_selected_info["inst"] = cur
-			_selected_info["durability"] = cur.durability
-			_selected_info["count"] = cur.count
-
-	_refresh_main_hand_slot()
-
-	if _selected_info.is_empty():
-		_hovered_info = {}
-		_update_detail_panel({})
-		_rebuild_action_buttons({})
+func refresh(rebuild_grid := true) -> void:
+	if not visible or inventory == null or slime_stats == null or _capacity_meter == null:
 		return
 
-	_update_detail_panel(_hovered_info if not _hovered_info.is_empty() else _selected_info)
+	if _mh_press_active and _mh_press_info.get("inst") != inventory.get_main_hand_item():
+		_cancel_mh_drag()
+
+	_refresh_capacity()
+	if rebuild_grid:
+		_grid_widget.refresh()
+	var mh := inventory.get_main_hand_item()
+	if mh != null and (bool(_selected_info.get("is_main_hand", false)) or
+			(inventory.stacks.is_empty() and _grid_widget.category_filter == "all")):
+		_selected_info = _build_main_hand_info(mh)
+	else:
+		_selected_info = _grid_widget.selected_info(_selected_info)
+	_grid_widget.mark_selected({} if _selected_info.get("is_main_hand", false) else _selected_info)
+	_refresh_main_hand_slot()
+
+	_update_detail_panel(_selected_info)
 	_rebuild_action_buttons(_selected_info)

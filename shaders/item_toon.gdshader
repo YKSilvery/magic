@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode cull_back, ambient_light_disabled, specular_disabled;
 
 #include "res://shaders/stylized_light.gdshaderinc"
+#include "res://shaders/collapse_ring.gdshaderinc"
 
 // Universal crisp binary 2-tone cel shader for all 3D items, dropped loot,
 // inventory 3D icons/previews, brewing vessels/ingredients, and crafting props.
@@ -16,6 +17,16 @@ uniform float spec_strength : hint_range(0.0, 1.0) = 0.28;
 uniform float rim_strength : hint_range(0.0, 1.0) = 0.20;
 uniform float alpha_override : hint_range(0.0, 1.0) = 1.0;
 
+uniform float collapse_decay : hint_range(0.0, 1.0) = 0.0;
+
+instance uniform bool world_fixture = false;
+global uniform float sim_time;
+varying vec2 world_xz;
+
+void vertex() {
+	world_xz = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
+}
+
 void fragment() {
 	if (alpha_override < 0.99) {
 		vec2 px = floor(FRAGCOORD.xy);
@@ -24,10 +35,20 @@ void fragment() {
 			discard;
 		}
 	}
-	ALBEDO = albedo_color.rgb;
+	ALBEDO = mix(albedo_color.rgb, cr_collapsed_color(albedo_color.rgb), collapse_decay);
+	float glow = 1.0 - collapse_decay;
+	if (world_fixture && collapse_active > 0.5) {
+		vec2 frontier = cr_eval_collapse(world_xz, collapse_center.xz, collapse_radius, sim_time);
+		if (frontier.x > 0.5) {
+			ALBEDO = cr_collapsed_color(ALBEDO);
+			glow = 0.0;
+		} else if (frontier.y > 0.5) {
+			ALBEDO = CR_SOLID_RED;
+		}
+	}
 	ROUGHNESS = 0.5;
 	if (emission_strength > 0.001) {
-		EMISSION = emission_color.rgb * emission_strength;
+		EMISSION = emission_color.rgb * emission_strength * glow;
 	}
 }
 

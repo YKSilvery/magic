@@ -3,6 +3,8 @@ extends ScrollContainer
 
 const _UIPanelStyle = preload("res://scripts/ui/ui_panel_style.gd")
 
+const _Icons = preload("res://scripts/ui/pixel_icons.gd")
+
 signal item_hovered(info: Dictionary)
 signal item_hover_ended()
 signal item_clicked(info: Dictionary)
@@ -24,8 +26,10 @@ var _bounds_control: Control = null
 var _expand_inline: bool = true
 
 var _grid: GridContainer = null
-var _empty_lbl: Label = null
+var _empty_state: TextureRect
 var _selected_group_key: String = ""
+var category_filter := "all"
+var _empty_slot_style: StyleBox
 
 # Inline hover-expand state (non-occluding, expands directly inside _grid)
 var _expanded_group_key: String = ""
@@ -42,6 +46,7 @@ var _press_start_pos: Vector2 = Vector2.ZERO
 var _press_info: Dictionary = {}
 var _drag_ghost: PanelContainer = null
 var _drag_ghost_hint: Label = null
+var _drag_symbol: TextureRect
 
 # Cached groups built on refresh
 var _groups: Array[Dictionary] = []
@@ -55,15 +60,31 @@ func _ready() -> void:
 	_recompute_auto_columns()
 	refresh()
 	call_deferred("_recompute_auto_columns")
+	get_v_scroll_bar().value_changed.connect(func(_value: float): queue_redraw())
+
+# Empty wells continue the inventory shelving below the actual stacks. They do
+# not create controls, consume input or impose a fixed number of slots.
+func _draw() -> void:
+	if not _auto_columns or _groups.is_empty() or _grid == null:
+		return
+	if _empty_slot_style == null:
+		_empty_slot_style = _UIPanelStyle.make_chamfer_panel(2, 2, Color("#20332f"), Color("#364b42"), 0, 0)
+	var occupied := _groups.size() + maxi(0, _expanded_unit_cells.size() - 1)
+	var stride := _cell_size + 8
+	var last_row := floori((size.y + scroll_vertical + 8) / stride)
+	for row in range(maxi(0, floori(float(scroll_vertical) / stride)), last_row):
+		for col in _columns:
+			if row * _columns + col >= occupied:
+				draw_style_box(_empty_slot_style, Rect2(col * stride, row * stride - scroll_vertical, _cell_size, _cell_size))
 
 func _exit_tree() -> void:
-	_cancel_drag()
+	cancel_drag()
 	_collapse_expanded(true)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_VISIBILITY_CHANGED:
 		if not is_visible_in_tree():
-			_cancel_drag()
+			cancel_drag()
 			_collapse_expanded(true)
 		else:
 			_recompute_auto_columns()
@@ -83,7 +104,7 @@ func configure(p_columns: int, p_cell_size: int = 74, p_bounds_control: Control 
 		_columns = maxi(1, p_columns)
 	if _grid != null:
 		_grid.columns = _columns
-	refresh()
+	refresh(true)
 
 func get_columns() -> int:
 	return _columns
@@ -106,12 +127,12 @@ func _recompute_auto_columns() -> void:
 		_columns = cols
 		_grid.columns = _columns
 
-func setup(p_inventory: Inventory, p_warp_controller: WarpController = null) -> void:
+func setup(p_inventory: Inventory, p_warp_controller: WarpController = null, track_changes := true) -> void:
 	if inventory != null and inventory.inventory_changed.is_connected(refresh):
 		inventory.inventory_changed.disconnect(refresh)
 	inventory = p_inventory
 	warp_controller = p_warp_controller
-	if inventory != null and not inventory.inventory_changed.is_connected(refresh):
+	if track_changes and inventory != null and not inventory.inventory_changed.is_connected(refresh):
 		inventory.inventory_changed.connect(refresh)
 	refresh()
 
@@ -134,36 +155,120 @@ func _ensure_grid() -> void:
 	_grid.add_theme_constant_override("v_separation", 8)
 	wrap.add_child(_grid)
 
-	_empty_lbl = Label.new()
-	_empty_lbl.text = "（背包为空）"
-	_empty_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_empty_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
-	_empty_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_empty_lbl.add_theme_font_size_override("font_size", 18)
-	_empty_lbl.add_theme_color_override("font_color", Color(0.68, 0.74, 0.82))
-	_empty_lbl.visible = false
-	wrap.add_child(_empty_lbl)
+	_empty_state = TextureRect.new()
+	_empty_state.texture = _Icons.get_symbol("bag")
+	_empty_state.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_empty_state.custom_minimum_size = Vector2(40, 40)
+	_empty_state.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_empty_state.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_empty_state.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_empty_state.mouse_filter = Control.MOUSE_FILTER_STOP
+	wrap.add_child(_empty_state)
 
-func refresh() -> void:
+func refresh(force := false) -> void:
 	_ensure_grid()
 	_recompute_auto_columns()
-	_collapse_expanded(true)
-	_cancel_drag()
-
-	for child in _grid.get_children():
-		_grid.remove_child(child)
-		child.queue_free()
-	_groups.clear()
-
-	if inventory == null or inventory.stacks.is_empty():
-		_empty_lbl.visible = true
+	var next_groups: Array[Dictionary] = []
+	if inventory != null:
+		next_groups = _build_groups()
+	_empty_state.visible = next_groups.is_empty()
+	_empty_state.tooltip_text = "背包为空" if inventory == null or inventory.stacks.is_empty() else "此分类暂无物品"
+	_empty_state.accessibility_name = _empty_state.tooltip_text
+	if not force and next_groups == _groups:
 		return
-	_empty_lbl.visible = false
 
-	_groups = _build_groups()
-	for grp in _groups:
-		var cell := _create_cell(grp["collapsed_info"], grp, false)
-		_grid.add_child(cell)
+	var by_key := {}
+	for group in next_groups:
+		by_key[group.key] = group
+	# Preserve the actual hovered Control (and an open stack) whenever its item
+	# data still matches. A stale stack index, by contrast, must not be draggable.
+	var reusable := {}
+	if _expanded_collapsed_cell != null and (force or _expanded_collapsed_cell.get_meta("_snapshot") != by_key.get(_expanded_group_key)):
+		_collapse_expanded(true)
+	for cell in _grid.get_children():
+		if cell in _expanded_unit_cells:
+			continue
+		var key: String = cell.get_meta("_group_key")
+		if not force and cell.get_meta("_snapshot") == by_key.get(key):
+			reusable[key] = cell
+		else:
+			if _press_info.get("_group_key", "") == key:
+				cancel_drag()
+			_grid.remove_child(cell)
+			cell.queue_free()
+	_groups = next_groups
+	var at := 0
+	for group in _groups:
+		var cell: Control = reusable.get(group.key)
+		if cell == null:
+			cell = _create_cell(group.collapsed_info, group, false)
+			_grid.add_child(cell)
+		if cell.get_index() != at:
+			_grid.move_child(cell, at)
+		at += 1
+		if cell == _expanded_collapsed_cell:
+			for unit in _expanded_unit_cells:
+				if unit.get_index() != at:
+					_grid.move_child(unit, at)
+				at += 1
+	queue_redraw()
+
+func set_category(id: String) -> void:
+	if category_filter == id:
+		return
+	cancel_drag()
+	_collapse_expanded(true)
+	category_filter = id
+	_selected_group_key = ""
+	scroll_vertical = 0
+	refresh()
+
+func _matches_filter(inst: ItemInstance, def: ItemDefinition) -> bool:
+	match category_filter:
+		"all":
+			return true
+		"container":
+			return def.is_container
+		"fuel":
+			return float(inst.contents.get("fuel", 0.0)) > 0.0
+		"consumable":
+			if not def.is_container:
+				return def.is_consumable
+			for substance in inst.contents:
+				var part := ItemDatabase.get_item(String(substance))
+				if part == null or not part.is_consumable:
+					return false
+			return not inst.contents.is_empty()
+	return def.category == category_filter
+
+# Return the displayed group (or its individual unit) for an actual instance.
+# Keeping the original stack reference makes filtered clicks/dragging unambiguous.
+func selected_info(previous: Dictionary) -> Dictionary:
+	var inst: ItemInstance = previous.get("inst")
+	for group in _groups:
+		if group.primary_inst == inst:
+			if previous.get("is_expanded_unit", false):
+				var single := build_item_info_for_instance(inst, group.primary_stack_index)
+				single["count"] = 1
+				single["is_expanded_unit"] = true
+				return single
+			return group.collapsed_info.duplicate()
+		for unit in group.units:
+			if unit.inst == inst:
+				return unit.duplicate()
+	return _groups[0].collapsed_info.duplicate() if not _groups.is_empty() else {}
+
+func mark_selected(info: Dictionary) -> void:
+	_selected_group_key = ""
+	var inst: ItemInstance = info.get("inst")
+	for group in _groups:
+		if group.primary_inst == inst or (group.is_stackable_group and inst != null and group.item_id == inst.item_id and not inst.has_instance_data()):
+			_selected_group_key = group.key
+			break
+	for cell in _grid.get_children():
+		var is_unit := _expanded_unit_cells.has(cell)
+		var hovered := is_inside_tree() and get_viewport().gui_get_hovered_control() == cell
+		_style_cell(cell, hovered, cell.get_meta("_group_key") == _selected_group_key and not is_unit, is_unit)
 
 func _build_groups() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
@@ -174,10 +279,10 @@ func _build_groups() -> Array[Dictionary]:
 		if inst == null or inst.count <= 0:
 			continue
 		var def := inst.get_def()
-		if def == null:
+		if def == null or not _matches_filter(inst, def):
 			continue
 
-		var is_stackable := (def.max_stack > 1 and not def.is_container and not def.is_mortar_tool and inst.contents.is_empty())
+		var is_stackable := (def.max_stack > 1 and not def.is_container and not def.is_mortar_tool and not inst.has_instance_data())
 		if is_stackable:
 			if not stackable_map.has(inst.item_id):
 				var grp_key := "stack:" + inst.item_id
@@ -216,7 +321,7 @@ func _build_groups() -> Array[Dictionary]:
 					"is_expanded_unit": true,
 				})
 		else:
-			var grp_key := "single:%d" % i
+			var grp_key := "single:%d" % inst.uid
 			var info := {
 				"item_id": inst.item_id,
 				"stack_index": i,
@@ -230,6 +335,7 @@ func _build_groups() -> Array[Dictionary]:
 				"key": grp_key,
 				"item_id": inst.item_id,
 				"is_stackable_group": false,
+				"contents_units": inst.get_contents_total_units(),
 				"total_count": inst.count,
 				"durability_sum": inst.durability * float(inst.count),
 				"min_durability": inst.durability,
@@ -276,6 +382,20 @@ func _create_cell(info: Dictionary, grp: Dictionary, is_unit_cell: bool) -> Pane
 
 	# Wire mouse events
 	cell.set_meta("_group_key", grp_key)
+	if not is_unit_cell:
+		cell.set_meta("_snapshot", grp)
+	var def := ItemDatabase.get_item(info.item_id)
+	var item_name := def.display_name if def != null else String(info.item_id)
+	var tip := PackedStringArray([item_name])
+	if is_unit_cell:
+		tip.append("堆叠内的单件")
+	elif int(grp.get("total_count", 1)) > 1:
+		tip.append("×%d · 悬停展开" % grp.total_count)
+	if _auto_columns:
+		tip.append("点击查看，拖至主手以装备。")
+		tip.append("拖出背包以吐出（跃迁中锁定）。")
+	cell.tooltip_text = "\n".join(tip)
+	cell.accessibility_name = cell.tooltip_text
 	cell.mouse_entered.connect(func():
 		_is_hovering_any = true
 		_collapse_grace_timer = 0.0
@@ -314,17 +434,17 @@ func _create_cell(info: Dictionary, grp: Dictionary, is_unit_cell: bool) -> Pane
 	return cell
 
 func _style_cell(cell: PanelContainer, hovered: bool, selected: bool, is_unit_cell: bool) -> void:
-	var bg := Color(0.10, 0.11, 0.13, 0.94)
-	var border := Color(0.92, 0.92, 0.94, 0.85)
+	var bg := Color("#233832")
+	var border := Color("#687d65")
 	if is_unit_cell:
-		bg = Color(0.22, 0.23, 0.25, 0.96)
-		border = Color(1.0, 1.0, 1.0, 1.0)
+		bg = Color("#314b3f")
+		border = Color("#93aa83")
 	if selected:
-		bg = Color(0.20, 0.21, 0.24, 0.98)
-		border = Color(1.0, 1.0, 1.0, 1.0)
+		bg = Color("#334c3c")
+		border = Color("#b8e295")
 	if hovered:
-		bg = Color(0.28, 0.29, 0.32, 0.98)
-		border = Color(1.0, 1.0, 1.0, 1.0)
+		bg = Color("#3a5345")
+		border = Color("#eee6bf")
 	_UIPanelStyle.apply_chamfer_panel(cell, 3, 2, bg, border, 0.0, 0.0)
 
 static func build_item_info_for_instance(inst: ItemInstance, stack_index: int = -1) -> Dictionary:
@@ -347,20 +467,13 @@ static func populate_item_slot_contents(inner: Control, info: Dictionary, cell_s
 	if item_id.is_empty():
 		return
 
-	# Static 3D item icon
-	var icon_vp := _build_static_3d_icon(item_id)
-	icon_vp.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	icon_vp.offset_left = 4
-	icon_vp.offset_top = 4
-	icon_vp.offset_right = -4
-	icon_vp.offset_bottom = -10
-	inner.add_child(icon_vp)
+	add_centered_icon(inner, _Icons.get_icon(item_id), maxi(32, floori(float(cell_size - 2) / 32.0) * 32), -2)
 
 	# Container fill indicator (top-left blue/cyan bar if container is non-empty)
 	var inst: ItemInstance = info.get("inst", null)
 	var def := ItemDatabase.get_item(item_id)
 	if def != null and def.is_container and inst != null and not inst.contents.is_empty():
-		var cap := maxf(0.001, def.container_capacity)
+		var cap := maxf(0.001, inst.get_container_capacity())
 		var ratio := clampf(inst.get_contents_total_units() / cap, 0.0, 1.0)
 		var fill_bg := ColorRect.new()
 		fill_bg.color = Color(0.05, 0.07, 0.11, 0.85)
@@ -393,7 +506,7 @@ static func populate_item_slot_contents(inner: Control, info: Dictionary, cell_s
 		badge.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 		badge.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		badge.offset_right = -5
-		badge.offset_bottom = -9
+		badge.offset_bottom = -5 if float(info.get("durability", 100)) >= 100 else -9
 		badge.add_theme_font_size_override("font_size", 16)
 		badge.add_theme_color_override("font_color", Color(1.0, 0.98, 0.86))
 		badge.add_theme_color_override("font_outline_color", Color(0.04, 0.05, 0.08, 0.95))
@@ -401,8 +514,11 @@ static func populate_item_slot_contents(inner: Control, info: Dictionary, cell_s
 		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		inner.add_child(badge)
 
-	# Crisp horizontal durability bar along bottom edge
+	# Full-condition stacks stay visually quiet. Damage and single-unit inspection
+	# retain the condition strip next to the exact percentage in the detail view.
 	var dur: float = clampf(float(info.get("durability", 100.0)), 0.0, 100.0)
+	if dur >= 100.0 and not info.get("is_expanded_unit", false):
+		return
 	var bar_bg := ColorRect.new()
 	bar_bg.color = Color(0.05, 0.06, 0.09, 0.92)
 	bar_bg.anchor_left = 0.0
@@ -425,56 +541,35 @@ static func populate_item_slot_contents(inner: Control, info: Dictionary, cell_s
 	bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar_bg.add_child(bar_fill)
 
-static func _build_static_3d_icon(item_id: String) -> SubViewportContainer:
-	var vp_c := SubViewportContainer.new()
-	vp_c.stretch = true
-	vp_c.stretch_shrink = 2
-	vp_c.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	vp_c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+static func add_centered_icon(parent: Control, texture: Texture2D, pixels: int, y_offset: int = 0) -> TextureRect:
+	var icon := TextureRect.new()
+	icon.name = "PixelIcon"
+	icon.texture = texture
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(icon)
+	icon.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	icon.offset_left = -pixels * 0.5
+	icon.offset_right = pixels * 0.5
+	icon.offset_top = -pixels * 0.5 + y_offset
+	icon.offset_bottom = pixels * 0.5 + y_offset
+	return icon
 
-	var vp := SubViewport.new()
-	vp.own_world_3d = true
-	vp.transparent_bg = true
-	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
-	vp.msaa_3d = Viewport.MSAA_DISABLED
-	vp.gui_disable_input = true
-	vp_c.add_child(vp)
-
-	var root3d := Node3D.new()
-	vp.add_child(root3d)
-
-	var we := WorldEnvironment.new()
-	var env := Environment.new()
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.72, 0.78, 0.88)
-	env.ambient_light_energy = 1.05
-	we.environment = env
-	root3d.add_child(we)
-
-	var dl := DirectionalLight3D.new()
-	dl.rotation_degrees = Vector3(-38.0, 32.0, 0.0)
-	dl.light_energy = 1.15
-	dl.shadow_enabled = true
-	root3d.add_child(dl)
-
-	var cam := Camera3D.new()
-	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
-	cam.size = 0.95
-	cam.position = Vector3(0.0, 0.12, 3.2)
-	cam.rotation_degrees = Vector3(-5.0, 0.0, 0.0)
-	root3d.add_child(cam)
-
-	var holder := Node3D.new()
-	holder.rotation_degrees = Vector3(14.0, 34.0, 0.0)
-	root3d.add_child(holder)
-
-	var vis := ItemMeshBuilder.build_item_visual(item_id, 1.35)
-	var aabb := ItemMeshBuilder.compute_local_aabb(vis, true)
-	if aabb.size != Vector3.ZERO:
-		vis.position = -aabb.get_center()
-	holder.add_child(vis)
-
-	return vp_c
+static func add_drag_symbol(parent: Control) -> TextureRect:
+	var icon := TextureRect.new()
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(icon)
+	icon.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	icon.offset_left = -25
+	icon.offset_top = -25
+	icon.offset_right = -3
+	icon.offset_bottom = -3
+	return icon
 
 func _expand_group(grp: Dictionary, anchor_cell: Control) -> void:
 	if not is_inside_tree() or _is_dragging or _grid == null:
@@ -498,6 +593,7 @@ func _expand_group(grp: Dictionary, anchor_cell: Control) -> void:
 	_expanded_unit_cells.clear()
 	_collapse_grace_timer = 0.0
 	anchor_cell.visible = false
+	queue_redraw()
 
 	_expand_tween = create_tween()
 	_expand_tween.set_parallel(true)
@@ -526,6 +622,7 @@ func _collapse_expanded(_immediate: bool = false) -> void:
 				_grid.remove_child(u_cell)
 			u_cell.queue_free()
 	_expanded_unit_cells.clear()
+	queue_redraw()
 
 	if _expanded_collapsed_cell != null and is_instance_valid(_expanded_collapsed_cell):
 		_expanded_collapsed_cell.visible = true
@@ -579,7 +676,7 @@ func _input(event: InputEvent) -> void:
 			var grp_key := String(info.get("_group_key", ""))
 			info.erase("_group_key")
 
-			_cancel_drag()
+			cancel_drag()
 
 			if was_dragging:
 				var is_outside := _bounds_control != null and not _bounds_control.get_global_rect().has_point(release_pos)
@@ -611,13 +708,7 @@ func _start_drag(cur_pos: Vector2) -> void:
 	_drag_ghost.add_child(inner)
 
 	var item_id := String(_press_info.get("item_id", ""))
-	var icon_vp := _build_static_3d_icon(item_id)
-	icon_vp.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	icon_vp.offset_left = 4
-	icon_vp.offset_top = 4
-	icon_vp.offset_right = -4
-	icon_vp.offset_bottom = -14
-	inner.add_child(icon_vp)
+	add_centered_icon(inner, _Icons.get_icon(item_id), maxi(32, floori(float(_cell_size - 2) / 32.0) * 32), -3)
 
 	_drag_ghost_hint = Label.new()
 	_drag_ghost_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -629,6 +720,7 @@ func _start_drag(cur_pos: Vector2) -> void:
 	_drag_ghost_hint.add_theme_constant_override("outline_size", 3)
 	_drag_ghost_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	inner.add_child(_drag_ghost_hint)
+	_drag_symbol = add_drag_symbol(inner)
 
 	add_child(_drag_ghost)
 	_update_drag_ghost(cur_pos)
@@ -639,15 +731,15 @@ func _update_drag_ghost(cur_pos: Vector2) -> void:
 	_drag_ghost.global_position = cur_pos - Vector2(float(_cell_size) * 0.5, float(_cell_size) * 0.5)
 	var is_outside := _bounds_control != null and not _bounds_control.get_global_rect().has_point(cur_pos)
 	var warp_locked := warp_controller != null and warp_controller.is_warping
+	_drag_symbol.visible = is_outside
+	_drag_ghost_hint.visible = not is_outside
 	if is_outside:
 		if warp_locked:
 			_UIPanelStyle.apply_chamfer_panel(_drag_ghost, 3, 2, Color(0.28, 0.14, 0.14, 0.90), Color(0.95, 0.45, 0.45, 0.95), 0.0, 0.0)
-			_drag_ghost_hint.text = "跃迁锁定"
-			_drag_ghost_hint.add_theme_color_override("font_color", Color(1.0, 0.55, 0.55))
+			_drag_symbol.texture = _Icons.get_symbol("close")
 		else:
 			_UIPanelStyle.apply_chamfer_panel(_drag_ghost, 3, 2, Color(0.26, 0.18, 0.10, 0.92), Color(1.0, 0.78, 0.36, 1.0), 0.0, 0.0)
-			_drag_ghost_hint.text = "松手吐出"
-			_drag_ghost_hint.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
+			_drag_symbol.texture = _Icons.get_symbol("drop")
 	else:
 		_UIPanelStyle.apply_chamfer_panel(_drag_ghost, 3, 2, Color(0.16, 0.17, 0.19, 0.92), Color(1.0, 1.0, 1.0, 0.98), 0.0, 0.0)
 		var inst: ItemInstance = _press_info.get("inst", null)
@@ -655,7 +747,7 @@ func _update_drag_ghost(cur_pos: Vector2) -> void:
 		_drag_ghost_hint.text = "×%d" % cnt if cnt > 1 else ""
 		_drag_ghost_hint.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0))
 
-func _cancel_drag() -> void:
+func cancel_drag() -> void:
 	_press_active = false
 	_is_dragging = false
 	_press_info = {}
@@ -663,6 +755,7 @@ func _cancel_drag() -> void:
 		_drag_ghost.queue_free()
 	_drag_ghost = null
 	_drag_ghost_hint = null
+	_drag_symbol = null
 
 static func _durability_color(dur: float) -> Color:
 	if dur >= 65.0:

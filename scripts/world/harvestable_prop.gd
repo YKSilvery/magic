@@ -1,5 +1,5 @@
 class_name HarvestableProp
-extends StaticBody3D
+extends "res://scripts/world/world_fixture.gd"
 
 signal depleted(prop: HarvestableProp)
 signal tree_felled(prop: HarvestableProp, fall_dir: Vector3, fallen_log: FallenTreeLog)
@@ -11,10 +11,11 @@ const ShakeFXScript := preload("res://scripts/visual/shake_fx.gd")
 @export var leaf_color: Color = Color(0.38, 0.76, 0.42)
 @export var leaf_tip_color: Color = Color(0.68, 0.88, 0.44)
 
+var guaranteed_branch := false
+var unstable := false
 var max_hp: float = 80.0
 var current_hp: float = 80.0
 var is_depleted: bool = false
-var is_collapsed_disabled: bool = false
 var interact_radius_bonus: float = 0.0
 
 var _mesh_root: Node3D = null
@@ -136,6 +137,23 @@ func setup_prop(
 	_ensure_mesh_root()
 	_build_hp_bar()
 
+func make_unstable() -> void:
+	if prop_kind != "tree" or unstable:
+		return
+	unstable = true
+	_mesh_root.rotation.z = 0.055
+	# Exposed root splinters mark the weak side of an otherwise ordinary trunk.
+	var bark := ItemMeshBuilder.make_toon_material(Color("#81634c"))
+	for i in 3:
+		var splinter := BoxMesh.new()
+		splinter.size = Vector3(0.09, prop_height * 0.12, 0.10)
+		var chip := MeshInstance3D.new()
+		chip.mesh = splinter
+		chip.material_override = bark
+		chip.position = Vector3((i - 1) * 0.12, prop_height * 0.09, 0.22)
+		chip.rotation.z = (i - 1) * 0.39
+		_mesh_root.add_child(chip)
+
 func _build_hp_bar() -> void:
 	if _hp_bar_mesh == null or not is_instance_valid(_hp_bar_mesh):
 		var existing := get_node_or_null("HPBar3D") as MeshInstance3D
@@ -168,13 +186,11 @@ func _build_hp_bar() -> void:
 func is_interactable() -> bool:
 	return not is_depleted and not is_collapsed_disabled
 
-func set_collapsed_state(collapsed: bool) -> void:
-	is_collapsed_disabled = collapsed
-	if collapsed and _hp_bar_mesh != null and is_instance_valid(_hp_bar_mesh):
+func _on_collapse_changed() -> void:
+	if is_collapsed_disabled and _hp_bar_mesh != null and is_instance_valid(_hp_bar_mesh):
 		_hp_bar_mesh.visible = false
 
 func get_hover_info(detailed: bool) -> Dictionary:
-	var _unused := detailed
 	if is_collapsed_disabled:
 		var cname := "树桩" if prop_kind == "stump" else ("树木" if prop_kind == "tree" else "岩石")
 		return {
@@ -189,16 +205,19 @@ func get_hover_info(detailed: bool) -> Dictionary:
 			"accent": Color(0.68, 0.54, 0.38),
 		}
 	if prop_kind == "tree":
-		return {
-			"title": "树木",
-			"body": "高大的林木。徒手攻击只能震动枝叶，需在主手装备粗制斧头等斧类工具方可砍伐。",
-			"accent": Color(0.45, 0.86, 0.48),
-		}
-	return {
-		"title": "岩石",
-		"body": "坚硬的天然岩块。徒手攻击无法造成损伤，需要更坚硬的采掘工具。",
-		"accent": Color(0.76, 0.78, 0.82),
-	}
+		var body := "主手装备能劈砍的工具即可砍伐。"
+		if detailed:
+			body += "\n倒下后继续劈砍可获得朽木。"
+			body += "\n砍倒时有 %.1f%% 几率掉落 %s" % [
+				100.0 if guaranteed_branch else GameConfig.PERFECT_BRANCH_CHANCE * 100.0, ItemInstance.get_inspection_drop("perfect_branch", 1, 1),
+			]
+			body += "\n另有 %d%% 几率掉落完美的种子。" % roundi(GameConfig.PERFECT_SEED_CHANCE * 100.0)
+		return {"title": "树木", "body": body, "accent": Color(0.45, 0.86, 0.48)}
+	var body := "用锤力至少 16 的工具破碎。"
+	if detailed and not is_depleted:
+		body += "\n掉落 " + ItemInstance.get_inspection_drop("mat_pebble", GameConfig.HARVEST_DROP_MIN, GameConfig.HARVEST_DROP_MAX)
+	return {"title": "岩石", "body": body, "accent": Color(0.76, 0.78, 0.82)}
+
 
 func trigger_hit_shake(intensity: float = 0.14, duration: float = 0.28, hit_dir: Vector3 = Vector3.ZERO) -> void:
 	if _shake_fx == null:
@@ -338,6 +357,15 @@ func _process(delta: float) -> void:
 
 	_update_leaves(delta)
 
+func get_interaction_responses(_context: Dictionary) -> Dictionary:
+	if is_depleted or is_collapsed_disabled:
+		return {}
+	if prop_kind == "rock":
+		return {"hammer": {"minimum": 16.0}}
+	if prop_kind != "tree":
+		return {}
+	return {"cut": 1.0, "hammer": 1.0, "impact": 1.0, "pick": 1.0} if unstable else {"cut": 1.0}
+
 func apply_tool_attack(damage: float, held_item: ItemInstance, hit_from: Vector3 = Vector3.ZERO) -> Dictionary:
 	if is_depleted or is_collapsed_disabled:
 		return {
@@ -348,30 +376,36 @@ func apply_tool_attack(damage: float, held_item: ItemInstance, hit_from: Vector3
 			"item_id": "",
 		}
 
+	var result: Variant = InteractionResolver.strike(self, held_item, hit_from, damage)
+	if result is Dictionary:
+		return result
+	if _hp_bar_mesh != null and is_instance_valid(_hp_bar_mesh):
+		_hp_bar_mesh.visible = false
+	return {
+		"hit": true,
+		"damaged": false,
+		"depleted": false,
+		"dropped": 0,
+		"item_id": "",
+		"prop_kind": prop_kind,
+		"tool_wear": 0.0,
+	}
+
+func play_harvest_contact(hit_from: Vector3) -> void:
 	var my_pos := global_position if is_inside_tree() else position
 	trigger_hit_shake(0.14, 0.28, my_pos - hit_from)
 
 	if prop_kind == "tree":
 		_spawn_falling_leaves(12)
 
-	var item_def: ItemDefinition = held_item.get_def() if held_item != null else null
-	var item_tool_type := String(item_def.get("tool_type")) if item_def != null and item_def.get("tool_type") != null else ""
-	var has_axe := (held_item != null and held_item.durability > 0.001 and item_tool_type == "axe")
-	var can_damage := (prop_kind == "tree" and has_axe)
-
-	if not can_damage:
-		if _hp_bar_mesh != null and is_instance_valid(_hp_bar_mesh):
-			_hp_bar_mesh.visible = false
-		return {
-			"hit": true,
-			"damaged": false,
-			"depleted": false,
-			"dropped": 0,
-			"item_id": "",
-			"prop_kind": prop_kind,
-			"tool_wear": 0.0,
-		}
-
+func apply_interaction(result: Dictionary, context: Dictionary) -> Dictionary:
+	var hit_from: Vector3 = context.get("hit_from", Vector3.ZERO)
+	play_harvest_contact(hit_from)
+	var my_pos := global_position if is_inside_tree() else position
+	if unstable:
+		var actor := get_tree().get_first_node_in_group("player") as Node3D if is_inside_tree() else null
+		return _fell_tree(my_pos, actor.global_position if is_instance_valid(actor) else hit_from, result.has("cut"))
+	var damage := float(result.hammer) if prop_kind == "rock" else float(result.cut)
 	if _hp_bar_mesh == null or not is_instance_valid(_hp_bar_mesh):
 		_build_hp_bar()
 
@@ -380,29 +414,18 @@ func apply_tool_attack(damage: float, held_item: ItemInstance, hit_from: Vector3
 	if _hp_bar_mat != null:
 		_hp_bar_mat.set_shader_parameter("ratio", clampf(current_hp / maxf(max_hp, 1.0), 0.0, 1.0))
 
+	if prop_kind == "rock":
+		is_depleted = current_hp <= 0.001
+		if is_depleted:
+			notify_navigation_changed()
+			collision_layer = 0
+			hide()
+			queue_free()
+		return {"hit": true, "damaged": true, "depleted": is_depleted, "item_id": "mat_pebble",
+			"dropped": GameConfig.roll_rock_pebbles() if is_depleted else 0,
+			"tool_wear": 3.0, "prop_kind": "rock"}
 	if current_hp <= 0.001:
-		if prop_kind == "tree":
-			return _fell_tree(my_pos, hit_from)
-
-		is_depleted = true
-		_hp_bar_mesh.visible = false
-		if _mesh_root != null and is_instance_valid(_mesh_root):
-			_mesh_root.visible = false
-		collision_layer = 0
-		collision_mask = 0
-		if is_in_group("interactables"):
-			remove_from_group("interactables")
-		_spawn_falling_leaves(18)
-		depleted.emit(self)
-		return {
-			"hit": true,
-			"damaged": true,
-			"depleted": true,
-			"dropped": randi_range(2, 4),
-			"item_id": "mat_wood",
-			"prop_kind": prop_kind,
-			"tool_wear": 5.0,
-		}
+		return _fell_tree(my_pos, hit_from, true)
 
 	return {
 		"hit": true,
@@ -414,8 +437,10 @@ func apply_tool_attack(damage: float, held_item: ItemInstance, hit_from: Vector3
 		"tool_wear": 5.0,
 	}
 
-func _fell_tree(my_pos: Vector3, hit_from: Vector3) -> Dictionary:
+func _fell_tree(my_pos: Vector3, hit_from: Vector3, cut: bool) -> Dictionary:
 	var fall_dir := Vector3(my_pos.x - hit_from.x, 0.0, my_pos.z - hit_from.z)
+	if unstable:
+		fall_dir = -fall_dir
 	if fall_dir.length_squared() < 0.0001:
 		fall_dir = Vector3(1.0, 0.0, 0.0)
 	else:
@@ -464,6 +489,7 @@ func _fell_tree(my_pos: Vector3, hit_from: Vector3) -> Dictionary:
 		root.add_child(stump_mi)
 	root.visible = true
 
+	notify_navigation_changed()
 	_shrink_collision_to_stump(cut_height_world, cut_radius_world)
 	collision_layer = (1 << 1) | (1 << 4)
 	if not is_in_group("interactables"):
@@ -485,6 +511,8 @@ func _fell_tree(my_pos: Vector3, hit_from: Vector3) -> Dictionary:
 		fallen_log.position = my_pos + Vector3(0.0, cut_height_world, 0.0)
 	fallen_log.setup_fallen_tree(upper_mi, fall_dir, upper_length_world, cut_radius_world, orig_yaw_deg)
 
+	if unstable:
+		fallen_log.warn_and_drop()
 	_spawn_falling_leaves(18)
 	tree_felled.emit(self, fall_dir, fallen_log)
 	depleted.emit(self)
@@ -493,8 +521,9 @@ func _fell_tree(my_pos: Vector3, hit_from: Vector3) -> Dictionary:
 		"hit": true,
 		"damaged": true,
 		"depleted": true,
-		"dropped": 0,
-		"item_id": "mat_wood",
+		"dropped": int(guaranteed_branch or (cut and randf() < GameConfig.PERFECT_BRANCH_CHANCE)),
+		"extra_drops": {"perfect_seed": 1} if randf() < GameConfig.PERFECT_SEED_CHANCE else {},
+		"item_id": "perfect_branch",
 		"prop_kind": "tree",
 		"tool_wear": 5.0,
 		"fall_dir": fall_dir,

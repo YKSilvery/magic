@@ -1,7 +1,14 @@
 class_name Inventory
 extends Node
 
+const Mix = preload("res://scripts/data/mixture.gd")
+const Resolver = preload("res://scripts/interaction/interaction_resolver.gd")
+
+const PORTAL_METAL_COST := 3
+const PORTAL_FUEL_COST := 1.0
+
 signal inventory_changed()
+signal inventory_reset()
 signal main_hand_changed(item: ItemInstance)
 signal items_auto_ejected(ejected_instances: Array[ItemInstance])
 signal item_destroyed_by_durability(item_id: String, count: int)
@@ -19,6 +26,7 @@ func reset() -> void:
 	stacks.clear()
 	main_hand_item = null
 	main_hand_changed.emit(null)
+	inventory_reset.emit()
 	inventory_changed.emit()
 
 func get_total_mass() -> float:
@@ -56,15 +64,14 @@ func get_item_count(item_id: String) -> int:
 			total += s.count
 	return total
 
-func has_workbench() -> bool:
-	return get_item_count("simple_workbench") > 0
-
-func get_containers() -> Array[ItemInstance]:
+func get_containers(include_main_hand := false) -> Array[ItemInstance]:
 	var out: Array[ItemInstance] = []
 	for s in stacks:
 		var def := s.get_def()
 		if def != null and def.is_container and s.durability > 0.001:
 			out.append(s)
+	if include_main_hand and main_hand_item != null and main_hand_item.get_container_capacity() > 0.0 and main_hand_item.durability > 0.001:
+		out.append(main_hand_item)
 	return out
 
 func get_mortar_tools() -> Array[ItemInstance]:
@@ -77,87 +84,96 @@ func get_mortar_tools() -> Array[ItemInstance]:
 
 func get_total_container_content(content_id: String) -> float:
 	var total := 0.0
-	for s in stacks:
+	for s in get_containers():
 		if s.contents.has(content_id):
 			total += float(s.contents[content_id])
 	return total
 
-func consume_container_content(content_id: String, units: float) -> bool:
-	if units <= 0.0 or get_total_container_content(content_id) + 0.0001 < units:
-		return false
+func _pure_liquid_units(content_id: String) -> float:
+	var total := 0.0
+	for vessel in get_containers(true):
+		if vessel.contents.size() == 1:
+			total += float(vessel.contents.get(content_id, 0.0))
+	return total
+
+func _draw_pure_liquid(content_id: String, units: float) -> float:
 	var remaining := units
-	for s in stacks:
-		if remaining <= 0.0001:
+	for vessel in get_containers(true):
+		if remaining <= 0.0:
 			break
-		if s.contents.has(content_id):
-			var avail := float(s.contents[content_id])
-			var take := minf(avail, remaining)
-			var left := avail - take
-			if left <= 0.001:
-				s.contents.erase(content_id)
-			else:
-				s.contents[content_id] = left
-			remaining -= take
+		if vessel.contents.size() == 1 and vessel.contents.has(content_id):
+			remaining -= Mix.total(vessel.take_sample(remaining))
+	return units - remaining
+
+func consume_container_content(content_id: String, units: float) -> bool:
+	if not is_finite(units) or units <= 0.0 or not Mix.fits(units, _pure_liquid_units(content_id)):
+		return false
+	_draw_pure_liquid(content_id, units)
 	inventory_changed.emit()
 	return true
 
 func get_total_fuel_units() -> float:
-	return float(get_item_count("fuel")) + get_total_container_content("fuel")
+	return _pure_liquid_units("fuel")
 
 func consume_fuel_units(max_amount: float) -> float:
-	if max_amount <= 0.0001:
+	if max_amount <= 0.0 or not is_finite(max_amount):
 		return 0.0
-	var remaining := max_amount
-	var consumed := 0.0
-	var changed := false
-
-	# Consume directly from containers (e.g. wood_bowl, reinforced_bowl, glass_vial) first
-	for s in stacks:
-		if remaining <= 0.0001:
-			break
-		if s.contents.has("fuel"):
-			var avail := float(s.contents["fuel"])
-			if avail <= 0.0001:
-				s.contents.erase("fuel")
-				changed = true
-				continue
-			var take := minf(avail, remaining)
-			var left := avail - take
-			if left <= 0.001:
-				s.contents.erase("fuel")
-			else:
-				s.contents["fuel"] = left
-			remaining -= take
-			consumed += take
-			changed = true
-
-	# Then consume whole units from loose "fuel" stacks if still needed
-	var whole_needed := int(floor(remaining + 0.0001))
-	if whole_needed > 0:
-		var i := 0
-		while i < stacks.size() and whole_needed > 0:
-			var s := stacks[i]
-			if s.item_id == "fuel":
-				var take_i := mini(s.count, whole_needed)
-				if take_i > 0:
-					s.count -= take_i
-					whole_needed -= take_i
-					remaining -= float(take_i)
-					consumed += float(take_i)
-					changed = true
-				if s.count <= 0:
-					stacks.remove_at(i)
-					continue
-			i += 1
-
-	if changed:
+	var moved := _draw_pure_liquid("fuel", minf(max_amount, get_total_fuel_units()))
+	if moved > 0.0:
 		inventory_changed.emit()
-	return consumed
+	return moved
+
+func portal_repair_metal_count(include_hand := true) -> int:
+	var count := 0
+	for stack in stacks:
+		if stack.item_id == "mat_metal" and not stack.has_instance_data():
+			count += stack.count
+	if include_hand and main_hand_item != null and main_hand_item.item_id == "mat_metal" and not main_hand_item.has_instance_data():
+		count += main_hand_item.count
+	return count
+
+func can_pay_portal_repair() -> bool:
+	return portal_repair_metal_count() >= PORTAL_METAL_COST and Mix.fits(PORTAL_FUEL_COST, get_total_fuel_units())
+
+func try_repair_portal() -> bool:
+	if not can_pay_portal_repair():
+		return false
+	var from_bag := mini(PORTAL_METAL_COST, portal_repair_metal_count(false))
+	var from_hand := PORTAL_METAL_COST - from_bag
+	if from_bag > 0 and take_ingredients([{"item_id": "mat_metal", "count": from_bag}], false).is_empty():
+		return false
+	_draw_pure_liquid("fuel", PORTAL_FUEL_COST)
+	if from_hand > 0:
+		for piece in from_hand:
+			_spend_unit(main_hand_item)
+		main_hand_changed.emit(main_hand_item)
+	inventory_changed.emit()
+	return true
+
+# Transfer between owned carriers. Only the accepted fraction leaves the source.
+func transfer_contents(source: ItemInstance, target: ItemInstance, units: float) -> Dictionary:
+	if not owns_instance(source) or not owns_instance(target) or source == target:
+		return {}
+	var moved := source.transfer_to(target, units)
+	if not moved.is_empty():
+		inventory_changed.emit()
+	return moved
+
+func advance_states(dt: float) -> void:
+	var expired := false
+	for s in stacks:
+		if not s.states.is_empty() and s.advance_states(dt):
+			expired = true
+	if main_hand_item != null and not main_hand_item.states.is_empty() and main_hand_item.advance_states(dt):
+		main_hand_changed.emit(main_hand_item)
+		expired = true
+	if expired:
+		inventory_changed.emit()
 
 func take_one_unit_for_brewing(item_id: String) -> ItemInstance:
 	for i in range(stacks.size()):
 		var s := stacks[i]
-		if s.item_id == item_id and s.count > 0:
+		if s.item_id == item_id and s.count > 0 and not s.has_instance_data():
 			var taken := s.duplicate_split(1)
 			if s.count <= 0:
 				stacks.remove_at(i)
@@ -167,41 +183,32 @@ func take_one_unit_for_brewing(item_id: String) -> ItemInstance:
 	return null
 
 func take_one_unit_from_stack(stack_index: int) -> ItemInstance:
-	if stack_index < 0 or stack_index >= stacks.size():
-		return null
-	var s := stacks[stack_index]
-	if s == null or s.count <= 0:
-		return null
-	var iid := s.item_id
-	var dur := s.durability
-	s.count -= 1
-	if s.count <= 0:
-		stacks.remove_at(stack_index)
-	inventory_changed.emit()
-	return ItemInstance.new(iid, 1, dur)
+	return remove_from_stack(stack_index, 1)
 
 # Adds an already constructed ItemInstance (preserving container contents & durability)
 func add_instance(inst: ItemInstance) -> bool:
 	if inst == null or inst.count <= 0 or inst.durability <= 0.0:
 		return false
 	var def := inst.get_def()
-	if def == null:
+	if def == null or not def.can_pick_up or def.requires_container:
 		return false
 	if inst.get_total_mass() > get_free_carry_mass() + 0.0001:
 		return false
-	if inst.contents.is_empty() and not def.is_container and not def.is_mortar_tool and def.max_stack > 1:
+	if stacks.has(inst) or inst == main_hand_item:
+		return false
+	if not inst.has_instance_data() and not def.is_container and not def.is_mortar_tool and def.max_stack > 1:
 		var added := add_item(inst.item_id, inst.count, inst.durability)
 		return added == inst.count
 	stacks.append(inst)
 	inventory_changed.emit()
 	return true
 
-# Returns how many units were actually added; limited ONLY by total carry mass W_max.
+# Adds loose items up to the available carry mass. Container contents enter with their vessel.
 func add_item(item_id: String, count: int, durability: float = 100.0) -> int:
 	if count <= 0 or durability <= 0.0:
 		return 0
 	var def := ItemDatabase.get_item(item_id)
-	if def == null:
+	if def == null or not def.can_pick_up or def.requires_container:
 		return 0
 
 	var free_m := get_free_carry_mass()
@@ -217,7 +224,7 @@ func add_item(item_id: String, count: int, durability: float = 100.0) -> int:
 		for s in stacks:
 			if remaining <= 0:
 				break
-			if s.item_id == item_id and s.contents.is_empty() and absf(s.durability - durability) < 0.01 and s.count < def.max_stack:
+			if s.item_id == item_id and not s.has_instance_data() and absf(s.durability - durability) < 0.01 and s.count < def.max_stack:
 				var space := def.max_stack - s.count
 				var put := mini(space, remaining)
 				s.count += put
@@ -285,18 +292,68 @@ func split_stack(stack_index: int, split_count: int) -> bool:
 	inventory_changed.emit()
 	return true
 
-func has_ingredients(inputs: Array) -> bool:
+func _ingredient_counts(inputs: Array) -> Dictionary:
+	var counts := {}
 	for req in inputs:
-		if get_item_count(String(req["item_id"])) < int(req["count"]):
+		var id := String(req["item_id"])
+		counts[id] = int(counts.get(id, 0)) + int(req["count"])
+	return counts
+
+func has_ingredients(inputs: Array) -> bool:
+	var counts := _ingredient_counts(inputs)
+	for s in stacks:
+		if counts.has(s.item_id) and not s.has_instance_data():
+			counts[s.item_id] -= s.count
+	for needed in counts.values():
+		if needed > 0:
 			return false
 	return true
 
-func consume_ingredients(inputs: Array) -> bool:
+# Reserve a whole recipe before notifying the UI. Each piece keeps its own
+# quality, so the mortar can wear and return it independently.
+func take_ingredients(inputs: Array, notify: bool = true) -> Array[ItemInstance]:
+	var result: Array[ItemInstance] = []
 	if not has_ingredients(inputs):
-		return false
-	for req in inputs:
-		remove_item(String(req["item_id"]), int(req["count"]), true)
-	return true
+		return result
+	var counts := _ingredient_counts(inputs)
+	for s: ItemInstance in stacks.duplicate():
+		var needed := int(counts.get(s.item_id, 0))
+		if needed <= 0 or s.has_instance_data():
+			continue
+		var take := mini(needed, s.count)
+		for n in take:
+			result.append(s.duplicate_split(1))
+		counts[s.item_id] -= take
+		if s.count == 0:
+			stacks.erase(s)
+	if notify and not result.is_empty():
+		inventory_changed.emit()
+	return result
+
+func consume_ingredients(inputs: Array) -> bool:
+	return inputs.is_empty() or not take_ingredients(inputs).is_empty()
+
+# Debit only after finding a viable blueprint. Both costs and knowledge are
+# committed before inventory observers can attempt a second transaction.
+func discover_recipe(sample: String, from_scroll: bool = false, scroll: ItemInstance = null) -> Dictionary:
+	if from_scroll != sample.is_empty():
+		return {"ok": false, "reason": "请选择研究样本。"}
+	var costs := [{"item_id": "recipe_scroll", "count": 1}] if from_scroll else [
+		{"item_id": "cognition_crystal", "count": 1}, {"item_id": sample, "count": 1}]
+	var options := RecipeUnlockManager.research_choices(sample)
+	if options.is_empty():
+		return {"ok": false, "reason": "当前可研究的范围内没有匹配的未知高级配方。"}
+	if scroll != null:
+		if not from_scroll or scroll.item_id != "recipe_scroll" or not owns_instance(scroll) or scroll.has_instance_data():
+			return {"ok": false, "reason": "卷轴无法使用。"}
+		_spend_unit(scroll)
+	elif take_ingredients(costs, false).is_empty():
+		return {"ok": false, "reason": "研究需要一枚认知水晶及一份样本。"}
+	var id: String = options.pick_random()
+	RecipeUnlockManager.unlock_recipe(id)
+	inventory_changed.emit()
+	return {"ok": true, "effect": "research", "recipe_id": id,
+		"message": "学会配方 · " + String(ItemDatabase.get_recipe(id).name)}
 
 func damage_instance(inst: ItemInstance, amount: float) -> bool:
 	if inst == null or amount <= 0.0:
@@ -306,8 +363,8 @@ func damage_instance(inst: ItemInstance, amount: float) -> bool:
 		if main_hand_item.durability <= 0.001:
 			var did := main_hand_item.item_id
 			var dcnt := main_hand_item.count
-			item_destroyed_by_durability.emit(did, dcnt)
 			main_hand_item = null
+			item_destroyed_by_durability.emit(did, dcnt)
 			main_hand_changed.emit(null)
 			inventory_changed.emit()
 			return true
@@ -342,111 +399,109 @@ func empty_container_at(stack_index: int) -> bool:
 func use_item_at(stack_index: int) -> Dictionary:
 	if stack_index < 0 or stack_index >= stacks.size():
 		return {"ok": false, "reason": "invalid_index"}
+	return _use_item(stacks[stack_index], stack_index)
+
+func use_main_hand_item() -> Dictionary:
+	if main_hand_item == null:
+		return {"ok": false, "reason": "主手为空。"}
+	var result := _use_item(main_hand_item, -1, main_hand_item.get_contents_total_units())
+	if result.get("ok", false):
+		main_hand_changed.emit(main_hand_item)
+	return result
+
+func owns_instance(item: ItemInstance) -> bool:
+	return item != null and (item == main_hand_item or stacks.has(item))
+
+func consume_placed_item(item: ItemInstance) -> bool:
+	if not owns_instance(item) or item.count <= 0 or item.get_def().placed_scene == null:
+		return false
+	var held := item == main_hand_item
+	_spend_unit(item)
+	if held:
+		main_hand_changed.emit(main_hand_item)
+	inventory_changed.emit()
+	return true
+
+func _spend_unit(item: ItemInstance) -> void:
+	if item.count > 1:
+		item.count -= 1
+	elif item == main_hand_item:
+		main_hand_item = null
+	else:
+		stacks.erase(item)
+
+func _use_item(s: ItemInstance, stack_index: int, drink_units := ItemInstance.BACKPACK_DRINK_UNITS) -> Dictionary:
 	if slime_stats == null or slime_stats.is_dead:
 		return {"ok": false, "reason": "dead"}
-	var s := stacks[stack_index]
 	var def := s.get_def()
 	if def == null:
 		return {"ok": false, "reason": "invalid_def"}
 
-	# Case A: Container -> drink/consume up to 1.0 unit proportionally from its contents
+	if def.placed_scene != null:
+		return {"ok": true, "effect": "place", "item": s}
+	if def.category == "knowledge":
+		return discover_recipe("", true, s)
+	# Reserve the requested dose before applying any effects.
 	if def.is_container:
-		var total_u := s.get_contents_total_units()
-		if total_u <= 0.001:
-			return {"ok": false, "reason": "容器是空的"}
-		# Check if contaminated by non-consumable (e.g. fuel)
-		for cid in s.contents.keys():
-			var cdef := ItemDatabase.get_item(String(cid))
-			if cdef != null and not cdef.is_consumable and float(s.contents[cid]) > 0.001:
-				return {"ok": false, "reason": "容器内混入了不可食用的「%s」，无法饮用（请先倒空）" % cdef.display_name}
-
-		var sip := minf(1.0, total_u)
-		var healed_total := 0.0
-		var applied_buffs: Array[String] = []
-		var keys := s.contents.keys()
-		for cid in keys:
-			var amt := float(s.contents[cid])
-			if amt <= 0.001:
-				continue
-			var frac := amt / total_u
-			var take := sip * frac
-			var cid_str := String(cid)
-			var cdef := ItemDatabase.get_item(cid_str)
-			if cdef != null:
-				if cdef.heal_mass_kg > 0.0:
-					healed_total += slime_stats.heal_mass(cdef.heal_mass_kg * take)
-				if not cdef.buff_id.is_empty():
-					slime_stats.apply_buff(cdef.buff_id, clampf(take, 0.35, 1.0))
-					var buff_nm := "未知药液" if not RecipeUnlockManager.is_product_known(cid_str) else cdef.display_name
-					applied_buffs.append(buff_nm)
-			var left := amt - take
-			if left <= 0.001:
-				s.contents.erase(cid)
-			else:
-				s.contents[cid] = left
-
+		var sample := s.get_drink_sample(drink_units)
+		var blocker := ItemInstance.get_drink_blocker(sample)
+		if not blocker.is_empty():
+			return {"ok": false, "reason": blocker}
+		var consumed := s.take_sample(Mix.total(sample))
+		var actions := Resolver.consume_sample(slime_stats, consumed)
 		inventory_changed.emit()
-		var msg_parts: Array[String] = []
-		if healed_total > 0.05:
-			msg_parts.append("恢复 +%.1f kg" % healed_total)
-		if not applied_buffs.is_empty():
-			msg_parts.append("获得 %s 效果" % "+".join(applied_buffs))
-		if msg_parts.is_empty():
-			msg_parts.append("质量已满或无额外效果")
-		return {"ok": true, "effect": "container_use", "message": "饮用 %s：".format([]) + "，".join(msg_parts), "healed": healed_total}
+		return {"ok": true, "effect": "container_use", "healed": _healed_by_dose(actions), "effects": actions,
+			"sample": consumed, "message": "饮用 %.2f 份，%s" % [Mix.total(consumed), _describe_consumption(actions)]}
 
-	# Case B: Direct consumable item (凝胶果 / 轻跃苔 / 裸凝胶 / 药水)
 	if not def.is_consumable:
 		return {"ok": false, "reason": "该物品不可食用"}
-
-	if def.heal_mass_kg > 0.0:
-		if slime_stats.mass >= slime_stats.max_mass - 0.001:
-			return {"ok": false, "reason": "mass_full"}
-		s.count -= 1
-		if s.count <= 0:
-			stacks.remove_at(stack_index)
-		var gained := slime_stats.heal_mass(def.heal_mass_kg)
-		inventory_changed.emit()
-		return {"ok": true, "effect": "heal", "amount": gained}
-
-	if not def.buff_id.is_empty():
-		s.count -= 1
-		if s.count <= 0:
-			stacks.remove_at(stack_index)
-		slime_stats.apply_buff(def.buff_id)
-		inventory_changed.emit()
-		return {"ok": true, "effect": "buff", "buff_id": def.buff_id}
-
-	return {"ok": false, "reason": "no_effect"}
-
-func apply_durability_decay(amount: float) -> void:
-	if amount <= 0.0 or (stacks.is_empty() and main_hand_item == null):
-		return
-	var changed := false
-	var i := stacks.size() - 1
-	while i >= 0:
-		var s := stacks[i]
-		s.durability = maxf(0.0, s.durability - amount)
-		changed = true
-		if s.durability <= 0.001:
-			var destroyed_id := s.item_id
-			var destroyed_count := s.count
-			stacks.remove_at(i)
-			item_destroyed_by_durability.emit(destroyed_id, destroyed_count)
-		i -= 1
-	if main_hand_item != null:
-		main_hand_item.durability = maxf(0.0, main_hand_item.durability - amount)
-		changed = true
-		if main_hand_item.durability <= 0.001:
-			var destroyed_id := main_hand_item.item_id
-			var destroyed_count := main_hand_item.count
-			main_hand_item = null
-			item_destroyed_by_durability.emit(destroyed_id, destroyed_count)
-			main_hand_changed.emit(null)
+	if not s.contents.is_empty() or not s.surface_channels.is_empty():
+		return {"ok": false, "reason": "请先移出附带的物质。"}
+	# Reserve before the resolver fires synchronous mass or buff signals. This
+	# same unit must no longer be available to listeners such as auto-eject.
+	var last := s.count == 1
+	_spend_unit(s)
+	var actions := Resolver.consume_sample(slime_stats, {s.item_id: 1.0})
+	if actions.is_empty():
+		if last and stack_index == -1 and main_hand_item == null:
+			main_hand_item = s
+		elif last:
+			stacks.insert(clampi(stack_index, 0, stacks.size()), s)
 		else:
-			main_hand_changed.emit(main_hand_item)
-	if changed:
-		inventory_changed.emit()
+			s.count += 1
+		return {"ok": false, "reason": "no_effect"}
+	inventory_changed.emit()
+	var healed := _healed_by_dose(actions)
+	if actions.size() == 1 and healed > 0.0:
+		return {"ok": true, "effect": "heal", "amount": healed, "effects": actions}
+	if actions.size() == 1 and actions.has("agility"):
+		return {"ok": true, "effect": "buff", "effects": actions}
+	return {"ok": true, "effect": "dose", "effects": actions, "message": _describe_consumption(actions)}
+
+static func _healed_by_dose(actions: Dictionary) -> float:
+	return maxf(0.0, float(actions.get("heal", 0.0))) + maxf(0.0, float(actions.get("heal_fraction", 0.0)))
+
+static func _describe_consumption(actions: Dictionary) -> String:
+	var messages := PackedStringArray()
+	var healed := _healed_by_dose(actions)
+	if healed > 0.0:
+		messages.append("恢复 +%.2f kg" % healed)
+	var lost := minf(0.0, float(actions.get("heal", 0.0))) + minf(0.0, float(actions.get("heal_fraction", 0.0)))
+	for id in ["impact", Resolver.DAMAGE_STRENGTH]:
+		lost -= float(actions.get(id, 0.0))
+	if lost < 0.0:
+		messages.append("受到 %.2f kg 伤害" % -lost)
+	for id in SlimeStats.StatusEffects.DISPLAY:
+		if not actions.has(id):
+			continue
+		var label: String = SlimeStats.StatusEffects.DISPLAY[id][0]
+		var amount := float(actions[id])
+		messages.append("%s +%.1f%%" % [label, amount * 100.0] if amount > 0.0 else "%s已达上限" % label)
+	return "无额外效果" if messages.is_empty() else "，".join(messages)
+
+# Environmental wear reaches only the item outside the Slime's body.
+func apply_durability_decay(amount: float) -> void:
+	damage_instance(main_hand_item, amount)
 
 func get_main_hand_item() -> ItemInstance:
 	return main_hand_item
@@ -481,8 +536,7 @@ func equip_to_main_hand_from_stack(stack_index: int) -> bool:
 		new_item = s
 		stacks.remove_at(stack_index)
 	else:
-		s.count -= 1
-		new_item = ItemInstance.new(s.item_id, 1, s.durability)
+		new_item = s.duplicate_split(1)
 	if main_hand_item != null:
 		var prev := main_hand_item
 		_insert_instance_direct(prev)

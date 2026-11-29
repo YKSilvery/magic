@@ -342,13 +342,14 @@ func _save_player_scene() -> void:
 	var root := PlayerController.new()
 	root.name = "Player"
 	root.collision_layer = (1 << 2)
-	root.collision_mask = (1 << 0) | (1 << 1) | (1 << 3)
+	root.collision_mask = (1 << 0) | (1 << 1)
 	root.floor_max_angle = deg_to_rad(46.0)
 	root.floor_snap_length = 0.25
 
 	var col := CollisionShape3D.new()
 	col.name = "CollisionShape3D"
 	var sph := SphereShape3D.new()
+	sph.resource_local_to_scene = true
 	sph.radius = GameConfig.SLIME_BASE_RADIUS
 	col.shape = sph
 	col.position = Vector3(0, GameConfig.SLIME_BASE_RADIUS, 0)

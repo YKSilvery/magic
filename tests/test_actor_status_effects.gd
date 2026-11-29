@@ -1,0 +1,184 @@
+extends SceneTree
+
+const StatusEffects := preload("res://scripts/core/actor_status_effects.gd")
+const Patroller := preload("res://scripts/world/ancient_patroller.gd")
+
+var _failed := false
+
+func _check(ok: bool) -> void:
+	if not ok:
+		_failed = true
+		print_stack()
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+func _run() -> void:
+	ItemDatabase.ensure_init()
+	_test_shared_state()
+	_test_player_multipliers()
+	_test_weighted_vitality()
+	await _test_patrol_movement()
+	print("Actor status effects failed" if _failed else "Actor status effects passed")
+	quit(1 if _failed else 0)
+
+func _test_shared_state() -> void:
+	var effects := StatusEffects.new()
+	_check(effects.define_state("custom", 4.0, 2.0, {"tool_speed": 3.0, StatusEffects.MOVEMENT: 0.5}))
+	_check(not effects.define_state("broken", 4.0, 1.0, {"tool_speed": INF}))
+	_check(is_equal_approx(effects.stack("custom", 3.0), 2.0))
+	_check(is_zero_approx(effects.stack("unknown", 1.0)))
+	effects.tick(1.0)
+	_check(is_equal_approx(effects.get_strength("custom"), 1.5))
+	_check(is_equal_approx(effects.modifier_multiplier("tool_speed"), 2.5))
+	_check(is_equal_approx(effects.get_movement_multiplier(), 0.625))
+	effects.stack("agility", 0.5)
+	_check(is_equal_approx(effects.get_movement_multiplier(), 0.625 * 1.30))
+	_check(is_equal_approx(effects.modifier_multiplier("unrelated"), 1.0))
+	effects.set_wet_contact(true)
+	effects.tick(GameConfig.WET_DECAY_SECONDS)
+	_check(is_equal_approx(effects.get_strength("wet"), 1.0))
+	effects.set_wet_contact(false)
+	effects.tick(GameConfig.WET_DECAY_SECONDS * 0.25)
+	_check(is_equal_approx(effects.get_strength("wet"), 0.75))
+	effects.set_wet_contact(true)
+	_check(is_equal_approx(effects.get_strength("wet"), 1.0))
+	effects.reset()
+	effects.tick(0.1)
+	_check(is_zero_approx(effects.get_strength("wet")))
+
+func _test_player_multipliers() -> void:
+	var stats := SlimeStats.new()
+	_check(stats.effects.define_state("custom", 4.0))
+	var mass := stats.mass
+	var custom: Dictionary = InteractionResolver.resolve(stats, {"custom": 0.55}, {})
+	_check(is_equal_approx(float(custom.custom), 0.55) and stats.mass == mass)
+	var carry := stats.get_max_carry_mass() * 0.8
+	var movement := stats.get_total_move_mult(carry)
+	var horizontal := stats.get_jump_h_mult(carry)
+	var vertical := stats.get_jump_v_mult(carry)
+	InteractionResolver.consume_sample(stats, {"mat_moss": 2.0, "potion_jump": 0.5})
+	_check(is_equal_approx(stats.effects.get_strength("agility"), 0.5))
+	_check(is_equal_approx(stats.effects.get_movement_multiplier(), 1.30))
+	_check(is_equal_approx(stats.effects.get_jump_horizontal_multiplier(), 1.30))
+	_check(is_equal_approx(stats.effects.get_jump_vertical_multiplier(), 1.15))
+	_check(is_equal_approx(stats.effects.get_seconds_remaining("agility"), 150.0))
+	_check(is_equal_approx(stats.get_total_move_mult(carry), movement * lerpf(1.0, GameConfig.AGILITY_MOVE_MULT, 0.5)))
+	_check(is_equal_approx(stats.get_jump_h_mult(carry), horizontal * lerpf(1.0, GameConfig.AGILITY_JUMP_H_MULT, 0.5)))
+	_check(is_equal_approx(stats.get_jump_v_mult(carry), vertical * lerpf(1.0, GameConfig.AGILITY_JUMP_V_MULT, 0.5)))
+	stats.tick(GameConfig.AGILITY_DECAY_SECONDS * 0.25)
+	_check(is_equal_approx(stats.effects.get_strength("agility"), 0.25))
+	InteractionResolver.consume_sample(stats, {"potion_jump": 1.0})
+	_check(is_equal_approx(stats.effects.get_strength("agility"), 0.75))
+	stats.reset()
+	_check(is_zero_approx(stats.effects.get_strength("agility")))
+	stats.free()
+
+func _test_weighted_vitality() -> void:
+	var stats := SlimeStats.new()
+	stats.mass = 80.0
+	var mixture := {"bubble_water": 0.5, "gel_paste": 0.25, "potion_jump": 0.25}
+	var copy := mixture.duplicate()
+	var result := InteractionResolver.apply_sample(stats, mixture, 0.5)
+	_check(mixture == copy)
+	_check(is_equal_approx(result.heal_fraction, 1.5) and is_equal_approx(result.damage_strength, 2.5))
+	_check(is_equal_approx(result.wet, 0.25) and is_equal_approx(result.agility, 0.0625))
+	_check(is_equal_approx(stats.mass, 79.0))
+	var healing: Dictionary = InteractionResolver.resolve(stats, {"heal_fraction": 1.25})
+	_check(is_equal_approx(healing.heal_fraction, GameConfig.SLIME_INITIAL_MASS * 1.25))
+	var restoration: Dictionary = InteractionResolver.resolve(stats, {"heal": -10.0})
+	_check(is_equal_approx(restoration.heal, -10.0))
+	var fractional_loss: Dictionary = InteractionResolver.resolve(stats, {"heal_fraction": -0.25})
+	_check(is_equal_approx(fractional_loss.heal_fraction, -GameConfig.SLIME_INITIAL_MASS * 0.25))
+	_check(InteractionResolver.apply_sample(stats, mixture, 0.0).is_empty())
+	_check(InteractionResolver.apply_sample(stats, mixture, -1.0).is_empty())
+	for starting_mass in [20.0, 200.0]:
+		stats.mass = starting_mass
+		var exact := InteractionResolver.apply_sample(stats, {"bubble_water": 1.0})
+		_check(is_equal_approx(exact.damage_strength, 10.0) and is_equal_approx(stats.mass, starting_mass - 10.0))
+	_check(InteractionResolver.apply_damage_points(stats, -12.0).is_empty())
+	stats.mass = 200.0
+	var strong := InteractionResolver.apply_sample(stats, {"bubble_water": 1.0}, 12.0)
+	_check(is_equal_approx(strong.damage_strength, 120.0) and is_equal_approx(stats.mass, 80.0))
+	var lethal := InteractionResolver.apply_damage_points(stats, 120.0)
+	_check(is_equal_approx(lethal.damage_strength, 80.0) and stats.is_dead and is_zero_approx(stats.mass))
+	stats.free()
+
+func _test_patrol_movement() -> void:
+	var level := Node3D.new()
+	root.add_child(level)
+	var floor_body := StaticBody3D.new()
+	floor_body.position.y = -0.5
+	var collider := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(50.0, 1.0, 50.0)
+	collider.shape = shape
+	floor_body.add_child(collider)
+	level.add_child(floor_body)
+	var patrol := Patroller.new()
+	level.add_child(patrol)
+	patrol.setup()
+	patrol.set_physics_process(false)
+	await physics_frame
+
+	_check(patrol.effects.define_state("custom", 4.0))
+	var custom: Dictionary = InteractionResolver.resolve(patrol, {"custom": 0.5}, {})
+	_check(is_equal_approx(float(custom.custom), 0.5) and patrol.hp == Patroller.MAX_HP)
+	_check(InteractionResolver.resolve(patrol, {"arbitrary": 99.0}, {}) == null)
+	_check(patrol.apply_interaction({"arbitrary": 99.0}, {}).is_empty())
+	_check(patrol.hp == Patroller.MAX_HP)
+	patrol._enter(Patroller.Mode.ALIGN)
+	var damage: Dictionary = InteractionResolver.resolve(patrol, {"impact": 0.5}, {})
+	_check(damage.damaged and patrol.hp < Patroller.MAX_HP)
+	var hit := InteractionResolver.apply_sample(patrol, {"bubble_water": 0.5}, 0.5)
+	_check(is_equal_approx(hit.wet, 0.25) and is_equal_approx(hit.damage_strength, 2.5))
+	var healed: Dictionary = InteractionResolver.resolve(patrol, {"heal_fraction": 1.4})
+	_check(healed.heal_fraction > 1.0 and is_equal_approx(patrol.hp, Patroller.MAX_HP))
+	var injured: Dictionary = InteractionResolver.resolve(patrol, {"heal_fraction": -0.3})
+	_check(injured.damaged and is_equal_approx(injured.heal_fraction, -0.3 * GameConfig.DAMAGE_POINTS_PER_FULL_STRENGTH))
+	patrol.hp = 20.0
+	var fixed_hit := InteractionResolver.apply_sample(patrol, {"bubble_water": 1.0})
+	_check(is_equal_approx(fixed_hit.damage_strength, 10.0) and is_equal_approx(patrol.hp, 10.0))
+	patrol.hp = 20.0
+	var healed_gel := InteractionResolver.consume_sample(patrol, {"gel_paste": 0.5})
+	_check(is_equal_approx(healed_gel.heal_fraction, Patroller.MAX_HP * 0.06))
+	var remaining_hp := patrol.hp
+
+	patrol._set_path(PackedVector3Array([Vector3(8.0, 0.0, 0.0)]))
+	patrol._probe_in = 1.0
+	var dt := 1.0 / 60.0
+	patrol._walk(dt)
+	var base_velocity := patrol.velocity.x
+	InteractionResolver.consume_sample(patrol, {"potion_jump": 2.0})
+	_check(patrol.hp == remaining_hp)
+	patrol._walk(dt)
+	_check(is_equal_approx(patrol.velocity.x, base_velocity * GameConfig.AGILITY_MOVE_MULT))
+
+	var start := Vector3(0.0, 0.04, 0.0)
+	var target := Vector3(4.0, 0.02, 0.0)
+	var boosted := _measure_landing(patrol, start, target, dt)
+	_check(patrol._slam_height_multiplier == GameConfig.AGILITY_JUMP_V_MULT)
+	patrol.tick_status_effects(GameConfig.AGILITY_DECAY_SECONDS)
+	var plain := _measure_landing(patrol, start, target, dt)
+	_check(patrol._slam_height_multiplier == 1.0)
+	_check(boosted.seconds < plain.seconds)
+	_check(boosted.position.distance_to(plain.position) < 0.07)
+	_check(boosted.position.distance_to(target) < 0.15)
+	_check(patrol.effects.define_state("immobilized", 1.0, 1.0, {StatusEffects.JUMP_HORIZONTAL: 0.0}))
+	patrol.effects.stack("immobilized", 1.0)
+	patrol._slam_target = target
+	patrol._launch_slam()
+	_check(patrol.mode == Patroller.Mode.STUN)
+	level.free()
+
+func _measure_landing(patrol: Patroller, start: Vector3, target: Vector3, dt: float) -> Dictionary:
+	patrol.global_position = start
+	patrol._slam_target = target
+	patrol._launch_slam()
+	_check(patrol.mode == Patroller.Mode.SLAM_FLIGHT)
+	var seconds := 0.0
+	while patrol.mode == Patroller.Mode.SLAM_FLIGHT and seconds < 2.0:
+		patrol._fly_slam(dt)
+		seconds += dt
+	_check(patrol.mode == Patroller.Mode.STUN)
+	return {"seconds": seconds, "position": patrol.global_position}

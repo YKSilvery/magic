@@ -126,23 +126,24 @@ func _process(_delta: float) -> bool:
 	_assert(sun != null and sun.rotation_degrees.x > -42.0 and sun.shadow_enabled, "SunLight uses oblique angle (%.1f deg) with shadows enabled" % (sun.rotation_degrees.x if sun != null else 0.0))
 	main_inst.free()
 
-	# 5. BiomeWorldGenerator builds 16 chunks with stepped visuals + smooth physics collider
+	# 5. BiomeWorldGenerator builds all chunks with stepped visuals + smooth physics collider
 	var container := Node3D.new()
 	root.add_child(container)
 	var gen := BiomeWorldGenerator.new()
 	gen.configure(WorldDefinition.create_world_a(779340), 779340)
 	var world_node := gen.build_world_sync(container, null, false)
 	var chunks := world_node.get_node("TerrainChunks").get_children()
-	_assert(chunks.size() == 16, "All 16 terrain chunks built")
+	_assert(chunks.size() == BiomeWorldGenerator.CHUNK_GRID ** 2, "All terrain chunks built")
 	var first_mat: Material = (chunks[0].get_node("MeshInstance3D") as MeshInstance3D).material_override
 	var all_shared := first_mat is ShaderMaterial and (first_mat as ShaderMaterial).shader.resource_path.ends_with("terrain_turf.gdshader")
 	for c in chunks:
 		var mi := c.get_node("MeshInstance3D") as MeshInstance3D
 		if mi.material_override != first_mat:
 			all_shared = false
-	_assert(all_shared, "All 16 terrain chunks share one GPU terrain_turf ShaderMaterial")
+	_assert(all_shared, "All terrain chunks share one GPU terrain_turf ShaderMaterial")
 	# The centre chunk begins at the origin; the landing clearing must stay flat.
-	var center_chunk := world_node.get_node("TerrainChunks/TerrainChunk_2_2") as StaticBody3D
+	var middle := floori(BiomeWorldGenerator.CHUNK_GRID * 0.5)
+	var center_chunk := world_node.get_node("TerrainChunks/TerrainChunk_%d_%d" % [middle, middle]) as StaticBody3D
 	var col_shape := (center_chunk.get_node("CollisionShape3D") as CollisionShape3D).shape as ConcavePolygonShape3D
 	var faces := col_shape.get_faces()
 	var smooth_clearing := true
@@ -152,7 +153,7 @@ func _process(_delta: float) -> bool:
 	_assert(smooth_clearing, "Physics collider stays smooth/flat across grass-dirt steps so player glides effortlessly")
 
 	var wall := world_node.get_node("CircularBoundary") as StaticBody3D
-	_assert(wall.get_child_count() >= 64 and wall.collision_layer == (1 << 1), "Closed circular wall uses the solid-obstacle layer")
+	_assert(gen.turf_map.rim.segments.size() >= 128 and wall.get_child(0).shape is ConcavePolygonShape3D and wall.collision_layer == (1 << 1), "Closed circular wall uses the solid-obstacle layer")
 	var at_pond := Vector3(18, 0, 9)
 	_assert(world_node.get_node("Ponds").get_child_count() == gen.ponds.basins.size(), "Each generated basin has a water surface")
 	_assert(gen.get_turf_at(at_pond) == TurfMap.TurfType.WATER and gen.water_depth(18, 9) > 2.0, "Starter pond has water tiles and a submerged bed")
@@ -162,6 +163,8 @@ func _process(_delta: float) -> bool:
 	# genuinely wide sandy openings in others, without enforcing a fixed band.
 	var variable_banks := 0
 	for basin in gen.ponds.basins:
+		# A pocket pond only a few tiles across can have a single-tile beach.
+		var cove_width := minf(2.0, basin.axes.y * 0.4)
 		var touches_water := false
 		var wide_sand := false
 		for ray in range(128):
@@ -170,16 +173,16 @@ func _process(_delta: float) -> bool:
 			var dir := (p - basin.center).normalized()
 			touches_water = touches_water or gen.turf_map.get_tile_value_at(p.x, p.y) >= gen.turf_map.dirt_threshold
 			var sand_width := 0.0
-			while sand_width <= 2.0:
+			while sand_width <= cove_width:
 				var q := p + dir * sand_width
 				if gen.turf_map.get_tile_value_at(q.x, q.y) >= gen.turf_map.dirt_threshold:
 					break
 				sand_width += 0.25
-			wide_sand = wide_sand or sand_width > 2.0
+			wide_sand = wide_sand or sand_width > cove_width
 			if touches_water and wide_sand:
 				variable_banks += 1
 				break
-	_assert(variable_banks == gen.ponds.basins.size(), "Every seeded pond has shore grass tongues and sandy coves over two metres wide")
+	_assert(variable_banks == gen.ponds.basins.size(), "Every seeded pond has shore grass tongues and sandy coves proportional to its size")
 	# Bed tops and complete vertical faces must be the same triangles as physics.
 	var bed_ok := true
 	var water_ok := true

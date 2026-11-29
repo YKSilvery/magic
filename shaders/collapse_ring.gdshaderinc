@@ -145,13 +145,17 @@ vec2 cr_eval_collapse(vec2 world_xz, vec2 center_xz, float radius, float sim_t) 
 	return vec2(is_collapsed, is_red_ring);
 }
 
+vec3 cr_collapsed_color(vec3 color) {
+	float luma = dot(color, vec3(0.299, 0.587, 0.114));
+	return mix(vec3(luma * 0.35), vec3(0.14, 0.13, 0.19), 0.65);
+}
+
 // The pond and emergent reeds share the fractured frontier with the ground.
 vec3 cr_surface_color(vec3 color, vec2 xz, float time) {
 	if (collapse_active > 0.5) {
 		vec2 mask = cr_eval_collapse(xz, collapse_center.xz, collapse_radius, time);
 		if (mask.x > 0.5) {
-			float luma = dot(color, vec3(0.299, 0.587, 0.114));
-			return mix(vec3(luma * 0.35), vec3(0.14, 0.13, 0.19), 0.65);
+			return cr_collapsed_color(color);
 		}
 		if (mask.y > 0.5) { return CR_SOLID_RED; }
 	}

@@ -3,13 +3,21 @@ extends RigidBody3D
 
 signal durability_destroyed(item_id: String, count: int)
 
+const WaterPhysics := preload("res://scripts/world/water_physics.gd")
+const PUSHABLE_CARGO_LAYER := 8
+
+const MagicResourceArt := preload("res://scripts/world/magic_resource_art.gd")
+
 var item_id: String = ""
 var count: int = 1
 var durability: float = 100.0
 var contents: Dictionary = {}
+var states: Dictionary = {}
+var surface_channels: Dictionary = {}
 var is_claimed: bool = false
 
 var _mesh_instance: MeshInstance3D
+var _relative_water_density := 1.0
 var _collision_shape: CollisionShape3D
 var _visual_root: Node3D
 var _hp_bar_mesh: MeshInstance3D = null
@@ -77,6 +85,9 @@ func setup_from_instance(inst: ItemInstance) -> void:
 	count = inst.count
 	durability = inst.durability
 	contents = inst.contents.duplicate(true)
+	states = inst.states.duplicate(true)
+	surface_channels = inst.surface_channels.duplicate(true)
+	_sync_state_group()
 	_build_visuals_and_physics()
 
 func setup_raw(p_item_id: String, p_count: int, p_durability: float = 100.0) -> void:
@@ -84,22 +95,39 @@ func setup_raw(p_item_id: String, p_count: int, p_durability: float = 100.0) -> 
 	count = maxi(p_count, 1)
 	durability = clampf(p_durability, 0.0, 100.0)
 	contents = {}
+	states = {}
+	surface_channels = {}
+	_sync_state_group()
 	_build_visuals_and_physics()
 
 func to_item_instance() -> ItemInstance:
-	return ItemInstance.new(item_id, count, durability, contents)
+	return ItemInstance.new(item_id, count, durability, contents, states, surface_channels)
+
+func has_instance_data() -> bool:
+	return not contents.is_empty() or not states.is_empty() or not surface_channels.is_empty()
+
+func _sync_state_group() -> void:
+	if states.is_empty():
+		if is_in_group("timed_item_states"):
+			remove_from_group("timed_item_states")
+	elif not is_in_group("timed_item_states"):
+		add_to_group("timed_item_states")
+
+func advance_states(dt: float) -> void:
+	if not is_claimed:
+		ItemInstance.advance_state_map(states, dt)
+	_sync_state_group()
 
 func get_def() -> ItemDefinition:
 	return ItemDatabase.get_item(item_id)
 
 func get_total_mass() -> float:
-	var def := get_def()
-	var base_m := (def.mass_kg * float(count)) if def != null else 0.5
-	for cid in contents.keys():
-		var cdef := ItemDatabase.get_item(String(cid))
-		if cdef != null:
-			base_m += cdef.mass_kg * float(contents[cid])
-	return base_m
+	var definition := get_def()
+	var total := definition.mass_kg * count if definition != null else 0.0
+	total += ItemInstance.substance_mass(contents)
+	for parts in surface_channels.values():
+		total += ItemInstance.substance_mass(parts)
+	return total
 
 func get_total_volume() -> float:
 	var def := get_def()
@@ -107,8 +135,9 @@ func get_total_volume() -> float:
 
 func get_world_aabb() -> AABB:
 	var half := _base_half_extents
-	var center := global_position
-	return AABB(center - half, half * 2.0)
+	if _collision_shape != null and _collision_shape.shape is BoxShape3D:
+		return _collision_shape.global_transform * AABB(-half, half * 2.0)
+	return AABB(global_position - half, half * 2.0)
 
 func update_count(new_count: int) -> void:
 	count = new_count
@@ -144,7 +173,7 @@ func consume_craft_durability(amount: float) -> bool:
 func _update_hp_bar_visual() -> void:
 	if _hp_bar_mesh == null or not is_instance_valid(_hp_bar_mesh):
 		return
-	_hp_bar_mesh.visible = (durability < 99.9 and durability > 0.001)
+	_hp_bar_mesh.visible = durability < 99.9 and durability > 0.001
 	if _hp_bar_mat != null:
 		_hp_bar_mat.set_shader_parameter("ratio", clampf(durability / 100.0, 0.0, 1.0))
 
@@ -172,7 +201,7 @@ func _build_hp_bar() -> void:
 	_hp_bar_mat.set_shader_parameter("track_color", HP_BAR_TRACK_COLOR)
 	_hp_bar_mat.set_shader_parameter("shadow_color", HP_BAR_SHADOW_COLOR)
 	_hp_bar_mesh.material_override = _hp_bar_mat
-	_hp_bar_mesh.visible = (durability < 99.9)
+	_hp_bar_mesh.visible = durability < 99.9
 
 func _spawn_break_debris() -> void:
 	var parent := get_parent()
@@ -219,54 +248,41 @@ func get_interact_prompt() -> String:
 	var def := get_def()
 	var nm := def.display_name if def != null else item_id
 	if def != null and not def.can_pick_up:
-		if item_id == "simple_workbench":
+		if def.station_tier > 0:
 			return "使用 %s" % nm
 		return "%s（不可拾取）" % nm
 	return "拾取 %s ×%d" % [nm, count]
 
-func get_hover_info(detailed: bool, cargo_status: String = "") -> Dictionary:
+func get_hover_info(detailed: bool) -> Dictionary:
 	var def := get_def()
-	var nm := def.display_name if def != null else item_id
+	var title := def.display_name if def != null else item_id
 	var accent := def.color if def != null else Color.WHITE
-	var dur_lbl := def.get_durability_label() if def != null else "耐久"
+	var condition := def.get_durability_label() if def != null else "耐久"
+	var prompt := "左键吸收"
 	if def != null and not def.can_pick_up:
-		if not detailed:
-			return {
-				"title": "%s" % nm,
-				"body": "%s | %s %d%%" % [("左键制作（不可拾取）" if item_id == "simple_workbench" else "不可拾取"), dur_lbl, int(round(durability))],
-				"accent": accent,
-			}
-		var station_lines := [
-			"%s：%.1f%%" % [dur_lbl, durability],
-			"属性：不可拾取（固定放置于地面）",
-			"总质量：%.2f kg" % get_total_mass(),
-			"说明：%s" % def.description,
-		]
-		if not cargo_status.is_empty():
-			station_lines.append("飞船判定：%s" % cargo_status)
-		return {"title": "%s" % nm, "body": "\n".join(station_lines), "accent": accent}
-	var content_str := ""
-	if def != null and def.is_container:
-		var tmp := to_item_instance()
-		content_str = " | 盛装：%s" % tmp.get_contents_summary()
+		prompt = "左键制作（不可拾取）" if def.station_tier > 0 else "不可拾取"
+	elif count > 1:
+		title += " ×%d" % count
+
+	var container := to_item_instance() if def != null and def.is_container else null
 	if not detailed:
-		return {
-			"title": "%s ×%d" % [nm, count],
-			"body": "左键吸收 | %s %d%%%s" % [dur_lbl, int(round(durability)), content_str],
-			"accent": accent,
-		}
-	var lines := [
-		"数量：%d | %s：%d%%" % [count, dur_lbl, int(round(durability))],
-		"总质量：%.2f kg" % get_total_mass(),
-	]
-	if def != null and def.is_container:
-		var tmp2 := to_item_instance()
-		lines.append("容器内容 (%.1f / %.1f)：%s" % [tmp2.get_contents_total_units(), def.container_capacity, tmp2.get_contents_summary()])
+		var body := "%s · %s %d%%" % [prompt, condition, roundi(durability)]
+		if container != null:
+			body += " · 盛装 %s" % container.get_contents_summary(true)
+		return {"title": title, "body": body, "accent": accent}
+
+	var lines := PackedStringArray([prompt, "%s %.1f%%" % [condition, durability]])
 	if def != null:
-		lines.append("说明：%s" % def.description)
-	if not cargo_status.is_empty():
-		lines.append("飞船判定：%s" % cargo_status)
-	return {"title": "%s ×%d（物理物品）" % [nm, count], "body": "\n".join(lines), "accent": accent}
+		lines.append_array(ItemInstance.get_inspection_weights(def, count, get_total_mass(), ItemInstance.substance_mass(contents)))
+		if container != null:
+			lines.append(container.get_inspection_contents())
+			var effects := container.get_inspection_drink(ItemInstance.BACKPACK_DRINK_UNITS)
+			if not effects.is_empty():
+				lines.append("收入背包后 · " + effects)
+		lines.append_array(def.get_inspection_properties())
+		if not def.description.is_empty():
+			lines.append(def.description)
+	return {"title": title, "body": "\n".join(lines), "accent": accent}
 
 func _build_visuals_and_physics() -> void:
 	add_to_group("physical_items")
@@ -277,6 +293,7 @@ func _build_visuals_and_physics() -> void:
 	linear_damp = 0.6
 	angular_damp = 1.2
 	continuous_cd = true
+	custom_integrator = true
 
 	var mat := PhysicsMaterial.new()
 	mat.friction = 0.75
@@ -298,9 +315,9 @@ func _build_visuals_and_physics() -> void:
 	_refresh_scale_and_mass()
 
 	var def := get_def()
-	if def != null and not def.can_pick_up:
-		lock_rotation = true
-		mass = 12.0
+	if def != null and def.station_tier > 0:
+		add_to_group("crafting_stations")
+		set_collision_layer_value(PUSHABLE_CARGO_LAYER, true)
 		_build_hp_bar()
 		_update_hp_bar_visual()
 
@@ -310,16 +327,26 @@ func _refresh_scale_and_mass() -> void:
 		return
 	var total_vol := maxf(0.15, get_total_volume())
 	var s := clampf(pow(total_vol, 1.0 / 3.0) * 0.65, 0.28, 1.25)
-	mass = clampf(get_total_mass(), 0.1, 200.0)
+	var item_mass := get_total_mass()
+	mass = clampf(item_mass, 0.1, 200.0)
+	var displacement := def.displacement_liters if def.displacement_liters > 0.0 else def.volume_units
+	_relative_water_density = item_mass / maxf(displacement * count, 0.001)
 
 	var vis_scale := clampf(s * 2.1, 0.88, 2.55)
+	if def.category == "material":
+		vis_scale *= 1.30
 	_mesh_instance.mesh = null
-	var old_vis := get_node_or_null("RichItemVisual")
-	if old_vis != null:
-		old_vis.queue_free()
-	var vis := ItemMeshBuilder.build_item_visual(item_id, vis_scale)
+	if is_instance_valid(_visual_root):
+		remove_child(_visual_root)
+		_visual_root.queue_free()
+	var vis: Node3D
+	if item_id in MagicResourceArt.IDS:
+		vis = Node3D.new()
+		MagicResourceArt.build(vis, item_id, true)
+		vis.scale = Vector3.ONE * vis_scale
+	else:
+		vis = ItemMeshBuilder.build_item_visual(item_id, vis_scale)
 	vis.name = "RichItemVisual"
-
 	# Compute exact visual bounds so CollisionShape3D bottom sits flush with visual bottom
 	# (eliminates floating items & detached shadows regardless of item shape or tumble orientation).
 	var vis_aabb := ItemMeshBuilder.compute_local_aabb(vis, true)
@@ -361,6 +388,34 @@ func _refresh_scale_and_mass() -> void:
 	add_child(vis)
 	_collision_shape.shape = shape
 
+
+func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	state.integrate_forces()
+	if _collision_shape == null or _collision_shape.shape == null or freeze or gravity_scale <= 0.0:
+		return
+	var basis := state.transform.basis
+	var half_height := absf(basis.x.y) * _base_half_extents.x + absf(basis.y.y) * _base_half_extents.y + absf(basis.z.y) * _base_half_extents.z
+	if _collision_shape.shape is SphereShape3D:
+		half_height = _base_half_extents.y
+	elif _collision_shape.shape is CylinderShape3D:
+		half_height = Vector2(basis.x.y, basis.z.y).length() * _base_half_extents.x + absf(basis.y.y) * _base_half_extents.y
+	var center := state.transform.origin
+	var bottom := center.y - half_height
+	if bottom >= WorldController.WATER_LEVEL:
+		return
+	var world := _get_world_controller()
+	if world == null or world.get_water_depth_at(center) <= 0.0:
+		return
+	var immersion := WaterPhysics.submerged_fraction(WorldController.WATER_LEVEL, bottom, half_height * 2.0)
+	var motion := state.linear_velocity
+	# The default forces above include gravity. Add only buoyancy and water drag.
+	motion.y += WaterPhysics.buoyancy(-state.total_gravity.y, immersion, _relative_water_density) * state.step
+	motion.y *= WaterPhysics.vertical_damping(motion.y, immersion, state.step)
+	var drag := WaterPhysics.horizontal_damping(immersion, state.step)
+	motion.x *= drag
+	motion.z *= drag
+	state.linear_velocity = motion
+	state.angular_velocity *= drag
 
 func _physics_process(delta: float) -> void:
 	if _visual_root == null or not is_instance_valid(_visual_root):

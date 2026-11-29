@@ -6,7 +6,7 @@ signal preset_changed(is_fast_preset: bool)
 
 var world_time: float = 0.0
 var total_time: float = 0.0
-var is_fast_preset: bool = true # true = 180s/90s MVP playtest, false = 3600s/1200s author pacing
+var is_fast_preset: bool = false # true = 180s/90s MVP playtest, false = 3600s/1200s author pacing
 var time_scale: float = 1.0
 var is_running: bool = true # only stops on player death
 

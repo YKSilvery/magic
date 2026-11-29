@@ -145,7 +145,7 @@ func _process(_delta: float) -> bool:
 	var log_hit1 := fallen_log.apply_tool_attack(30.0, inv.main_hand_item, Vector3.ZERO)
 	_assert(bool(log_hit1.get("damaged", false)) and fallen_log._hp_bar_mesh.visible, "Chopping landed FallenTreeLog with axe damages it and shows HP bar")
 	var log_hit2 := fallen_log.apply_tool_attack(40.0, inv.main_hand_item, Vector3.ZERO)
-	_assert(bool(log_hit2.get("depleted", false)) and String(log_hit2.get("item_id", "")) == "mat_wood" and int(log_hit2.get("dropped", 0)) >= 3, "Finishing FallenTreeLog yields mat_wood materials")
+	_assert(bool(log_hit2.get("depleted", false)) and String(log_hit2.get("item_id", "")) == "mat_wood" and int(log_hit2.get("dropped", 0)) in range(1, 5), "Finishing FallenTreeLog yields mat_wood materials")
 
 	# 3b. StylizedTreeLibrary split meshes + wood_rings_cut shader
 	var rings_sh := load("res://shaders/wood_rings_cut.gdshader") as Shader

@@ -1,5 +1,5 @@
 class_name FallenTreeLog
-extends StaticBody3D
+extends "res://scripts/world/world_fixture.gd"
 
 signal impact_landed(log_node: FallenTreeLog, rect_origin: Vector3, fall_dir: Vector3, length: float, half_width: float, damage: float)
 signal depleted(log_node: FallenTreeLog)
@@ -65,10 +65,10 @@ var log_length: float = 4.5
 var cut_radius: float = 0.35
 var is_falling: bool = true
 var is_depleted: bool = false
-var is_collapsed_disabled: bool = false
 var max_hp: float = 60.0
 var current_hp: float = 60.0
 
+var _warning_left := 0.0
 var _fall_angle: float = 0.0
 var _angular_vel: float = 0.65
 var _pivot_root: Node3D = null
@@ -187,7 +187,15 @@ func setup_fallen_tree(
 		p_upper_mi.rotation_degrees = Vector3(0.0, p_yaw_deg, 0.0)
 		_mesh_root.add_child(p_upper_mi)
 
+func warn_and_drop() -> void:
+	_warning_left = 0.32
+	_angular_vel = 4.3
+
 func _process(delta: float) -> void:
+	if is_falling and _warning_left > 0.0:
+		_warning_left = maxf(0.0, _warning_left - delta)
+		_pivot_root.basis = Basis(Vector3.UP.cross(fall_dir), sin(_warning_left * 70.0) * 0.033)
+		return
 	if is_falling:
 		_angular_vel += 4.6 * delta
 		_fall_angle += _angular_vel * delta
@@ -232,6 +240,7 @@ func _on_landed() -> void:
 	_col_shape.position = fall_dir * (log_length * 0.45) + Vector3(0.0, cut_radius * 0.4, 0.0)
 	_col_shape.basis = Basis.looking_at(fall_dir, Vector3.UP)
 	_col_shape.disabled = false
+	notify_navigation_changed()
 
 	if _hp_bar_mesh != null and is_instance_valid(_hp_bar_mesh):
 		_hp_bar_mesh.position = fall_dir * (log_length * 0.45) + Vector3(0.0, 1.45, 0.0)
@@ -264,9 +273,8 @@ static func is_point_in_impact_rect(
 func is_interactable() -> bool:
 	return not is_depleted and not is_falling and not is_collapsed_disabled
 
-func set_collapsed_state(collapsed: bool) -> void:
-	is_collapsed_disabled = collapsed
-	if collapsed and _hp_bar_mesh != null and is_instance_valid(_hp_bar_mesh):
+func _on_collapse_changed() -> void:
+	if is_collapsed_disabled and _hp_bar_mesh != null and is_instance_valid(_hp_bar_mesh):
 		_hp_bar_mesh.visible = false
 
 func get_hover_info(detailed: bool) -> Dictionary:
@@ -276,10 +284,12 @@ func get_hover_info(detailed: bool) -> Dictionary:
 			"body": "已被空间褪色覆盖，无法劈砍。",
 			"accent": Color(0.58, 0.56, 0.66),
 		}
-	var body := "已被砍倒的树木主干与枝叶。主手装备粗制斧头继续劈砍，可分解为朽木材料。"
+	var body := "主手装备能劈砍的工具，劈开后可得到朽木。"
 	if detailed:
 		var pct := int(round(clampf(current_hp / maxf(max_hp, 1.0), 0.0, 1.0) * 100.0))
 		body += "\n剩余耐久：%d%%" % pct
+		if not is_depleted:
+			body += "\n掉落 " + ItemInstance.get_inspection_drop("mat_wood", GameConfig.HARVEST_DROP_MIN, GameConfig.HARVEST_DROP_MAX)
 	return {
 		"title": "倒伏的树干",
 		"body": body,
@@ -297,6 +307,11 @@ func trigger_hit_shake(intensity: float = 0.12, duration: float = 0.24, hit_dir:
 	_shake_fx.call("add_impulse", intensity, duration, 26.0, 1.8, dir_2d)
 	_shake_was_active = true
 
+func get_interaction_responses(_context: Dictionary) -> Dictionary:
+	if is_depleted or is_falling or is_collapsed_disabled:
+		return {}
+	return {"cut": 1.0}
+
 func apply_tool_attack(damage: float, held_item: ItemInstance, hit_from: Vector3 = Vector3.ZERO) -> Dictionary:
 	if is_depleted or is_falling or is_collapsed_disabled:
 		return {
@@ -307,26 +322,29 @@ func apply_tool_attack(damage: float, held_item: ItemInstance, hit_from: Vector3
 			"item_id": "",
 		}
 
+	var result: Variant = InteractionResolver.strike(self, held_item, hit_from, damage)
+	if result is Dictionary:
+		return result
+	if _hp_bar_mesh != null and is_instance_valid(_hp_bar_mesh):
+		_hp_bar_mesh.visible = false
+	return {
+		"hit": true,
+		"damaged": false,
+		"depleted": false,
+		"dropped": 0,
+		"item_id": "",
+		"prop_kind": "fallen_tree",
+		"tool_wear": 0.0,
+	}
+
+func play_harvest_contact(hit_from: Vector3) -> void:
 	var my_pos := global_position if is_inside_tree() else position
 	trigger_hit_shake(0.12, 0.24, my_pos - hit_from)
 
-	var item_def: ItemDefinition = held_item.get_def() if held_item != null else null
-	var item_tool_type := String(item_def.get("tool_type")) if item_def != null and item_def.get("tool_type") != null else ""
-	var has_axe := (held_item != null and held_item.durability > 0.001 and item_tool_type == "axe")
-
-	if not has_axe:
-		if _hp_bar_mesh != null and is_instance_valid(_hp_bar_mesh):
-			_hp_bar_mesh.visible = false
-		return {
-			"hit": true,
-			"damaged": false,
-			"depleted": false,
-			"dropped": 0,
-			"item_id": "",
-			"prop_kind": "fallen_tree",
-			"tool_wear": 0.0,
-		}
-
+func apply_interaction(result: Dictionary, context: Dictionary) -> Dictionary:
+	var hit_from: Vector3 = context.get("hit_from", Vector3.ZERO)
+	play_harvest_contact(hit_from)
+	var damage := float(result["cut"])
 	if _hp_bar_mesh == null or not is_instance_valid(_hp_bar_mesh):
 		_build_hp_bar()
 
@@ -337,6 +355,7 @@ func apply_tool_attack(damage: float, held_item: ItemInstance, hit_from: Vector3
 
 	if current_hp <= 0.001:
 		is_depleted = true
+		notify_navigation_changed()
 		_hp_bar_mesh.visible = false
 		collision_layer = 0
 		collision_mask = 0
@@ -350,7 +369,7 @@ func apply_tool_attack(damage: float, held_item: ItemInstance, hit_from: Vector3
 			"hit": true,
 			"damaged": true,
 			"depleted": true,
-			"dropped": randi_range(3, 5),
+			"dropped": GameConfig.roll_harvest_drops(),
 			"item_id": "mat_wood",
 			"tool_wear": 4.0,
 		}

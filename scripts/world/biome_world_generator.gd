@@ -9,13 +9,17 @@ extends RefCounted
 # - Supports both async (with preloading progress) and sync (headless tests)
 # ==============================================================================
 
+const ORE_DISTRICT_NAME := "菌林 · 金属矿带"
+const THORN_DISTRICT_NAME := "菌林 · 魔法荆棘丛"
 const PondField = preload("res://scripts/world/pond_field.gd")
+const AncientCourtyard = preload("res://scripts/world/ancient_courtyard.gd")
+const RuinRelief = preload("res://scripts/world/ruin_relief.gd")
 const PondReeds = preload("res://scripts/world/pond_reeds.gd")
 const TreasureChest = preload("res://scripts/world/treasure_chest.gd")
 const WATER_LEVEL := PondField.LEVEL
 const WORLD_SIZE: float = WorldDefinition.WORLD_DIAMETER
 const HALF_WORLD: float = WorldDefinition.WORLD_RADIUS
-const CHUNK_GRID: int = 4
+const CHUNK_GRID: int = 8
 const CHUNK_SIZE: float = WORLD_SIZE / CHUNK_GRID
 const NAV_CELL_SIZE: float = 0.25
 const NAV_BORDER_SIZE: float = 1.0 # 4 * NAV_CELL_SIZE (binary-exact)
@@ -29,6 +33,16 @@ enum BiomeId {
 	HAZARD_BOG = 4, # World A: 腐蚀孢子沼 / World B: 晶能裂隙盆地
 }
 
+var radius := HALF_WORLD
+var chunk_grid := CHUNK_GRID
+var chunk_size := CHUNK_SIZE
+var courtyards: Array[AncientCourtyard] = []
+var reliefs: Array[RuinRelief] = []
+var _relief_faces: Dictionary[Vector2i, PackedVector3Array] = {}
+var _base_obstacles: NavigationMeshSourceGeometryData3D
+var _nav_floor_faces: Dictionary[Vector2i, PackedVector3Array] = {}
+var _field_area := 0.0
+
 var world_def: WorldDefinition
 var world_seed: int = 0
 var is_world_a: bool = true
@@ -41,12 +55,17 @@ var _rng: RandomNumberGenerator
 
 var _collapse_shader: Shader
 var _hazard_scene: PackedScene
-var _placed_positions: Array[Vector3] = [] # (x, radius, z)
+const PLACEMENT_BUCKET_SIZE := 16.0
+var _placed_positions: Dictionary[Vector2i, Array] = {} # (x, radius, z)
+var _max_placed_radius := 0.0
 const RUIN_FLOOR := Rect2(-1.75, -0.55, 3.50, 1.85)
 const CHEST_FLOOR := Rect2(-0.86, -0.60, 1.72, 1.20)
 var _site_ground_to_local: Array[Transform2D] = []
 var _ground_heights := PackedFloat32Array()
 var ponds := PondField.new()
+var courtyard: AncientCourtyard
+var ruin_relief: RuinRelief
+var _forest_districts: Dictionary[Vector2, String] = {}
 var turf_map: TurfMap
 var _grass_gradient: Gradient
 var art_style: ArtStyleController
@@ -54,7 +73,10 @@ var terrain_material: ShaderMaterial
 var stats: Dictionary = {}
 
 func configure(def: WorldDefinition, p_seed: int = 0) -> void:
-	world_def = def
+	world_def = def if def != null else WorldDefinition.create_world_a(p_seed)
+	radius = world_def.size_m * 0.5
+	chunk_grid = maxi(1, ceili(world_def.size_m / CHUNK_SIZE))
+	chunk_size = world_def.size_m / chunk_grid
 	is_world_a = (def == null or def.id == "world_a")
 	if p_seed != 0:
 		world_seed = p_seed
@@ -103,8 +125,34 @@ func configure(def: WorldDefinition, p_seed: int = 0) -> void:
 	_collapse_shader = load("res://shaders/collapse_world.gdshader") as Shader
 	if ResourceLoader.exists("res://scenes/world/hazard_zone.tscn"):
 		_hazard_scene = load("res://scenes/world/hazard_zone.tscn") as PackedScene
-	ponds.generate(world_seed, HALF_WORLD)
 	turf_map = TurfMap.new()
+	turf_map.radius = radius
+	turf_map.diameter = world_def.size_m
+	var tile := art_style.tile_size if art_style != null else turf_map.tile_size
+	var cells := maxi(16, roundi(world_def.size_m / clampf(tile, 0.4, 4.0)))
+	turf_map.rim.generate(radius, cells, world_seed)
+	ponds.begin(world_seed, radius, turf_map.rim.area_m2 * world_def.pond_area_share)
+	courtyards.clear()
+	reliefs.clear()
+	_relief_faces.clear()
+	_nav_floor_faces.clear()
+	_forest_districts.clear()
+	_site_ground_to_local.clear()
+	var island_area := turf_map.rim.area_m2
+	var court_area := 0.0
+	if is_world_a:
+		var budget := world_def.courtyard_area_budget(island_area, world_seed)
+		for i in range(ceili(budget / 1400.0) + 1):
+			var site := AncientCourtyard.new()
+			if budget <= 0.0 or not site.plan(world_seed + i * 7919, ponds, radius, courtyards):
+				break
+			var area := site.footprint_area()
+			if not courtyards.is_empty() and absf(budget - court_area - area) > absf(budget - court_area):
+				break
+			courtyards.append(site)
+			court_area += area
+	courtyard = courtyards.front() if not courtyards.is_empty() else null
+	ponds.fill_area(world_seed, radius, island_area * world_def.pond_area_share, courtyards)
 	turf_map.ponds = ponds
 	if art_style != null:
 		turf_map.edge_noise_scale = art_style.edge_noise_scale
@@ -112,15 +160,28 @@ func configure(def: WorldDefinition, p_seed: int = 0) -> void:
 		turf_map.hf_breakup_scale = art_style.hf_breakup_scale
 		turf_map.hf_island_strength = art_style.hf_island_strength
 		turf_map.grass_edge_fringe = art_style.grass_edge_fringe
-		turf_map.generate(world_seed, is_world_a, art_style.tile_size, art_style.field_scale, art_style.dirt_threshold)
+		turf_map.generate(world_seed, is_world_a, art_style.tile_size, art_style.field_scale, art_style.dirt_threshold, true)
 	else:
-		turf_map.generate(world_seed, is_world_a)
+		turf_map.generate(world_seed, is_world_a, tile, turf_map.field_scale, turf_map.dirt_threshold, true)
+	turf_map.set_stone_floors(courtyards)
 	_bake_ground_heights()
+	for i in courtyards.size():
+		var relief := RuinRelief.new()
+		relief.generate_for(courtyards[i], world_seed + i * 7919, radius, turf_map.grid_res, _land_height)
+		reliefs.append(relief)
+		_relief_faces.merge(relief.cell_faces)
+	ruin_relief = reliefs.front() if not reliefs.is_empty() else null
+	var water_area := ponds.blocks.levels.size() * pow(ponds.blocks.spacing, 2)
+	_field_area = maxf(0.0, island_area - court_area - water_area - PI * 8.0 * 8.0)
 	_grass_gradient = TurfMap.create_default_grass_gradient(is_world_a)
 	_placed_positions.clear()
+	_max_placed_radius = 0.0
 	stats = {
 		"seed": world_seed,
-		"chunks": CHUNK_GRID * CHUNK_GRID,
+		"island_area_m2": island_area, "field_area_m2": _field_area,
+		"water_area_m2": water_area, "ponds": ponds.basins.size(),
+		"courtyard_area_m2": court_area, "courtyards": courtyards.size(),
+		"chunks": chunk_grid * chunk_grid,
 		"resources": 0,
 		"props": 0,
 		"rocks": 0,
@@ -144,7 +205,11 @@ func sample_height(x: float, z: float) -> float:
 	var level := int(ponds.blocks.levels.get(Vector2i(logical.floor()), 0))
 	if level > 0:
 		return WATER_LEVEL - level * PondField.PondBlocks.STEP_HEIGHT
-	return _interpolate_land(logical)
+	var height := _interpolate_land(logical)
+	if _relief_faces.has(Vector2i(logical.floor())):
+		for relief in reliefs:
+			height += relief.surface_level(Vector2(x,z)) * RuinRelief.STEP_HEIGHT
+	return height
 
 func _land_height(x: float, z: float) -> float:
 	return _interpolate_land(ponds.blocks.logical_at(Vector2(x, z)))
@@ -169,7 +234,7 @@ func _vertex_height(x: float, z: float) -> float:
 	if r <= 9.5:
 		return 0.0
 	var clearing_blend := smoothstep(9.5, 17.0, r)
-	var edge_damp := 1.0 - smoothstep(HALF_WORLD - 8.0, HALF_WORLD, r)
+	var edge_damp := 1.0 - smoothstep(radius - 8.0, radius, r)
 
 	var e := (_elev_noise.get_noise_2d(x, z) + 1.0) * 0.5 # 0..1
 	var h := 0.0
@@ -182,6 +247,10 @@ func _vertex_height(x: float, z: float) -> float:
 		var b := clampf((0.25 - e) / 0.25, 0.0, 1.0)
 		h = -b * 0.35
 	var land := h * clearing_blend * edge_damp
+	for site in courtyards:
+		if site.origin.distance_squared_to(Vector2(x, z)) < 4096.0:
+			land = site.terrain_height(Vector2(x, z), land)
+			break
 	var fraction := ponds.fraction_at(x, z)
 	# The dry apron meets the vertical first face at y=0.
 	return land * smoothstep(1.30, 1.60, fraction)
@@ -227,28 +296,28 @@ func get_biome_name(biome_id: int) -> String:
 	return "未知区域"
 
 func get_biome_name_at(world_pos: Vector3) -> String:
+	var p := Vector2(world_pos.x, world_pos.z)
+	for site in courtyards:
+		if site.contains(p):
+			return "菌林 · 古代庭院"
+	for center in _forest_districts:
+		if p.distance_squared_to(center) < 49.0:
+			return _forest_districts[center]
 	return get_biome_name(sample_biome(world_pos.x, world_pos.z))
 
-func get_biome_color(biome_id: int) -> Color:
-	if biome_id == BiomeId.POND:
-		return Color(0.20, 0.60, 0.63)
-	if is_world_a:
-		match biome_id:
-			BiomeId.CLEARING: return Color(0.36, 0.60, 0.37)
-			BiomeId.GROVE: return Color(0.26, 0.54, 0.42)
-			BiomeId.THICKET: return Color(0.47, 0.56, 0.30)
-			BiomeId.HIGHLAND: return Color(0.56, 0.42, 0.58)
-			BiomeId.HAZARD_BOG: return Color(0.32, 0.32, 0.48)
-	else:
-		match biome_id:
-			BiomeId.CLEARING: return Color(0.38, 0.48, 0.64)
-			BiomeId.GROVE: return Color(0.32, 0.46, 0.68)
-			BiomeId.THICKET: return Color(0.28, 0.54, 0.54)
-			BiomeId.HIGHLAND: return Color(0.56, 0.52, 0.72)
-			BiomeId.HAZARD_BOG: return Color(0.28, 0.25, 0.48)
-	return Color(0.35, 0.56, 0.38)
-
-# --- Synchronous World Build (used by headless tests & warp swap) ---
+func get_debug_landmarks(kind: String) -> PackedVector2Array:
+	var points := PackedVector2Array()
+	match kind:
+		"pond":
+			for basin in ponds.basins:
+				if water_depth(basin.center.x, basin.center.y) > 0.0:
+					points.append(basin.center)
+		"ore", "thicket":
+			var district := ORE_DISTRICT_NAME if kind == "ore" else THORN_DISTRICT_NAME
+			for center: Vector2 in _forest_districts:
+				if _forest_districts[center] == district:
+					points.append(center)
+	return points
 
 func build_world_sync(parent_container: Node3D, persistent_base: Node3D = null, bake_nav: bool = true) -> Node3D:
 	var root := _create_world_scaffold()
@@ -256,9 +325,9 @@ func build_world_sync(parent_container: Node3D, persistent_base: Node3D = null, 
 
 	var terrain_grp := root.get_node("TerrainChunks") as Node3D
 	var terrain_mat := _make_terrain_mat()
-	ponds.build(root.get_node("Ponds"), Callable(self,"water_depth"), terrain_mat)
-	for cz in range(CHUNK_GRID):
-		for cx in range(CHUNK_GRID):
+	_build_ponds_and_relief(root, terrain_mat)
+	for cz in range(chunk_grid):
+		for cx in range(chunk_grid):
 			terrain_grp.add_child(_build_terrain_chunk(cx, cz, terrain_mat))
 
 	_populate_biomes(root)
@@ -266,10 +335,11 @@ func build_world_sync(parent_container: Node3D, persistent_base: Node3D = null, 
 	_build_grass_fringes(root)
 
 	if bake_nav and parent_container.is_inside_tree():
-		var source_geo := _parse_nav_source_geometry(root, persistent_base)
-		var nav_grp := root.get_node("NavChunks") as Node3D
-		for cz in range(CHUNK_GRID):
-			for cx in range(CHUNK_GRID):
+		var source_geo := _parse_nav_obstacles(root, persistent_base)
+		var nav_grp := root.get_node("NavChunks")
+		nav_grp.setup(self)
+		for cz in range(chunk_grid):
+			for cx in range(chunk_grid):
 				_bake_nav_chunk(nav_grp, cx, cz, source_geo)
 	return root
 
@@ -289,12 +359,12 @@ func build_world_async(
 
 	var terrain_grp := root.get_node("TerrainChunks") as Node3D
 	var terrain_mat := _make_terrain_mat()
-	ponds.build(root.get_node("Ponds"), Callable(self,"water_depth"), terrain_mat)
-	var total_chunks := CHUNK_GRID * CHUNK_GRID
+	_build_ponds_and_relief(root, terrain_mat)
+	var total_chunks := chunk_grid * chunk_grid
 	var done_chunks := 0
 
-	for cz in range(CHUNK_GRID):
-		for cx in range(CHUNK_GRID):
+	for cz in range(chunk_grid):
+		for cx in range(chunk_grid):
 			terrain_grp.add_child(_build_terrain_chunk(cx, cz, terrain_mat))
 			done_chunks += 1
 			if done_chunks % 2 == 0 or done_chunks == total_chunks:
@@ -313,13 +383,16 @@ func build_world_async(
 
 	_emit_progress(progress_cb, 0.54, "正在解析大世界静态碰撞几何...")
 	await tree.process_frame
-	var source_geo := _parse_nav_source_geometry(root, persistent_base)
+	var source_geo := _parse_nav_obstacles(root, persistent_base)
 
-	var nav_grp := root.get_node("NavChunks") as Node3D
+	var nav_grp := root.get_node("NavChunks")
+	nav_grp.setup(self)
 	var baked := 0
-	for cz in range(CHUNK_GRID):
-		for cx in range(CHUNK_GRID):
-			await _bake_nav_chunk_async(tree, nav_grp, cx, cz, source_geo)
+	for cz in range(chunk_grid):
+		for cx in range(chunk_grid):
+			var mesh := await _bake_nav_chunk_async(tree, cx, cz, source_geo)
+			if mesh != null:
+				_add_nav_region(nav_grp, cx, cz, mesh)
 			baked += 1
 			var p := 0.56 + 0.40 * (float(baked) / float(total_chunks))
 			_emit_progress(progress_cb, p, "正在烘焙分块导航网格 (%d/%d)..." % [baked, total_chunks])
@@ -333,34 +406,37 @@ func _emit_progress(cb: Callable, ratio: float, status_text: String) -> void:
 	if cb.is_valid():
 		cb.call(clampf(ratio, 0.0, 1.0), status_text)
 
+func _build_ponds_and_relief(root: Node3D, terrain_mat: Material) -> void:
+	var particles := preload("res://scripts/visual/world_particles.gd").new()
+	particles.name = "WorldParticles"
+	particles.setup(terrain_mat as ShaderMaterial, water_depth, WATER_LEVEL)
+	root.add_child(particles)
+	ponds.build(root.get_node("Ponds"), water_depth, terrain_mat)
+	for relief in reliefs:
+		var relief_mesh := MeshInstance3D.new()
+		relief_mesh.name = "RuinTerraces"
+		relief_mesh.mesh = relief.mesh
+		relief_mesh.material_override = terrain_mat
+		root.add_child(relief_mesh)
+
 func _create_world_scaffold() -> Node3D:
 	var root := Node3D.new()
 	root.name = "WorldA_FungalForest" if is_world_a else "WorldB_CrystalRuins"
 
-	for nm in ["Ponds", "TerrainChunks", "Props", "Resources", "Hazards", "WorldItems", "GroundPickups", "NavChunks"]:
+	for nm in ["Ponds", "TerrainChunks", "Props", "Resources", "Hazards", "WorldItems", "GroundPickups"]:
 		var g := Node3D.new()
 		g.name = nm
 		root.add_child(g)
+	var navigation := preload("res://scripts/world/harvest_navigation.gd").new()
+	navigation.name = "NavChunks"
+	root.add_child(navigation)
 	_add_boundary_wall(root)
 	return root
 
 func _add_boundary_wall(root: Node3D) -> void:
-	var wall := StaticBody3D.new()
-	wall.name = "CircularBoundary"
-	wall.collision_layer = 1 << 1
-	wall.collision_mask = 0
-	root.add_child(wall)
-	const SEGMENTS := 128
-	var half_angle := PI / SEGMENTS
-	var box := BoxShape3D.new()
-	box.size = Vector3(2.0 * HALF_WORLD * sin(half_angle) + 0.12, 48.0, 0.9)
-	for i in range(SEGMENTS):
-		var angle := TAU * i / SEGMENTS
-		var shape := CollisionShape3D.new()
-		shape.shape = box
-		shape.position = Vector3(sin(angle), 0.0, cos(angle)) * (HALF_WORLD * cos(half_angle) + box.size.z * 0.5)
-		shape.rotation.y = angle
-		wall.add_child(shape)
+	var rock := _make_collapse_mat(Color.WHITE)
+	rock.set_shader_parameter("use_vertex_color", true)
+	turf_map.rim.build(root, _land_height, rock)
 
 func get_turf_at(world_pos: Vector3) -> int:
 	if turf_map != null:
@@ -384,14 +460,15 @@ func _make_collapse_mat(col: Color) -> ShaderMaterial:
 	return sm
 
 func _build_terrain_chunk(cx: int, cz: int, terrain_mat: Material) -> StaticBody3D:
-	var x0 := -HALF_WORLD + float(cx) * CHUNK_SIZE
-	var z0 := -HALF_WORLD + float(cz) * CHUNK_SIZE
+	var x0 := -radius + float(cx) * chunk_size
+	var z0 := -radius + float(cz) * chunk_size
 	var faces := _ground_faces(cx, cz, false)
 	var origin := Vector3(x0, 0.0, z0)
 	for i in range(faces.size()):
 		faces[i] -= origin
 	var step_h := art_style.grass_step_height if art_style != null else 0.06
-	var visual_mesh := turf_map.build_stepped_terrain_mesh(x0, z0, CHUNK_SIZE, CHUNK_SIZE, step_h, Callable(self, "_land_height"))
+	var excluded := _relief_faces
+	var visual_mesh := turf_map.build_stepped_terrain_mesh(x0, z0, chunk_size, chunk_size, step_h, _land_height, excluded)
 
 	var body := StaticBody3D.new()
 	body.name = "TerrainChunk_%d_%d" % [cx, cz]
@@ -422,17 +499,29 @@ func _ground_faces(cx: int, cz: int, nav_proxy: bool) -> PackedVector3Array:
 	var faces := PackedVector3Array()
 	var count := turf_map.grid_res
 	var stride := count + 1
-	var cell_size := WORLD_SIZE / count
-	var start := Vector2i(floori(float(cx) * count / CHUNK_GRID), floori(float(cz) * count / CHUNK_GRID))
-	var end := Vector2i(floori(float(cx + 1) * count / CHUNK_GRID), floori(float(cz + 1) * count / CHUNK_GRID))
+	var start := Vector2i(floori(float(cx) * count / chunk_grid), floori(float(cz) * count / chunk_grid))
+	var end := Vector2i(floori(float(cx + 1) * count / chunk_grid), floori(float(cz + 1) * count / chunk_grid))
+	# Recast needs adjacent terrain beyond the cut, including displaced tile corners.
+	if nav_proxy:
+		var margin := Vector2i.ONE * (ceili(NAV_BORDER_SIZE / (2.0 * radius / count)) + 2)
+		start = (start - margin).max(Vector2i.ZERO)
+		end = (end + margin).min(Vector2i.ONE * count)
 	for z in range(start.y, end.y):
 		for x in range(start.x, end.x):
 			var key := Vector2i(x, z)
+			if _relief_faces.has(key):
+				faces.append_array(_relief_faces[key])
+				continue
 			if not nav_proxy and ponds.blocks.levels.has(key):
 				continue
-			var lo := Vector2(key) * cell_size - Vector2.ONE * HALF_WORLD
-			var nearest := Vector2(clampf(0.0, lo.x, lo.x + cell_size), clampf(0.0, lo.y, lo.y + cell_size))
-			if nearest.length_squared() >= HALF_WORLD * HALF_WORLD:
+			if not turf_map.rim.has_cell(key):
+				continue
+			if turf_map.rim.blocks.has_patch(key):
+				for patch in turf_map.rim.blocks.pieces(key):
+					var rim_corners := PackedVector3Array()
+					for p in patch:
+						rim_corners.append(Vector3(p.x, _land_height(p.x, p.y), p.y))
+					faces.append_array(PondField.PondBlocks.vertices(rim_corners[0], rim_corners[1], rim_corners[2], rim_corners[3]))
 				continue
 			if ponds.blocks.has_patch(key):
 				for patch in ponds.blocks.pieces(key):
@@ -447,7 +536,7 @@ func _ground_faces(cx: int, cz: int, nav_proxy: bool) -> PackedVector3Array:
 			var corners := PackedVector3Array()
 			for delta: Vector2i in PondField.PondBlocks.CORNERS:
 				var k := key + delta
-				var p := ponds.blocks.corner(k).limit_length(HALF_WORLD)
+				var p := ponds.blocks.corner(k)
 				var h := _ground_heights[k.y * stride + k.x]
 				if nav_proxy:
 					var r := ponds.fraction_at(p.x, p.y)
@@ -464,23 +553,31 @@ func _populate_biomes(root: Node3D) -> void:
 	var haz_grp := root.get_node("Hazards") as Node3D
 
 	var res_idx := 0
+	var hazards := 0
+	for site in courtyards:
+		site.build(props_grp, sample_height)
+		res_idx += _populate_courtyard(site)
+		hazards += 2 + site.trap_sockets.size()
+	if is_world_a:
+		res_idx += _populate_forest_districts(root)
 	var site_props := _place_ruin_site(props_grp)
 	var prop_idx := 0
-	var haz_idx := 0
 	var starter_counts := {"mat_crystal": 0, "mat_resin": 0, "mat_gel": 0, "mat_moss": 0, "mat_wood": 0}
 
-	# 1. Cluster-seeded resource veins & biome groves across the circular world (jittered 11m cells)
-	var cell := 11.0
-	var min_coord := -HALF_WORLD + 8.0
-	var max_coord := HALF_WORLD - 8.0
+	# Give the common field its own stream so changing rare sites does not reroll every tree.
+	_rng.seed = world_seed ^ 0x4649454c
+	# A 16 m cell halves populated sites after clearance checks; veins keep their local clusters.
+	var cell := sqrt(10000.0 / (WorldDefinition.BIOME_SITES_PER_HA * maxf(0.001, world_def.resource_richness)))
+	var min_coord := -radius + 8.0
+	var max_coord := radius - 8.0
 	var gy := min_coord
-	while gy <= max_coord:
+	while gy <= max_coord and world_def.resource_richness > 0.0:
 		var gx := min_coord
 		while gx <= max_coord:
 			var cx := gx + _rng.randf_range(-3.8, 3.8)
 			var cz := gy + _rng.randf_range(-3.8, 3.8)
 			var r := Vector2(cx, cz).length()
-			if r >= 9.5 and r <= HALF_WORLD - 6.0:
+			if r >= 9.5 and r <= radius - 6.0:
 				var biome := sample_biome(cx, cz)
 				var b_name := get_biome_name(biome)
 				stats["biomes"][b_name] = int(stats["biomes"].get(b_name, 0)) + 1
@@ -521,7 +618,10 @@ func _populate_biomes(root: Node3D) -> void:
 		gy += cell
 
 	# 2. Playability Guarantee: ensure starter resources exist within r = 10..26m of base
-	var min_starter := {"mat_crystal": 4, "mat_resin": 4, "mat_gel": 3, "mat_moss": 3, "mat_wood": 4}
+	if is_world_a:
+		for iid in ["mat_wood", "mat_resin", "mat_crystal"]:
+			starter_counts[iid] += 1
+	var min_starter := {"mat_crystal": 2, "mat_resin": 2, "mat_gel": 2, "mat_moss": 2, "mat_wood": 2}
 	for iid in min_starter.keys():
 		var needed: int = int(min_starter[iid]) - int(starter_counts[iid])
 		for _n in range(maxi(needed, 0)):
@@ -541,23 +641,169 @@ func _populate_biomes(root: Node3D) -> void:
 	# 3. Scattered pickable ground pebbles/gravel outside the ship radius
 	_spawn_ground_pebbles(root)
 
+	stats["bubble_fruit"] = _spawn_bubble_fruit(res_grp)
 	stats["resources"] = res_idx
 	stats["props"] = prop_idx + site_props
-	stats["hazards"] = haz_idx
+	stats["hazards"] = hazards
+
+func _spawn_bubble_fruit(parent: Node3D) -> int:
+	# Use the actual deformed wet columns so roots meet the collision floor.
+	var rng := RandomNumberGenerator.new()
+	if world_def.resource_richness <= 0.0:
+		return 0
+	var step := ponds.blocks.spacing
+	var count := 0
+	for pond_index in ponds.blocks.by_pond.size():
+		var cells: Array = ponds.blocks.by_pond[pond_index]
+		# Each basin retains its sites when richness is raised on the same seed.
+		rng.seed = world_seed ^ (0x4255424C + pond_index * 7919)
+		var area: float = cells.size() * step * step
+		var expected := world_def.bubble_fruit_expectation(area)
+		var target := floori(expected) + int(rng.randf() < fmod(expected, 1.0))
+		var start_shallow := rng.randf() < 0.5
+		if target == 0:
+			continue
+		var shallows: Array[Vector2i] = []
+		var depths: Array[Vector2i] = []
+		for cell: Vector2i in cells:
+			if ponds.blocks.levels[cell] == 1:
+				shallows.append(cell)
+			else:
+				depths.append(cell)
+		var positions: Array[Vector2] = []
+		for i in target:
+			var shallow := (i % 2 == 0) == start_shallow
+			var candidates := shallows if shallow else depths
+			if candidates.is_empty():
+				candidates = depths if shallow else shallows
+			while not candidates.is_empty():
+				var index := rng.randi_range(0, candidates.size() - 1)
+				var cell: Vector2i = candidates[index]
+				candidates[index] = candidates.back()
+				candidates.pop_back()
+				var point := ponds.blocks.map_point((Vector2(cell) + Vector2.ONE * 0.5) * step - Vector2.ONE * radius)
+				if water_depth(point.x, point.y) < 1.0 or positions.any(func(at): return at.distance_squared_to(point) < 4.0):
+					continue
+				var fruit := ResourceNode.new()
+				count += 1
+				fruit.name = "BubbleFruit_%d" % count
+				fruit.item_id = "mat_bubble_fruit"
+				fruit.max_yield = 2
+				fruit.position = Vector3(point.x, sample_height(point.x, point.y), point.y)
+				fruit.set_visual_yaw(rng.randf_range(0.0, TAU))
+				parent.add_child(fruit)
+				positions.append(point)
+				break
+	return count
+
+func _populate_courtyard(site: AncientCourtyard) -> int:
+	var court := site.root
+	var altar := preload("res://scripts/world/cognition_altar.gd").new()
+	altar.name = "CognitionAltar"
+	altar.position = site.local_ground(AncientCourtyard.ALTAR, sample_height)
+	court.add_child(altar)
+	var chest := preload("res://scenes/world/treasure_chest.tscn").instantiate() as TreasureChest
+	chest.name = "GalleryChest"
+	chest.position = site.local_ground(AncientCourtyard.CHEST, sample_height)
+	chest.ground_tint = _grass_gradient.sample(0.42)
+	court.add_child(chest)
+	for i in site.chest_sockets.size():
+		var annex_chest := preload("res://scenes/world/treasure_chest.tscn").instantiate() as TreasureChest
+		annex_chest.name = "OutlyingChest%d" % i
+		annex_chest.position = site.local_ground(site.chest_sockets[i], sample_height)
+		annex_chest.ground_tint = chest.ground_tint
+		court.add_child(annex_chest)
+	_spawn_resource_node(court, "GalleryWreck", "mat_parts", 3, site.local_ground(AncientCourtyard.BACK, sample_height), Vector2.DOWN)
+	var mechanisms := {}
+	var sockets := {"spikes": AncientCourtyard.SPIKES, "spring": AncientCourtyard.SPRING, "plate": AncientCourtyard.PLATE, "gate": AncientCourtyard.GATE}
+	for kind in sockets:
+		var node := preload("res://scripts/world/ruin_mechanism.gd").new()
+		node.name = String(kind).capitalize()
+		node.position = site.local_ground(sockets[kind], sample_height)
+		court.add_child(node)
+		node.setup(kind)
+		mechanisms[kind] = node
+	for i in site.trap_sockets.size():
+		var trap := preload("res://scripts/world/ruin_mechanism.gd").new()
+		trap.name = "OutlyingTrap%d" % i
+		trap.position = site.local_ground(site.trap_sockets[i], sample_height)
+		court.add_child(trap)
+		trap.setup("spikes" if i % 2 == 0 else "spring")
+	mechanisms.plate.link(mechanisms.gate)
+	mechanisms.plate.link(mechanisms.spikes)
+	var enemy := preload("res://scripts/world/ancient_patroller.gd").new()
+	enemy.name = "AncientPatroller"
+	enemy.precinct = site
+	enemy.position = site.local_ground(AncientCourtyard.PATROLLER,sample_height)
+	court.add_child(enemy)
+	enemy.setup()
+	stats["courtyard_center"] = courtyard.origin
+	return 1
+
+func _populate_forest_districts(root: Node3D) -> int:
+	var resources := root.get_node("Resources") as Node3D
+	var found := 0
+	# Starter materials are available before obtaining a tool or entering a trap.
+	# Tiny variations keep these reachable within the flat inner clearing.
+	var side := -1.0 if _rng.randf() < 0.5 else 1.0
+	for entry in [["mat_wood", 4, Vector2(-6.2,4.2)], ["mat_resin", 4, Vector2(8.4,-4.7)], ["mat_crystal", 4, Vector2(-6.4,-7.5)]]:
+		var p: Vector2 = entry[2]
+		p.x *= side
+		_spawn_resource_node(resources, "Starter" + String(entry[0]).capitalize().replace(" ", ""), entry[0], entry[1], Vector3(p.x,sample_height(p.x,p.y),p.y), _random_pull_dir())
+		_record_placed(p.x,p.y,1.3)
+		found += 1
+	var ores := world_def.field_count(_field_area, WorldDefinition.ORE_DISTRICTS_PER_HA)
+	var thorns := world_def.field_count(_field_area, WorldDefinition.THORN_DISTRICTS_PER_HA)
+	for patch in range(ores + thorns):
+		var is_ore := patch < ores
+		var center := Vector2.INF
+		for attempt in 120:
+			var outer := minf(64.0, radius - 10.0) if patch == 0 or patch == ores else radius - 10.0
+			var distance := sqrt(_rng.randf_range(minf(28.0, outer)**2, outer**2))
+			var candidate := Vector2.from_angle(_rng.randf_range(-PI,PI))*distance
+			if _can_place(candidate.x,candidate.y,6.5) and ponds.fraction_at(candidate.x,candidate.y)>1.7:
+				center = candidate
+				break
+		if not center.is_finite(): continue
+		var ids := ["mat_metal", "mat_metal", "mat_crystal", "mat_metal"] if is_ore else ["mat_fiber","mat_fiber"]
+		var start := _rng.randf_range(-PI,PI)
+		for i in ids.size():
+			var p := center+Vector2.from_angle(start + i*TAU/ids.size())*(2.4 if is_ore else 1.8)
+			_spawn_resource_node(resources, "ForestPatch%d_%d"%[patch,i], ids[i], _rng.randi_range(2,4), Vector3(p.x,sample_height(p.x,p.y),p.y), _random_pull_dir())
+			found += 1
+		_forest_districts[center] = ORE_DISTRICT_NAME if is_ore else THORN_DISTRICT_NAME
+		_record_placed(center.x,center.y,5.7)
+	return found
 
 func _place_ruin_site(parent: Node3D) -> int:
 	_site_ground_to_local.clear()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = world_seed ^ (0x7255494e if is_world_a else 0x7355494e)
+	var footprint := RUIN_FLOOR.get_area() + CHEST_FLOOR.get_area()
+	var count := roundi(turf_map.rim.area_m2 * world_def.portal_area_share / footprint)
+	# Stratify squared radius and bearing independently. Each gate gets an
+	# equal-area radial band and a randomly paired angular sector.
+	var sectors := range(count)
+	var rotation := rng.randf_range(0.0, TAU)
+	var placed := 0
+	for index in count:
+		var sector: int = sectors.pop_at(rng.randi_range(0, sectors.size() - 1))
+		var area_band := Vector2(float(index) / count, float(index + 1) / count)
+		var angles := Vector2(rotation + TAU * sector / count, rotation + TAU * (sector + 1) / count)
+		placed += _place_portal_pair(parent, rng, index, area_band, angles)
+	stats["portal_sites"] = floori(placed * 0.5)
+	return placed
+
+func _place_portal_pair(parent: Node3D, rng: RandomNumberGenerator, index: int, area_band: Vector2, angles: Vector2) -> int:
 	var yaw := rng.randf_range(-PI, PI)
 	var chest_offset := Vector2(3.15, 1.80).rotated(-yaw)
-	var origin := _find_ruin_site(rng, chest_offset)
+	var origin := _find_ruin_site(rng, chest_offset, area_band, angles)
 	if not origin.is_finite():
 		push_warning("No dry, level ruin site for world seed %d" % world_seed)
 		return 0
 	var chest_pos := origin + chest_offset
 	var ruin := preload("res://scenes/world/portal_ruin.tscn").instantiate() as Node3D
-	ruin.name = "PortalRuin"
+	ruin.name = "PortalRuin" if index == 0 else "PortalRuin%d" % index
 	ruin.rotation.y = yaw
 	ruin.position = Vector3(origin.x, _site_ground(origin), origin.y)
 	parent.add_child(ruin)
@@ -572,7 +818,8 @@ func _place_ruin_site(parent: Node3D) -> int:
 	if world_def != null:
 		masonry.set_instance_shader_parameter("fieldstone", world_def.rock_color.lerp(Color("#c0bba6"), 0.52))
 	var chest := preload("res://scenes/world/treasure_chest.tscn").instantiate() as TreasureChest
-	chest.name = "TreasureChest"
+	chest.name = "TreasureChest" if index == 0 else "TreasureChest%d" % index
+	chest.contains_forest_loot = is_world_a
 	chest.ground_tint = grass.sample(0.5)
 	chest.rotation.y = yaw + 0.24
 	chest.position = Vector3(chest_pos.x, _site_ground(chest_pos), chest_pos.y)
@@ -580,21 +827,30 @@ func _place_ruin_site(parent: Node3D) -> int:
 	_record_placed(origin.x, origin.y, 2.75)
 	_record_placed(chest_pos.x, chest_pos.y, 1.30)
 	# Suppress world foliage on the steps and inside the hollow chest.
-	_site_ground_to_local = [
-		Transform2D(-yaw, origin).affine_inverse(),
-		Transform2D(-chest.rotation.y, chest_pos).affine_inverse(),
-	]
+	_site_ground_to_local.append(Transform2D(-yaw, origin).affine_inverse())
+	_site_ground_to_local.append(Transform2D(-chest.rotation.y, chest_pos).affine_inverse())
 	return 2
 
-func _find_ruin_site(rng: RandomNumberGenerator, chest_offset: Vector2) -> Vector2:
-	# Draw without replacement across the disk. Jitter removes the regular cell spacing.
+func _find_ruin_site(rng: RandomNumberGenerator, chest_offset: Vector2, area_band: Vector2, angles: Vector2) -> Vector2:
+	var limit := turf_map.rim.inner_radius
+	for attempt in 128:
+		# A pond, cliff or courtyard may occupy the entire assigned patch.
+		if attempt == 64:
+			area_band = Vector2(0.0, 1.0)
+			angles = Vector2(0.0, TAU)
+		var angle := rng.randf_range(angles.x, angles.y)
+		var distance := limit * sqrt(rng.randf_range(area_band.x, area_band.y))
+		var origin := Vector2.from_angle(angle) * distance
+		if _site_fits(origin, 2.65) and _site_fits(origin + chest_offset, 1.3):
+			return origin
+	# Last resort for unusually crowded maps: scan potential sites in random order.
 	var cells: Array[Vector2] = []
 	const CELL := 6.0
-	var extent := ceili(HALF_WORLD / CELL)
+	var extent := ceili(limit / CELL)
 	for z in range(-extent, extent):
 		for x in range(-extent, extent):
 			var p := (Vector2(x, z) + Vector2(rng.randf(), rng.randf())) * CELL
-			if p.length() >= 15.0 and p.length() <= HALF_WORLD - 5.5:
+			if p.length_squared() <= limit * limit:
 				cells.append(p)
 	while not cells.is_empty():
 		var index := rng.randi_range(0, cells.size() - 1)
@@ -622,9 +878,13 @@ func _site_fits(point: Vector2, radius: float) -> bool:
 	return true
 
 func is_under_ruin_or_chest(point: Vector2) -> bool:
-	return not _site_ground_to_local.is_empty() and (
-		RUIN_FLOOR.has_point(_site_ground_to_local[0] * point)
-		or CHEST_FLOOR.has_point(_site_ground_to_local[1] * point))
+	for site in courtyards:
+		if site.overlaps_masonry(point, 0.25):
+			return true
+	for i in range(0, _site_ground_to_local.size(), 2):
+		if RUIN_FLOOR.has_point(_site_ground_to_local[i] * point) or CHEST_FLOOR.has_point(_site_ground_to_local[i+1] * point):
+			return true
+	return false
 
 func _populate_pond_edges(props_grp: Node3D) -> void:
 	# Tuck clusters of stone into the beds and shallows so their silhouettes
@@ -637,14 +897,24 @@ func _populate_pond_edges(props_grp: Node3D) -> void:
 		var reed_rng := RandomNumberGenerator.new()
 		reed_rng.seed = world_seed ^ (index * 517 + 0xBED)
 		var basin := ponds.basins[index]
-		for cluster in range(4):
+		var wet_area: float = ponds.blocks.by_pond[index].size() * ponds.blocks.spacing ** 2
+		var expected_clusters := wet_area / 40.0
+		var clusters := floori(expected_clusters) + int(reed_rng.randf() < fmod(expected_clusters, 1.0))
+		# Very small pools can have a reed clump even when they draw no stones.
+		for cluster in maxi(1, clusters):
 			var angle := _rng.randf_range(0.0, TAU)
 			var radius := _rng.randf_range(0.40, 0.99)
-			if cluster == 0 or (cluster == 2 and index % 2 == 0):
+			if cluster % 3 == 0 or (cluster == 2 and index % 2 == 0):
 				radius = maxf(radius, 0.90)
 				var clump := basin.point(angle - 0.10, radius + 0.045)
 				PondReeds.add_stand(reeds, clump, reed_rng, Callable(self, "sample_height"))
-			for pebble in range(_rng.randi_range(2, 4)):
+			if cluster >= clusters:
+				continue
+			var expected := _rng.randi_range(1, 2) * world_def.resource_richness
+			var count := floori(expected)
+			if expected > count and _rng.randf() < expected - count:
+				count += 1
+			for pebble in count:
 				var p := basin.point(angle + pebble * 0.16, radius + _rng.randf_range(-0.08, 0.08))
 				var scale_m := _rng.randf_range(0.54, 1.35) if pebble == 0 else _rng.randf_range(0.38, 0.72)
 				_add_ghibli_rock_prop(props_grp, "PondStone_%d_%d_%d" % [index, cluster, pebble],
@@ -709,7 +979,10 @@ func _random_pull_dir() -> Vector2:
 	return dirs[_rng.randi_range(0, dirs.size() - 1)]
 
 func _can_place(x: float, z: float, min_clearance: float) -> bool:
-	if Vector2(x, z).length() > HALF_WORLD - min_clearance - 0.8 or ponds.fraction_at(x, z) < 1.16:
+	for site in courtyards:
+		if site.contains(Vector2(x,z), min_clearance + 0.6) or site.overlaps_masonry(Vector2(x,z), min_clearance):
+			return false
+	if Vector2(x, z).length() > turf_map.rim.inner_radius - min_clearance or ponds.fraction_at(x, z) < 1.16:
 		return false
 	if Vector2(x, z).length() < 8.0:
 		return false
@@ -722,16 +995,27 @@ func _can_place(x: float, z: float, min_clearance: float) -> bool:
 	var hz := sample_height(x, z + 1.0)
 	if absf(hx - h0) > 0.42 or absf(hz - h0) > 0.42:
 		return false
-	for p in _placed_positions:
-		var dx := p.x - x
-		var dz := p.z - z
-		var req := p.y + min_clearance
-		if dx * dx + dz * dz < req * req:
-			return false
+	var point := Vector2(x, z)
+	var reach := Vector2.ONE * (_max_placed_radius + min_clearance)
+	var lo := _placement_bucket(point - reach)
+	var hi := _placement_bucket(point + reach)
+	for bucket_z in range(lo.y, hi.y + 1):
+		for bucket_x in range(lo.x, hi.x + 1):
+			for p: Vector3 in _placed_positions.get(Vector2i(bucket_x, bucket_z), []):
+				var req := p.y + min_clearance
+				if point.distance_squared_to(Vector2(p.x, p.z)) < req * req:
+					return false
 	return true
 
+func _placement_bucket(point: Vector2) -> Vector2i:
+	return Vector2i((point / PLACEMENT_BUCKET_SIZE).floor())
+
 func _record_placed(x: float, z: float, radius: float) -> void:
-	_placed_positions.append(Vector3(x, radius, z))
+	var bucket := _placement_bucket(Vector2(x, z))
+	if not _placed_positions.has(bucket):
+		_placed_positions[bucket] = []
+	_placed_positions[bucket].append(Vector3(x, radius, z))
+	_max_placed_radius = maxf(_max_placed_radius, radius)
 
 func _spawn_resource_node(parent: Node3D, node_name: String, item_id: String, yld: int, pos: Vector3, pull_dir: Vector2) -> void:
 	var rn := ResourceNode.new()
@@ -790,7 +1074,7 @@ func _spawn_ground_pebbles(root: Node3D) -> void:
 		pickups_grp.name = "GroundPickups"
 		root.add_child(pickups_grp)
 
-	var target_count := _rng.randi_range(18, 26)
+	var target_count := world_def.field_count(_field_area, WorldDefinition.LOOSE_PEBBLES_PER_HA)
 	var spawned := 0
 	var max_attempts := target_count * 12
 	for _attempt in range(max_attempts):
@@ -798,7 +1082,7 @@ func _spawn_ground_pebbles(root: Node3D) -> void:
 			break
 		var ang := _rng.randf_range(0.0, TAU)
 		# Distribute pebbles across inner-to-outer world rings outside ship radius (r >= 8.5)
-		var dist := sqrt(_rng.randf()) * (HALF_WORLD - 15.5) + 8.5
+		var dist := sqrt(_rng.randf_range(8.5 ** 2, (radius - 7.0) ** 2))
 		var px := cos(ang) * dist
 		var pz := sin(ang) * dist
 		if Vector2(px, pz).length() < 8.5:
@@ -900,9 +1184,13 @@ func _spawn_biome_prop(parent: Node3D, idx: int, biome: int, pos: Vector3) -> vo
 					_add_ghibli_rock_cluster(parent, "RuinRock_%d" % idx, pos, _rng.randf_range(1.20, 3.15),
 						mossy_b, Color(0.62, 0.66, 0.76, 1.0), moss_mid, moss_tip, m_amt)
 
-func _add_stylized_tree_prop(parent: Node3D, pname: String, pos: Vector3, height: float, leaf_tint: Color, leaf_tip_tint: Color, bark_tint: Color) -> void:
+func grow_planted_tree(parent: Node3D, pos: Vector3) -> HarvestableProp:
+	return _add_stylized_tree_prop(parent, "PlantedTree", pos, _rng.randf_range(5.2, 7.4),
+		Color("#72ae64"), Color("#a2c770"), Color("#967354"), true)
+
+func _add_stylized_tree_prop(parent: Node3D, pname: String, pos: Vector3, height: float, leaf_tint: Color, leaf_tip_tint: Color, bark_tint: Color, planted := false) -> HarvestableProp:
 	if StylizedTreeLibrary.get_variant_count() <= 0:
-		return
+		return null
 
 	var body: HarvestableProp = HarvestablePropScript.new()
 	body.name = pname
@@ -923,7 +1211,13 @@ func _add_stylized_tree_prop(parent: Node3D, pname: String, pos: Vector3, height
 	var tree_mi := StylizedTreeLibrary.create_tree_mesh_instance(variant, height, leaf_tint, leaf_tip_tint, bark_tint)
 	tree_mi.rotation_degrees = Vector3(0.0, _rng.randf_range(0.0, 360.0), 0.0)
 	body.attach_visual_mesh(tree_mi)
+	body.guaranteed_branch = planted
 	parent.add_child(body)
+	if not planted and is_world_a and Vector2(pos.x,pos.z).length() > 20.0 and (_rng.randf() < 0.07 or int(stats.get("unstable_trees", 0)) == 0):
+		body.make_unstable()
+		stats["unstable_trees"] = int(stats.get("unstable_trees", 0)) + 1
+
+	return body
 
 func _add_ghibli_rock_cluster(
 		parent: Node3D,
@@ -1023,61 +1317,139 @@ func _make_chunk_nav_mesh(cx: int, cz: int) -> NavigationMesh:
 	nav_mesh.geometry_collision_mask = (1 << 0) | (1 << 1)
 	nav_mesh.cell_size = NAV_CELL_SIZE
 	nav_mesh.cell_height = 0.25
+	# Sample interior heights every two metres, retaining the finer walkable contour.
+	nav_mesh.detail_sample_distance = 8.0
 	nav_mesh.agent_radius = NAV_CELL_SIZE * 2.0
 	nav_mesh.agent_height = 1.25
 	nav_mesh.agent_max_climb = 0.5
 	nav_mesh.agent_max_slope = 45.0
 	nav_mesh.border_size = NAV_BORDER_SIZE
 
-	var x0 := -HALF_WORLD + float(cx) * CHUNK_SIZE
-	var z0 := -HALF_WORLD + float(cz) * CHUNK_SIZE
+	var x0 := -radius + float(cx) * chunk_size
+	var z0 := -radius + float(cz) * chunk_size
 	nav_mesh.filter_baking_aabb = AABB(
 		Vector3(x0 - NAV_BORDER_SIZE, -4.0, z0 - NAV_BORDER_SIZE),
-		Vector3(CHUNK_SIZE + NAV_BORDER_SIZE * 2.0, 14.0, CHUNK_SIZE + NAV_BORDER_SIZE * 2.0)
+		Vector3(chunk_size + NAV_BORDER_SIZE * 2.0, 14.0, chunk_size + NAV_BORDER_SIZE * 2.0)
 	)
 	return nav_mesh
 
-func _parse_nav_source_geometry(world_root: Node3D, persistent_base: Node3D) -> NavigationMeshSourceGeometryData3D:
+func _parse_nav_obstacles(world_root: Node3D, persistent_base: Node3D) -> NavigationMeshSourceGeometryData3D:
 	var dummy_mesh := NavigationMesh.new()
 	dummy_mesh.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
 	dummy_mesh.geometry_collision_mask = (1 << 1)
 
 	var source_geo := NavigationMeshSourceGeometryData3D.new()
+	# Bake the route through the pressure gate. Its live collision controls access.
+	var gate_layers := {}
+	for site in courtyards:
+		var gate := site.root.get_node("Gate") as CollisionObject3D
+		gate_layers[gate] = gate.collision_layer
+		gate.collision_layer = 0
 	NavigationServer3D.parse_source_geometry_data(dummy_mesh, source_geo, world_root)
-	for z in range(CHUNK_GRID):
-		for x in range(CHUNK_GRID):
-			source_geo.add_faces(_ground_faces(x,z,true), Transform3D.IDENTITY)
+	for gate: CollisionObject3D in gate_layers:
+		gate.collision_layer = gate_layers[gate]
 
-	# Also parse PersistentBase walls & devices (excluding DoorBarrier) so center nav chunks respect ship walls!
-	if persistent_base != null and is_instance_valid(persistent_base):
-		var door_bar := persistent_base.get_node_or_null("DoorBarrier") as CollisionObject3D
-		var prev_layer := 0
-		if door_bar != null:
-			prev_layer = door_bar.collision_layer
-			door_bar.collision_layer = 0
-		dummy_mesh.geometry_collision_mask = (1 << 0) | (1 << 1)
-		var base_geo := NavigationMeshSourceGeometryData3D.new()
-		NavigationServer3D.parse_source_geometry_data(dummy_mesh, base_geo, persistent_base)
-		source_geo.merge(base_geo)
-		if door_bar != null:
-			door_bar.collision_layer = prev_layer
+	_base_obstacles = _parse_base_obstacles(persistent_base)
+	source_geo.merge(_base_obstacles)
 	return source_geo
 
-func _bake_nav_chunk(nav_grp: Node3D, cx: int, cz: int, source_geo: NavigationMeshSourceGeometryData3D) -> void:
-	var nav_mesh := _make_chunk_nav_mesh(cx, cz)
-	NavigationServer3D.bake_from_source_geometry_data(nav_mesh, source_geo)
-	var region := NavigationRegion3D.new()
-	region.name = "NavChunk_%d_%d" % [cx, cz]
-	region.navigation_mesh = nav_mesh
-	nav_grp.add_child(region)
+func _parse_base_obstacles(persistent_base: Node3D) -> NavigationMeshSourceGeometryData3D:
+	var source := NavigationMeshSourceGeometryData3D.new()
+	if not is_instance_valid(persistent_base):
+		return source
+	var filter := NavigationMesh.new()
+	filter.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
+	filter.geometry_collision_mask = 3
+	var door := persistent_base.get_node_or_null("DoorBarrier") as CollisionObject3D
+	var layer := door.collision_layer if door != null else 0
+	if door != null:
+		door.collision_layer = 0
+	NavigationServer3D.parse_source_geometry_data(filter, source, persistent_base)
+	if door != null:
+		door.collision_layer = layer
+	return source
 
-func _bake_nav_chunk_async(tree: SceneTree, nav_grp: Node3D, cx: int, cz: int, source_geo: NavigationMeshSourceGeometryData3D) -> void:
+func _nav_chunk_geometry(cx: int, cz: int, obstacles: NavigationMeshSourceGeometryData3D) -> NavigationMeshSourceGeometryData3D:
+	var key := Vector2i(cx, cz)
+	if not _nav_floor_faces.has(key):
+		_nav_floor_faces[key] = _ground_faces(cx, cz, true)
+	var faces := _nav_floor_faces[key]
+	if faces.is_empty():
+		return null
+	var source := NavigationMeshSourceGeometryData3D.new()
+	source.add_faces(faces, Transform3D.IDENTITY)
+	source.merge(obstacles)
+	return source
+
+# Recast can emit overlapping detail triangles, even within a single chunk.
+# Check exact coincident edges before registering the mesh with the map.
+func _has_overlapping_nav_edges(nav_mesh: NavigationMesh) -> bool:
+	var vertices := nav_mesh.vertices
+	var vertex_ids := {}
+	var keys := PackedInt32Array()
+	keys.resize(vertices.size())
+	for i in vertices.size():
+		var vertex := vertices[i]
+		if not vertex_ids.has(vertex):
+			vertex_ids[vertex] = i
+		keys[i] = vertex_ids[vertex]
+	var edge_counts := {}
+	for i in nav_mesh.get_polygon_count():
+		var polygon := nav_mesh.get_polygon(i)
+		for j in polygon.size():
+			var a := keys[polygon[j]]
+			var b := keys[polygon[(j + 1) % polygon.size()]]
+			var edge := Vector2i(mini(a, b), maxi(a, b))
+			var count: int = edge_counts.get(edge, 0) + 1
+			if count > 2:
+				return true
+			edge_counts[edge] = count
+	return false
+
+func _bake_nav_chunk(nav_grp: Node3D, cx: int, cz: int, source_geo: NavigationMeshSourceGeometryData3D) -> void:
+	var geometry := _nav_chunk_geometry(cx, cz, source_geo)
+	if geometry == null:
+		return
+	_add_nav_region(nav_grp, cx, cz, _bake_prepared_chunk(cx, cz, geometry))
+
+func _bake_prepared_chunk(cx: int, cz: int, geometry: NavigationMeshSourceGeometryData3D) -> NavigationMesh:
 	var nav_mesh := _make_chunk_nav_mesh(cx, cz)
+	NavigationServer3D.bake_from_source_geometry_data(nav_mesh, geometry)
+	if _has_overlapping_nav_edges(nav_mesh):
+		var retry := _make_chunk_nav_mesh(cx, cz)
+		retry.detail_sample_max_error = 2.0
+		NavigationServer3D.bake_from_source_geometry_data(retry, geometry)
+		if retry.get_polygon_count() > 0 and not _has_overlapping_nav_edges(retry):
+			nav_mesh = retry
+	return nav_mesh
+
+func _bake_nav_mesh_async(tree: SceneTree, nav_mesh: NavigationMesh, geometry: NavigationMeshSourceGeometryData3D) -> void:
 	var done := [false]
-	NavigationServer3D.bake_from_source_geometry_data_async(nav_mesh, source_geo, func(): done[0] = true)
+	NavigationServer3D.bake_from_source_geometry_data_async(nav_mesh, geometry, func(): done[0] = true)
 	while not done[0]:
 		await tree.process_frame
-	var region := NavigationRegion3D.new()
-	region.name = "NavChunk_%d_%d" % [cx, cz]
+
+func _bake_nav_chunk_async(tree: SceneTree, cx: int, cz: int, source_geo: NavigationMeshSourceGeometryData3D) -> NavigationMesh:
+	var geometry := _nav_chunk_geometry(cx, cz, source_geo)
+	if geometry == null:
+		return null
+	var nav_mesh := _make_chunk_nav_mesh(cx, cz)
+	await _bake_nav_mesh_async(tree, nav_mesh, geometry)
+	if _has_overlapping_nav_edges(nav_mesh):
+		var retry := _make_chunk_nav_mesh(cx, cz)
+		retry.detail_sample_max_error = 2.0
+		await _bake_nav_mesh_async(tree, retry, geometry)
+		if retry.get_polygon_count() > 0 and not _has_overlapping_nav_edges(retry):
+			nav_mesh = retry
+	return nav_mesh
+
+func _add_nav_region(nav_grp: Node3D, cx: int, cz: int, nav_mesh: NavigationMesh) -> void:
+	var region_name := "NavChunk_%d_%d" % [cx, cz]
+	var region := nav_grp.get_node_or_null(NodePath(region_name)) as NavigationRegion3D
+	if region != null:
+		region.navigation_mesh = nav_mesh
+		return
+	region = NavigationRegion3D.new()
+	region.name = region_name
 	region.navigation_mesh = nav_mesh
 	nav_grp.add_child(region)

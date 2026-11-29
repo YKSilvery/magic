@@ -3,13 +3,12 @@ extends Control
 
 const _UIPanelStyle = preload("res://scripts/ui/ui_panel_style.gd")
 
-const PX: int = 3
-const ICON_GRID: int = 11 # 11x11 pixel-art slime icon = 33x33 screen px
-const BAR_HEIGHT_UNITS: int = 7 # 7 pixel units tall = 21px (1px border + 5px inner + 1px border)
+const PX: int = 4
+const BAR_HEIGHT_UNITS: int = 7
 const BAR_MIN_OUTLINE_UNITS: int = 12
-const BAR_MAX_INNER_UNITS: int = 126 # 378px screen-safe ceiling for extreme unbounded masses
+const BAR_MAX_INNER_UNITS: int = 126
 const MASS_LINEAR_KNEE_KG: float = 120.0
-const MASS_PX_PER_KG: float = 0.55 # 100 kg -> 55 units (165px)
+const MASS_PX_PER_KG: float = 0.55 # 100 kg -> 55 units (220px)
 
 var slime_stats: SlimeStats = null
 var inventory: Inventory = null
@@ -20,24 +19,9 @@ var _display_carry_ratio: float = 0.0
 var _damage_flash: float = 0.0
 var _pulse_time: float = 0.0
 
-var _bar_canvas: Control = null
-var _info_lbl: Label = null
-
-# 11x11 pixel-art Slime droplet icon:
-# '.' transparent, 'W' white outline, 'D' dark inner edge, 'B' body, 'H' highlight, 'S' shade
-const _SLIME_ICON: Array[String] = [
-	"....WWW....",
-	"...WBBBW...",
-	"..WBHBBBW..",
-	".WBHHBBBBW.",
-	".WBHBBBBBW.",
-	"WBBBBBBBBBW",
-	"WBBWBBBWBBW",
-	"WBBBBBBBBBW",
-	"WBSBBBBBSBW",
-	".WSSSSSSSW.",
-	"..WWWWWWW..",
-]
+var _badges: Dictionary = {}
+var _status_tip: Label
+var _hovered_status := ""
 
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -45,9 +29,54 @@ func _init() -> void:
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	_UIPanelStyle.apply_pixel_theme_overrides(self)
-	_build_ui()
+	custom_minimum_size = Vector2((BAR_MAX_INNER_UNITS + 7) * PX, (BAR_HEIGHT_UNITS + 5) * PX)
+	_status_tip = Label.new()
+	_status_tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_status_tip.add_theme_stylebox_override("normal", _UIPanelStyle.make_chamfer_panel(2, 2, _UIPanelStyle.INK, _UIPanelStyle.LINE, 8, 5))
+	_status_tip.add_theme_font_size_override("font_size", 16)
+	add_child(_status_tip)
+	_status_tip.hide()
+	for id: String in SlimeStats.StatusEffects.DISPLAY:
+		var badge := TextureRect.new()
+		badge.texture = _UIPanelStyle.Icons.get_icon(SlimeStats.StatusEffects.DISPLAY[id][2])
+		badge.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		badge.size = Vector2(26, 26)
+		badge.mouse_filter = Control.MOUSE_FILTER_STOP
+		badge.mouse_entered.connect(_show_status.bind(id))
+		badge.mouse_exited.connect(_hide_status.bind(id))
+		add_child(badge)
+		_badges[id] = badge
+	visibility_changed.connect(func(): _hide_status(_hovered_status))
 	_sync_immediate()
+
+func _show_status(id: String) -> void:
+	_hovered_status = id
+	_refresh_badges()
+
+func _hide_status(id: String) -> void:
+	if _hovered_status == id:
+		_hovered_status = ""
+		_status_tip.hide()
+
+func _refresh_badges() -> void:
+	var x := 0
+	for id: String in _badges:
+		var badge: TextureRect = _badges[id]
+		var strength := slime_stats.effects.get_strength(id) if slime_stats != null else 0.0
+		badge.visible = strength > 0.0
+		if not badge.visible:
+			_hide_status(id)
+			continue
+		badge.position = Vector2(x, (BAR_HEIGHT_UNITS + 1) * PX)
+		x += 30
+		if _hovered_status == id:
+			var info: Array = SlimeStats.StatusEffects.DISPLAY[id]
+			_status_tip.text = "%s · %d%%\n%s" % [info[0], ceili(strength * 100.0), info[1]]
+			if id in [SlimeStats.StatusEffects.WET, SlimeStats.StatusEffects.FLAMMABLE]:
+				_status_tip.text += "\n当前燃烧时长 ×%.2f" % slime_stats.effects.get_burn_duration(1.0)
+			_status_tip.position = badge.position + Vector2(0, 30)
+			_status_tip.reset_size()
+			_status_tip.show()
 
 func setup(p_stats: SlimeStats, p_inv: Inventory) -> void:
 	if slime_stats != null:
@@ -77,57 +106,27 @@ func setup(p_stats: SlimeStats, p_inv: Inventory) -> void:
 
 	_sync_immediate()
 
-func _build_ui() -> void:
-	if _bar_canvas != null:
-		return
-	custom_minimum_size = Vector2(460.0, 64.0)
-	size = custom_minimum_size
-
-	_bar_canvas = Control.new()
-	_bar_canvas.name = "MassBarCanvas"
-	_bar_canvas.position = Vector2.ZERO
-	_bar_canvas.size = Vector2(460.0, 38.0)
-	_bar_canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_bar_canvas.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	_bar_canvas.draw.connect(_on_canvas_draw)
-	add_child(_bar_canvas)
-
-	_info_lbl = Label.new()
-	_info_lbl.name = "MassInfoLabel"
-	_info_lbl.position = Vector2(float((ICON_GRID + 2) * PX), 34.0)
-	_info_lbl.size = Vector2(420.0, 22.0)
-	_info_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_info_lbl.add_theme_font_size_override("font_size", 13)
-	_info_lbl.add_theme_color_override("font_color", Color(0.97, 0.96, 0.92, 0.96))
-	_info_lbl.add_theme_color_override("font_outline_color", Color(0.04, 0.05, 0.08, 0.95))
-	_info_lbl.add_theme_constant_override("outline_size", 3)
-	add_child(_info_lbl)
-
 func _sync_immediate() -> void:
+	_refresh_badges()
 	var m := get_current_mass()
 	_display_mass = m
 	_ghost_mass = m
 	_display_carry_ratio = get_carry_ratio()
 	_damage_flash = 0.0
-	_update_label()
-	if _bar_canvas != null:
-		_bar_canvas.queue_redraw()
+	queue_redraw()
 
 func _on_mass_changed(new_mass: float, old_mass: float) -> void:
 	if new_mass < old_mass - 0.05:
 		_damage_flash = 1.0
 		_ghost_mass = maxf(_ghost_mass, old_mass)
-	_update_label()
-	if _bar_canvas != null:
-		_bar_canvas.queue_redraw()
+	queue_redraw()
 
 func _on_main_hand_changed(_item: ItemInstance) -> void:
 	_on_state_changed()
 
 func _on_state_changed() -> void:
-	_update_label()
-	if _bar_canvas != null:
-		_bar_canvas.queue_redraw()
+	_refresh_badges()
+	queue_redraw()
 
 func get_current_mass() -> float:
 	if slime_stats == null:
@@ -213,132 +212,71 @@ func _process(delta: float) -> void:
 	if target_mass < 30.0 or target_mass > 160.0:
 		dirty = true
 
-	_update_label()
-	if dirty and _bar_canvas != null:
-		_bar_canvas.queue_redraw()
+	if dirty:
+		queue_redraw()
 
-func _update_label() -> void:
-	if _info_lbl == null:
-		return
-	var m := get_current_mass()
-	var carry := get_current_carry_mass()
-	var wmax := get_current_max_carry_mass()
-	var text := "质量 %.1f kg   负重 %.1f/%.1f kg" % [m, carry, wmax]
-	if slime_stats != null:
-		var mob := slime_stats.get_total_move_mult(carry)
-		if mob < 0.99:
-			text += "   机动 %.2f×" % mob
-	if _info_lbl.text != text:
-		_info_lbl.text = text
-
-func _draw_px(canvas: CanvasItem, gx: int, gy: int, gw: int, gh: int, col: Color) -> void:
+func _draw_px(gx: int, gy: int, gw: int, gh: int, col: Color) -> void:
 	if gw <= 0 or gh <= 0:
 		return
-	canvas.draw_rect(Rect2(float(gx * PX), float(gy * PX), float(gw * PX), float(gh * PX)), col, true)
+	draw_rect(Rect2(float(gx * PX), float(gy * PX), float(gw * PX), float(gh * PX)), col, true)
 
-func _on_canvas_draw() -> void:
-	var c := _bar_canvas
-	if c == null:
-		return
-
+func _draw() -> void:
 	var m := _display_mass
 	var inner_u := compute_bar_inner_units(m)
 	var ghost_u := compute_bar_inner_units(_ghost_mass)
 	var outline_inner_u := maxi(BAR_MIN_OUTLINE_UNITS, maxi(inner_u, ghost_u))
 	var carry_u := compute_carry_overlay_units(inner_u, _display_carry_ratio)
 
-	# 1. Draw crisp pixel-art Slime icon on the left
 	var low_mass := m < 30.0
-	var heavy_mass := m > 160.0
-	var icon_body := Color(0.55, 0.92, 0.72, 1.0)
-	var icon_hi := Color(0.86, 1.0, 0.92, 1.0)
-	var icon_shade := Color(0.28, 0.68, 0.50, 1.0)
-	if low_mass:
-		var pulse := 0.5 + 0.5 * sin(_pulse_time * 7.0)
-		icon_body = icon_body.lerp(Color(0.95, 0.42, 0.36, 1.0), 0.55 + 0.35 * pulse)
-		icon_hi = Color(1.0, 0.80, 0.76, 1.0)
-		icon_shade = Color(0.66, 0.22, 0.20, 1.0)
-	elif heavy_mass:
-		icon_body = Color(0.62, 0.74, 0.96, 1.0)
-		icon_hi = Color(0.88, 0.93, 1.0, 1.0)
-		icon_shade = Color(0.34, 0.46, 0.72, 1.0)
-	if _damage_flash > 0.01:
-		icon_body = icon_body.lerp(Color(1.0, 0.35, 0.30, 1.0), _damage_flash)
-
-	var shadow_col := Color(0.04, 0.05, 0.08, 0.82)
-	var white_col := Color(1.0, 1.0, 1.0, 0.98)
-
-	# Icon drop shadow (+1, +1)
-	for row_i in range(_SLIME_ICON.size()):
-		var row_str := _SLIME_ICON[row_i]
-		for col_i in range(row_str.length()):
-			if row_str[col_i] != ".":
-				_draw_px(c, col_i + 1, row_i + 1, 1, 1, shadow_col)
-
-	# Icon foreground
-	for row_i in range(_SLIME_ICON.size()):
-		var row_str := _SLIME_ICON[row_i]
-		for col_i in range(row_str.length()):
-			var ch := row_str[col_i]
-			match ch:
-				"W":
-					_draw_px(c, col_i, row_i, 1, 1, white_col)
-				"B":
-					_draw_px(c, col_i, row_i, 1, 1, icon_body)
-				"H":
-					_draw_px(c, col_i, row_i, 1, 1, icon_hi)
-				"S":
-					_draw_px(c, col_i, row_i, 1, 1, icon_shade)
-
-	# 2. Draw unbounded stepped pixel pill bar
-	var bx: int = ICON_GRID + 2
-	var by: int = 2
+	var shadow_col := _UIPanelStyle.INK
+	var white_col := _UIPanelStyle.CREAM
+	var bx := 0
+	var by := 0
 	var bw: int = outline_inner_u + 2 # +1 left border, +1 right border
 	var bh: int = BAR_HEIGHT_UNITS # 7 units (inner height = 5 units)
 
 	# Outer dark shadow for contrast over bright world terrain
-	_draw_px(c, bx + 1, by + bh, bw - 2, 1, shadow_col)
-	_draw_px(c, bx + bw, by + 1, 1, bh - 2, shadow_col)
-	_draw_px(c, bx + bw - 1, by + bh - 1, 1, 1, shadow_col)
+	_draw_px(bx + 1, by + bh, bw - 2, 1, shadow_col)
+	_draw_px(bx + bw, by + 1, 1, bh - 2, shadow_col)
+	_draw_px(bx + bw - 1, by + bh - 1, 1, 1, shadow_col)
 
 	# Dark inner background trough (chamfered corners)
-	var bg_col := Color(0.08, 0.10, 0.14, 0.78)
-	_draw_px(c, bx + 1, by + 1, outline_inner_u, bh - 2, bg_col)
+	var bg_col := _UIPanelStyle.WELL
+	_draw_px(bx + 1, by + 1, outline_inner_u, bh - 2, bg_col)
 
 	# Ghost damage trail (if mass recently dropped)
 	if ghost_u > inner_u:
-		_draw_px(c, bx + 1 + inner_u, by + 1, ghost_u - inner_u, bh - 2, Color(0.95, 0.45, 0.36, 0.75))
+		_draw_px(bx + 1 + inner_u, by + 1, ghost_u - inner_u, bh - 2, Color(0.95, 0.45, 0.36, 0.75))
 
 	# Base Slime Mass fill (crisp cream-white matching reference style)
 	if inner_u > 0:
-		var mass_top := Color(1.0, 0.99, 0.94, 0.98)
-		var mass_mid := Color(0.95, 0.93, 0.86, 0.98)
-		var mass_bot := Color(0.80, 0.78, 0.70, 0.98)
+		var mass_top := Color("#d9efb9")
+		var mass_mid := _UIPanelStyle.MINT
+		var mass_bot := Color("#83ac80")
+		if m > 160.0:
+			mass_mid = Color("#abccd0")
 		if low_mass:
 			mass_top = Color(1.0, 0.86, 0.82, 0.98)
-			mass_mid = Color(0.96, 0.68, 0.62, 0.98)
+			mass_mid = Color(0.96, 0.68, 0.62, 0.98).lerp(Color("#dc8870"), 0.25 + 0.25 * sin(_pulse_time * 7.0))
 			mass_bot = Color(0.78, 0.44, 0.40, 0.98)
 		if _damage_flash > 0.01:
 			mass_mid = mass_mid.lerp(Color(1.0, 0.42, 0.36, 1.0), _damage_flash * 0.7)
 
-		_draw_px(c, bx + 1, by + 1, inner_u, 1, mass_top)
-		_draw_px(c, bx + 1, by + 2, inner_u, bh - 4, mass_mid)
-		_draw_px(c, bx + 1, by + bh - 2, inner_u, 1, mass_bot)
+		_draw_px(bx + 1, by + 1, inner_u, 1, mass_top)
+		_draw_px(bx + 1, by + 2, inner_u, bh - 4, mass_mid)
+		_draw_px(bx + 1, by + bh - 2, inner_u, 1, mass_bot)
 
-	# Carry-weight overlay layered directly on top of the mass bar
+	# The occupied portion spans the full height of the same mass scale.
 	if carry_u > 0:
-		var overload_t := clampf((_display_carry_ratio - 0.72) / 0.28, 0.0, 1.0)
-		var carry_top := Color(0.98, 0.80, 0.42, 0.98).lerp(Color(1.0, 0.60, 0.42, 0.98), overload_t)
-		var carry_mid := Color(0.92, 0.62, 0.20, 0.98).lerp(Color(0.92, 0.36, 0.24, 0.98), overload_t)
-		var carry_bot := Color(0.70, 0.42, 0.11, 0.98).lerp(Color(0.68, 0.20, 0.14, 0.98), overload_t)
-
-		_draw_px(c, bx + 1, by + 1, carry_u, 1, carry_top)
-		_draw_px(c, bx + 1, by + 2, carry_u, bh - 4, carry_mid)
-		_draw_px(c, bx + 1, by + bh - 2, carry_u, 1, carry_bot)
-
-		# Crisp divider line between carry overlay and remaining free capacity
-		if carry_u < inner_u:
-			_draw_px(c, bx + 1 + carry_u, by + 1, 1, bh - 2, Color(0.10, 0.12, 0.16, 0.90))
+		var load_t := smoothstep(0.72, 1.0, _display_carry_ratio)
+		var load_color := _UIPanelStyle.GOLD.lerp(Color("#df8065"), load_t)
+		var warning := _damage_flash
+		if low_mass:
+			warning = maxf(warning, 0.35 + 0.2 * sin(_pulse_time * 7.0))
+		load_color = load_color.lerp(Color("#e17b6c"), warning)
+		_draw_px(bx + 1, by + 1, carry_u, 1, load_color.lightened(0.25))
+		_draw_px(bx + 1, by + 2, carry_u, bh - 4, load_color)
+		_draw_px(bx + 1, by + bh - 2, carry_u, 1, load_color.darkened(0.2))
 
 	# Subtle 25 kg scale notches along bottom inner edge so unbounded mass growth is readable
 	var tick_kg := 25.0
@@ -348,22 +286,38 @@ func _on_canvas_draw() -> void:
 			var is_major := is_equal_approx(fmod(tick_kg, 100.0), 0.0)
 			var tick_h := 2 if is_major else 1
 			var tick_col := Color(0.14, 0.16, 0.22, 0.65) if is_major else Color(0.14, 0.16, 0.22, 0.35)
-			_draw_px(c, bx + 1 + tick_u, by + bh - 1 - tick_h, 1, tick_h, tick_col)
+			_draw_px(bx + 1 + tick_u, by + bh - 1 - tick_h, 1, tick_h, tick_col)
 		tick_kg += 25.0
 
 	# Crisp white stepped pixel-art pill border (1px chamfer on all 4 corners)
-	_draw_px(c, bx + 1, by, bw - 2, 1, white_col) # top edge
-	_draw_px(c, bx + 1, by + bh - 1, bw - 2, 1, white_col) # bottom edge
-	_draw_px(c, bx, by + 1, 1, bh - 2, white_col) # left edge
-	_draw_px(c, bx + bw - 1, by + 1, 1, bh - 2, white_col) # right edge
+	_draw_px(bx + 1, by, bw - 2, 1, white_col) # top edge
+	_draw_px(bx + 1, by + bh - 1, bw - 2, 1, white_col) # bottom edge
+	_draw_px(bx, by + 1, 1, bh - 2, white_col) # left edge
+	_draw_px(bx + bw - 1, by + 1, 1, bh - 2, white_col) # right edge
 
 	# Subtle open-ended extension chevron when mass exceeds the 120 kg baseline (signals unbounded growth)
 	if m > MASS_LINEAR_KNEE_KG + 0.5:
 		var cx := bx + bw + 2
 		var cy := by + 1
 		var chev_col := Color(1.0, 1.0, 1.0, 0.85)
-		_draw_px(c, cx, cy, 1, 1, chev_col)
-		_draw_px(c, cx + 1, cy + 1, 1, 1, chev_col)
-		_draw_px(c, cx + 2, cy + 2, 1, 1, chev_col)
-		_draw_px(c, cx + 1, cy + 3, 1, 1, chev_col)
-		_draw_px(c, cx, cy + 4, 1, 1, chev_col)
+		_draw_px(cx, cy, 1, 1, chev_col)
+		_draw_px(cx + 1, cy + 1, 1, 1, chev_col)
+		_draw_px(cx + 2, cy + 2, 1, 1, chev_col)
+		_draw_px(cx + 1, cy + 3, 1, 1, chev_col)
+		_draw_px(cx, cy + 4, 1, 1, chev_col)
+
+	# The mobility hint appears only while slowed. Lit arrows show remaining speed.
+	if slime_stats != null:
+		var move_ratio := slime_stats.get_total_move_mult(get_current_carry_mass())
+		if move_ratio < 0.99:
+			var start_x := bx + 1
+			for badge: TextureRect in _badges.values():
+				if badge.visible:
+					start_x += 8
+			for i in 3:
+				var strength := clampf(move_ratio * 3.0 - i, 0.0, 1.0)
+				var color := Color(Color.WHITE, 0.18 + strength * 0.82)
+				var x := start_x + i * 4
+				for row in 3:
+					var tip := 1 - absi(row - 1)
+					_draw_px(x + tip, by + bh + 2 + row, 1, 1, color)

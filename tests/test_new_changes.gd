@@ -34,7 +34,7 @@ func _process(_delta: float) -> bool:
 	var c2: Color = rn._hp_bar_mat.get_shader_parameter("fill_color")
 	_assert(c1.is_equal_approx(ResourceNode.HP_BAR_FILL_COLOR) and c2.is_equal_approx(ResourceNode.HP_BAR_FILL_COLOR), "ResourceNode HP bar stays white without green-to-red color gradient")
 	var h3 := rn.apply_harvest_attack(20.0)
-	_assert(bool(h3["hit"]) and bool(h3["depleted"]) and int(h3["dropped"]) >= 2 and int(h3["dropped"]) <= 5, "ResourceNode break bursts random count (2..5) of materials")
+	_assert(bool(h3["hit"]) and bool(h3["depleted"]) and int(h3["dropped"]) in range(1, 5), "ResourceNode break bursts random count (1..4) of materials")
 	_assert(not rn._hp_bar_mesh.visible, "ResourceNode overhead status bar hides when depleted")
 	rn.free()
 

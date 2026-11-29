@@ -75,7 +75,7 @@ func _build_ui() -> void:
 	vbox.add_child(r1)
 	_add_btn(r1, "质量=100", func(): slime_stats.set_mass_direct(100.0))
 	_add_btn(r1, "质量=40", func(): slime_stats.set_mass_direct(40.0))
-	_add_btn(r1, "直接伤害-20", func(): slime_stats.apply_damage(20.0, true, "调试伤害"))
+	_add_btn(r1, "直接伤害-20", func(): InteractionResolver.apply_damage_points(slime_stats, 20.0, {"direct": true, "source": "调试伤害"}))
 	_add_btn(r1, "致死(M=0)", func(): slime_stats.set_mass_direct(0.0))
 
 	# Row 2: Give Items to Inventory
@@ -84,7 +84,7 @@ func _build_ui() -> void:
 	_add_btn(r2, "+4辉能晶", func(): inventory.add_item("mat_crystal", 4))
 	_add_btn(r2, "+4树脂", func(): inventory.add_item("mat_resin", 4))
 	_add_btn(r2, "+2凝胶果", func(): inventory.add_item("mat_gel", 2))
-	_add_btn(r2, "+2轻跃药", func(): inventory.add_item("potion_jump", 2))
+	_add_btn(r2, "+2份瓶装轻跃药", func(): inventory.add_instance(ItemInstance.new("glass_vial", 1, 100.0, {"potion_jump": 2.0})))
 
 	# Row 3: Fuel & Physical Spawn
 	var r3 := HBoxContainer.new()
@@ -124,7 +124,8 @@ func _build_ui() -> void:
 
 	var r7 := HBoxContainer.new()
 	vbox.add_child(r7)
-	_add_btn(r7, "解锁全部配方", func(): RecipeUnlockManager.unlock_all())
+	if OS.is_debug_build():
+		_add_btn(r7, "解锁全部配方", func(): RecipeUnlockManager.unlock_all())
 	_add_btn(r7, "重开本局", func(): restart_requested.emit())
 	_add_btn(r7, "关闭", func(): visible = false)
 

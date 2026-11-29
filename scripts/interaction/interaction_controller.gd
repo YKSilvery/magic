@@ -8,13 +8,17 @@ signal fallen_tree_spawned(log_node: FallenTreeLog)
 signal fallen_log_attack_performed(log_node: FallenTreeLog, result: Dictionary)
 signal open_alchemy_requested()
 signal open_core_requested()
-signal open_crafting_requested()
+signal portal_repair_offered(portal: PortalRuin)
+signal open_crafting_requested(station: PhysicalItem)
+signal open_research_requested(altar: Node3D)
 signal interaction_interrupted(reason: String)
 
+const Fixture := preload("res://scripts/world/world_fixture.gd")
+const PortalRuin := preload("res://scripts/world/portal_ruin.gd")
 const TreasureChest = preload("res://scripts/world/treasure_chest.gd")
 
 const HARVEST_ATTACK_INTERVAL := 0.55
-const HARVEST_ATTACK_DAMAGE := 20.0
+const HARVEST_ATTACK_DAMAGE := InteractionResolver.BASE_CONTACT_POWER
 
 var player: PlayerController
 var slime_stats: SlimeStats
@@ -27,6 +31,9 @@ var collapse_controller: CollapseController
 var active_target: Node3D = null
 var active_kind: String = "" # "harvest", "chop_prop", "alchemy", "core"
 var _harvest_cooldown: float = 0.0
+
+func _ready() -> void:
+	add_to_group("world_loot_spawners")
 
 func setup(
 	p_player: PlayerController,
@@ -47,6 +54,8 @@ func setup(
 
 	if not player.interact_target_reached.is_connected(_on_interact_target_reached):
 		player.interact_target_reached.connect(_on_interact_target_reached)
+	if not player.interaction_depth_blocked.is_connected(_on_interaction_depth_blocked):
+		player.interaction_depth_blocked.connect(_on_interaction_depth_blocked)
 	if not slime_stats.direct_damage_taken.is_connected(_on_direct_damage):
 		slime_stats.direct_damage_taken.connect(_on_direct_damage)
 	if not slime_stats.died.is_connected(_on_player_died):
@@ -62,6 +71,8 @@ func _process(delta: float) -> void:
 	if active_target == null or not is_instance_valid(active_target):
 		interrupt("目标已失效")
 		return
+	if active_kind == "harvest" and active_target is ResourceNode and not _check_harvest_depth(active_target):
+		return
 	# Distance check
 	var dist := Vector2(player.global_position.x - active_target.global_position.x, player.global_position.z - active_target.global_position.z).length()
 	if active_target is FallenTreeLog:
@@ -74,7 +85,10 @@ func _process(delta: float) -> void:
 		dist = p.distance_to(a + ab * t)
 	var reach := GameConfig.INTERACT_DISTANCE + (float(active_target.get_meta("interact_radius_bonus", 0.0)) if active_target.has_meta("interact_radius_bonus") else 0.0) + 0.65
 	if dist > reach:
-		if active_kind == "harvest" or active_kind == "chop_prop" or active_kind == "chop_log":
+		if active_kind == "harvest":
+			clear_active()
+			status_message.emit("距离过远，采集已中断")
+		elif active_kind in ["chop_prop", "chop_log", "contact"]:
 			clear_active()
 		else:
 			interrupt("距离过远，交互已中断")
@@ -101,19 +115,53 @@ func _process(delta: float) -> void:
 			return
 		if player.state == PlayerController.MoveState.IDLE and _harvest_cooldown <= 0.0:
 			_perform_fallen_log_attack(log_node)
+	elif active_kind == "contact" and player.state == PlayerController.MoveState.IDLE and _harvest_cooldown <= 0.0:
+		_perform_contact(active_target)
 
 func clear_active() -> void:
 	active_target = null
 	active_kind = ""
 
+func _on_interaction_depth_blocked() -> void:
+	clear_active()
+	status_message.emit("资源在更深的水下，需下沉到附近才能采集")
+
+func _check_harvest_depth(resource: ResourceNode) -> bool:
+	if player == null or player.can_reach_resource_depth(resource):
+		return true
+	_on_interaction_depth_blocked()
+	return false
+
+func _check_harvest_reach(resource: ResourceNode, slack := 0.0) -> bool:
+	if not _check_harvest_depth(resource):
+		return false
+	if player == null:
+		return true
+	var offset := player.global_position - resource.global_position
+	if Vector2(offset.x, offset.z).length() <= player.get_interact_reach(resource) + slack + 0.001:
+		return true
+	clear_active()
+	status_message.emit("距离过远，无法采集")
+	return false
+
 func _perform_harvest_attack(rn: ResourceNode) -> void:
 	if rn == null or not is_instance_valid(rn) or not rn.is_harvestable():
 		clear_active()
 		return
+	var slack := 0.65 if active_kind == "harvest" and active_target == rn else 0.0
+	if not _check_harvest_reach(rn, slack):
+		return
 	_harvest_cooldown = HARVEST_ATTACK_INTERVAL
 	if player != null:
 		player.play_attack_lunge(rn.global_position)
-	var res := rn.apply_harvest_attack(HARVEST_ATTACK_DAMAGE, player.global_position if player != null else Vector3.ZERO)
+	var res: Variant = _strike_with_main_hand(rn, {"impact": HARVEST_ATTACK_DAMAGE})
+	if not res is Dictionary:
+		status_message.emit(rn.harvest_hint())
+		clear_active()
+		return
+	var recoil := float(res.get("contact_damage", 0.0))
+	if recoil > 0.0:
+		InteractionResolver.apply_damage_points(player, recoil, {"direct": true, "source": res.contact_source})
 	harvest_attack_performed.emit(rn, res)
 	if bool(res.get("depleted", false)):
 		clear_active()
@@ -125,26 +173,24 @@ func _perform_prop_attack(prop: HarvestableProp) -> void:
 	_harvest_cooldown = HARVEST_ATTACK_INTERVAL
 	if player != null:
 		player.play_attack_lunge(prop.global_position)
-	var held: ItemInstance = null
-	if inventory != null and inventory.has_method("get_main_hand_item"):
-		held = inventory.call("get_main_hand_item") as ItemInstance
+	var held := inventory.get_main_hand_item() if inventory != null else null
 	var res := prop.apply_tool_attack(HARVEST_ATTACK_DAMAGE, held, player.global_position if player != null else Vector3.ZERO)
 	prop_attack_performed.emit(prop, res)
 	if bool(res.get("damaged", false)):
-		var wear := float(res.get("tool_wear", 0.0))
-		if wear > 0.0 and held != null and inventory != null:
-			if inventory.damage_instance(held, wear):
-				status_message.emit("粗制斧头耐久耗尽损坏了！")
+		_apply_tool_wear(held, float(res.get("tool_wear", 0.0)))
 		if bool(res.get("depleted", false)):
+			var drop_cnt := int(res.get("dropped", 0))
+			if drop_cnt > 0:
+				spawn_harvest_loot(String(res.item_id), drop_cnt, prop.global_position)
+			var extra: Dictionary = res.get("extra_drops", {})
+			for id in extra:
+				spawn_harvest_loot(id, extra[id], prop.global_position)
 			var flog: Variant = res.get("fallen_log", null)
 			if flog is FallenTreeLog:
 				fallen_tree_spawned.emit(flog as FallenTreeLog)
 				status_message.emit("树木已被砍断倒下！落地后可继续劈砍分解为朽木")
-			else:
-				var drop_cnt := int(res.get("dropped", 0))
-				if drop_cnt > 0:
-					spawn_burst_loot(String(res.get("item_id", "mat_wood")), drop_cnt, prop.global_position)
-					status_message.emit("树木已砍倒！掉落了朽木")
+			elif drop_cnt > 0:
+				status_message.emit("岩块已击碎，碎石散落在附近。")
 			clear_active()
 	else:
 		clear_active()
@@ -157,24 +203,45 @@ func _perform_fallen_log_attack(log_node: FallenTreeLog) -> void:
 	var mid_pos := log_node.global_position + log_node.fall_dir * (log_node.log_length * 0.45)
 	if player != null:
 		player.play_attack_lunge(mid_pos)
-	var held: ItemInstance = null
-	if inventory != null and inventory.has_method("get_main_hand_item"):
-		held = inventory.call("get_main_hand_item") as ItemInstance
+	var held := inventory.get_main_hand_item() if inventory != null else null
 	var res := log_node.apply_tool_attack(HARVEST_ATTACK_DAMAGE, held, player.global_position if player != null else Vector3.ZERO)
 	fallen_log_attack_performed.emit(log_node, res)
 	if bool(res.get("damaged", false)):
-		var wear := float(res.get("tool_wear", 0.0))
-		if wear > 0.0 and held != null and inventory != null:
-			if inventory.damage_instance(held, wear):
-				status_message.emit("粗制斧头耐久耗尽损坏了！")
+		_apply_tool_wear(held, float(res.get("tool_wear", 0.0)))
 		if bool(res.get("depleted", false)):
 			var drop_cnt := int(res.get("dropped", 3))
-			spawn_burst_loot(String(res.get("item_id", "mat_wood")), drop_cnt, mid_pos)
+			spawn_harvest_loot(String(res.get("item_id", "mat_wood")), drop_cnt, mid_pos)
 			status_message.emit("倒伏树干已劈开分解！掉落了朽木 ×%d" % drop_cnt)
 			clear_active()
 	else:
-		status_message.emit("需要在主手装备粗制斧头才能劈开倒伏树干")
+		status_message.emit("需要在主手装备能劈砍的工具才能劈开倒伏树干")
 		clear_active()
+
+func _strike_with_main_hand(target: Node3D, fallback_actions: Dictionary = {}) -> Variant:
+	var held := inventory.get_main_hand_item() if inventory != null else null
+	var had_coating := held != null and held.surface_channels.has("coating")
+	var hit_from := player.global_position if player != null else Vector3.ZERO
+	var result: Variant = InteractionResolver.strike(target, held, hit_from, HARVEST_ATTACK_DAMAGE, fallback_actions)
+	if result != null:
+		var wear := float(result.get("tool_wear", 0.0)) if result is Dictionary else 0.0
+		if wear > 0.0:
+			_apply_tool_wear(held, wear)
+		elif had_coating:
+			inventory.inventory_changed.emit()
+	return result
+
+func _perform_contact(target: Node3D) -> void:
+	clear_active()
+	_harvest_cooldown = HARVEST_ATTACK_INTERVAL
+	player.play_attack_lunge(target.global_position)
+	_strike_with_main_hand(target)
+
+func _apply_tool_wear(held: ItemInstance, wear: float) -> void:
+	if held != null and inventory != null and wear > 0.0:
+		var def := held.get_def()
+		var label := def.display_name if def != null else held.item_id
+		if inventory.damage_instance(held, wear):
+			status_message.emit("%s耐久耗尽损坏了！" % label)
 
 func apply_physical_rect_impact(
 		rect_origin: Vector3,
@@ -186,10 +253,11 @@ func apply_physical_rect_impact(
 	var hit_targets: Array[Node3D] = []
 	if damage <= 0.0:
 		return hit_targets
-	if player != null and is_instance_valid(player) and slime_stats != null and not slime_stats.is_dead:
+	var context := {"source": source_label, "direct": true, "hit_from": rect_origin}
+	if is_instance_valid(player) and slime_stats != null and not slime_stats.is_dead:
 		if FallenTreeLog.is_point_in_impact_rect(player.global_position, rect_origin, fall_dir, length, half_width):
-			slime_stats.apply_damage(damage, true, source_label)
-			hit_targets.append(player)
+			if not InteractionResolver.apply_damage_points(player, damage, context).is_empty():
+				hit_targets.append(player)
 	if get_tree() != null:
 		var checked: Dictionary = {}
 		for grp_name in ["enemies", "damageable_entities"]:
@@ -201,13 +269,8 @@ func apply_physical_rect_impact(
 				if n3 == player:
 					continue
 				if FallenTreeLog.is_point_in_impact_rect(n3.global_position, rect_origin, fall_dir, length, half_width):
-					if n3.has_method("take_physical_damage"):
-						n3.call("take_physical_damage", damage, source_label)
-					elif n3.has_method("take_damage"):
-						n3.call("take_damage", damage, "physical", source_label)
-					elif n3.has_method("apply_damage"):
-						n3.call("apply_damage", damage, true, source_label)
-					hit_targets.append(n3)
+					if not InteractionResolver.apply_damage_points(n3, damage, context).is_empty():
+						hit_targets.append(n3)
 	return hit_targets
 
 func interrupt(reason: String) -> void:
@@ -236,6 +299,17 @@ func _on_interact_target_reached(target: Node3D) -> void:
 		status_message.emit("跃迁倒计时中，无法交互或搬运货物")
 		return
 
+	if Fixture.disabled(target):
+		clear_active()
+		status_message.emit("该物体已褪色，无法交互")
+		return
+	if target is PortalRuin:
+		clear_active()
+		if target.is_operational():
+			target.enter(player)
+		elif target.is_in_repair_reach(player):
+			portal_repair_offered.emit(target)
+		return
 	if target is TreasureChest:
 		clear_active()
 		target.open_chest()
@@ -249,8 +323,7 @@ func _on_interact_target_reached(target: Node3D) -> void:
 	# 2. Resource Node -> HP-based Attack Harvesting with Cooldown
 	if target is ResourceNode:
 		var rn := target as ResourceNode
-		if rn.is_collapsed_disabled:
-			status_message.emit("该资源已被空间褪色覆盖，无法采集")
+		if not _check_harvest_reach(rn):
 			return
 		if rn.remaining_yield <= 0:
 			status_message.emit("该资源点已采空")
@@ -264,9 +337,6 @@ func _on_interact_target_reached(target: Node3D) -> void:
 	# 2b. World Harvestable Prop (Trees / Rocks)
 	if target is HarvestableProp:
 		var prop := target as HarvestableProp
-		if prop.is_collapsed_disabled:
-			status_message.emit("该物体已被空间褪色覆盖，无法交互")
-			return
 		if prop.is_depleted:
 			return
 		active_target = prop
@@ -278,9 +348,6 @@ func _on_interact_target_reached(target: Node3D) -> void:
 	# 2c. Fallen Tree Log -> Axe processing into wood materials
 	if target is FallenTreeLog:
 		var log_node := target as FallenTreeLog
-		if log_node.is_collapsed_disabled:
-			status_message.emit("该树干已被空间褪色覆盖，无法劈砍")
-			return
 		if log_node.is_depleted or log_node.is_falling:
 			return
 		active_target = log_node
@@ -292,47 +359,65 @@ func _on_interact_target_reached(target: Node3D) -> void:
 	# 3. Ship Devices
 	if target.has_meta("interact_type"):
 		var itype := String(target.get_meta("interact_type"))
+		if itype == "cognition_altar":
+			clear_active()
+			open_research_requested.emit(target)
+			return
 		if itype == "warp_core":
 			active_target = target
 			active_kind = "core"
 			open_core_requested.emit()
+			return
+
+	# A new target can opt into direct contact on the interactable raycast layer.
+	if target.is_in_group("interactables") and target.has_method("get_interaction_responses") and target.has_method("apply_interaction"):
+		active_target = target
+		active_kind = "contact"
+		if _harvest_cooldown <= 0.0:
+			_perform_contact(target)
 
 func _pickup_physical_item(pi: PhysicalItem) -> void:
-	if pi.is_claimed or not is_instance_valid(pi):
+	if not is_instance_valid(pi) or pi.is_claimed:
 		return
 	var def := pi.get_def()
 	var nm := def.display_name if def != null else pi.item_id
 	if def != null and not def.can_pick_up:
-		if pi.item_id == "simple_workbench":
-			open_crafting_requested.emit()
+		if def.station_tier > 0:
+			open_crafting_requested.emit(pi)
 		else:
 			status_message.emit("%s 无法拾取。" % nm)
 		return
-	if not pi.contents.is_empty() or (def != null and (def.is_container or def.is_mortar_tool or def.max_stack <= 1)):
+	# Inventory observers run synchronously and can try to pick this node up again.
+	pi.is_claimed = true
+	if pi.has_instance_data() or (def != null and (def.is_container or def.is_mortar_tool or def.max_stack <= 1)):
 		var inst := pi.to_item_instance()
 		if not inventory.add_instance(inst):
+			pi.is_claimed = false
 			status_message.emit("负重空间不足，无法吸收 %s" % nm)
 			return
-		pi.is_claimed = true
 		pi.queue_free()
 		status_message.emit("吸收了 %s" % nm)
 		return
 	var added := inventory.add_item(pi.item_id, pi.count, pi.durability)
 	if added <= 0:
+		pi.is_claimed = false
 		status_message.emit("负重空间不足，无法吸收 %s" % nm)
 		return
 	var leftover := pi.count - added
 	if leftover <= 0:
-		pi.is_claimed = true
 		pi.queue_free()
 		status_message.emit("吸收了 %s ×%d" % [nm, added])
 	else:
 		pi.update_count(leftover)
+		pi.is_claimed = false
 		status_message.emit("吸收了 %s ×%d（剩余 ×%d 留在地面）" % [nm, added, leftover])
 
 # Spawns a physical item in the world at a legal nearby position (used for drop, auto-eject, harvest/brew overflow)
 func spawn_physical_item(inst: ItemInstance, origin: Vector3, throw_dir: Vector3 = Vector3.ZERO) -> PhysicalItem:
 	if inst == null or inst.count <= 0:
+		return null
+	var def := inst.get_def()
+	if def == null or def.requires_container:
 		return null
 	var pi := PhysicalItem.new()
 	var parent: Node3D = world_controller.get_world_items_parent()
@@ -352,22 +437,65 @@ func spawn_physical_item(inst: ItemInstance, origin: Vector3, throw_dir: Vector3
 		spawn_pos.x = clampf(spawn_pos.x, -GameConfig.SHIP_HALF_W + 0.55, GameConfig.SHIP_HALF_W - 0.55)
 		spawn_pos.z = clampf(spawn_pos.z, -GameConfig.SHIP_HALF_D + 0.55, GameConfig.SHIP_HALF_D - 0.55)
 
-	_place_drop_inside_world(pi, spawn_pos)
+	if def.station_tier > 0:
+		spawn_pos = _station_drop_position(pi, origin, offset.normalized())
+	pi.global_position = _inset_drop_position(pi, spawn_pos)
 	if throw_dir.length() > 0.05:
 		pi.apply_central_impulse(Vector3(throw_dir.x, 0.25, throw_dir.z).normalized() * 1.4)
 	return pi
 
+# Leave room for the Slime and the full rigid body when crafting next to a wall or another table.
+func _station_drop_position(item: PhysicalItem, origin: Vector3, direction: Vector3) -> Vector3:
+	var half := item.get_world_aabb().size * 0.5
+	var player_radius := GameConfig.SLIME_BASE_RADIUS * (slime_stats.get_size_scale() if slime_stats != null else 1.0)
+	var radius := Vector2(half.x, half.z).length() + player_radius + 0.12
+	var inside := absf(origin.x) < GameConfig.SHIP_HALF_W - 0.3 and absf(origin.z) < GameConfig.SHIP_HALF_D - 0.3
+	var space := item.get_world_3d().direct_space_state
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = item.get_node("CollisionShape3D").shape
+	query.collision_mask = 15
+	query.exclude = [item.get_rid()]
+	for ring in 2:
+		for i in 12:
+			var pos := origin + direction.rotated(Vector3.UP, TAU * i / 12.0) * radius * (1.0 + ring)
+			if inside:
+				pos.x = clampf(pos.x, -GameConfig.SHIP_HALF_W + half.x + 0.2, GameConfig.SHIP_HALF_W - half.x - 0.2)
+				pos.z = clampf(pos.z, -GameConfig.SHIP_HALF_D + half.z + 0.2, GameConfig.SHIP_HALF_D - half.z - 0.2)
+			pos = _inset_drop_position(item, pos)
+			var floor_ray := PhysicsRayQueryParameters3D.create(pos + Vector3.UP, pos + Vector3.DOWN * 3.0, 1)
+			var ground := space.intersect_ray(floor_ray)
+			if not ground.is_empty():
+				pos.y = ground.position.y
+			pos.y += half.y + 0.08
+			query.transform = Transform3D(Basis.IDENTITY, pos)
+			if space.intersect_shape(query, 1).is_empty():
+				return pos
+	# A packed hold can still receive the result as stacked cargo.
+	return origin + Vector3.UP * (player_radius * 2.0 + half.y + 0.12)
+
 # Outward drops at the rim must start on the inner side of the air wall.
-func _place_drop_inside_world(item: PhysicalItem, pos: Vector3) -> void:
+func _inset_drop_position(item: PhysicalItem, pos: Vector3) -> Vector3:
 	var size := item.get_world_aabb().size
 	var inset := Vector2(size.x, size.z).length() * 0.5 + 0.06
 	var xz := Vector2(pos.x, pos.z).limit_length(WorldDefinition.WORLD_RADIUS - inset)
-	item.global_position = Vector3(xz.x, pos.y, xz.y)
+	var turf := world_controller.get_turf_map() if world_controller != null else null
+	if turf != null:
+		xz = turf.rim.inset_point(Vector2(pos.x, pos.z), inset)
+	return Vector3(xz.x, pos.y, xz.y)
+
+func spawn_harvest_loot(item_id: String, total_count: int, origin: Vector3) -> Array[PhysicalItem]:
+	var spawned := spawn_burst_loot(item_id, total_count, origin)
+	if not spawned.is_empty():
+		var def := ItemDatabase.get_item(item_id)
+		if def != null:
+			get_tree().call_group("world_particles", "harvest_chips", origin, def.color, spawned.size())
+	return spawned
 
 # Bursts individual physical loot items outward with gravity & physics impulses
 func spawn_burst_loot(item_id: String, total_count: int, origin: Vector3) -> Array[PhysicalItem]:
 	var spawned: Array[PhysicalItem] = []
-	if total_count <= 0:
+	var def := ItemDatabase.get_item(item_id)
+	if total_count <= 0 or def == null or def.requires_container:
 		return spawned
 	var parent: Node3D = world_controller.get_world_items_parent()
 	for i in range(total_count):
@@ -377,7 +505,7 @@ func spawn_burst_loot(item_id: String, total_count: int, origin: Vector3) -> Arr
 		pi.setup_from_instance(inst)
 		var base_ang := (float(i) / float(maxi(total_count, 1))) * TAU + randf_range(-0.35, 0.35)
 		var rad := randf_range(0.18, 0.42)
-		_place_drop_inside_world(pi, origin + Vector3(cos(base_ang) * rad, 0.72 + randf_range(0.0, 0.28), sin(base_ang) * rad))
+		pi.global_position = _inset_drop_position(pi, origin + Vector3(cos(base_ang) * rad, 0.72 + randf_range(0.0, 0.28), sin(base_ang) * rad))
 		var horiz_spd := randf_range(2.2, 4.2)
 		var up_spd := randf_range(3.6, 5.6)
 		pi.linear_velocity = Vector3(cos(base_ang) * horiz_spd, up_spd, sin(base_ang) * horiz_spd)

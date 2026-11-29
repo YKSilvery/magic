@@ -161,7 +161,7 @@ text = "[1] 凝胶果 ×0 (+4kg)"
 [node name="PotionButton" type="Button" parent="BottomCenterBox/Hotbar" unique_id=772724746]
 custom_minimum_size = Vector2(230, 40)
 layout_mode = 2
-text = "[2] 轻跃苔 ×0 (15s微效)"
+text = "[2] 轻跃苔 ×0 (敏捷)"
 
 [node name="DeathOverlay" type="PanelContainer" parent="." unique_id=366978782]
 visible = false

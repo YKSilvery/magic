@@ -1,19 +1,30 @@
 class_name ResourceNode
-extends StaticBody3D
+extends "res://scripts/world/world_fixture.gd"
 
 signal depleted(node: ResourceNode)
+
+const MagicResourceArt := preload("res://scripts/world/magic_resource_art.gd")
 
 @export var item_id: String = "mat_crystal"
 @export var max_yield: int = 4
 @export var pull_direction: Vector2 = Vector2(0, -1)
 @export var random_yaw: bool = true
 
+# Each entry describes the node's accepted properties, independent of tool identity.
+const DEPOSITS := {
+	"mat_bubble_fruit": {"name": "水泡果", "hint": "潜近池底植株后左键采集，可捣成泡泡水", "responses": {"impact": 1.0}},
+	"mat_crystal": {"name": "辉能晶簇", "hint": "使用镐力至少 12 的工具开采", "responses": {"pick": {"minimum": 12.0}}},
+	"mat_metal": {"name": "金属矿脉", "hint": "使用镐力至少 18 的工具开采", "responses": {"pick": {"minimum": 18.0}}},
+	"mat_parts": {"name": "古代机械残骸", "hint": "使用锤力至少 20 的工具拆解", "responses": {"hammer": {"minimum": 20.0}}},
+	"mat_fiber": {"name": "魔法荆棘", "contact_damage": 4.0, "hint": "赤手接触会刺伤；镐力或锤力达到 12 可安全采集",
+		"responses": {"pick": {"minimum": 12.0}, "hammer": {"minimum": 12.0}, "impact": 0.5}},
+}
+
 var visual_yaw: float = -1.0
 var remaining_yield: int = 4
 var max_hp: float = 80.0
 var current_hp: float = 80.0
 var required_pulls: int = 3
-var is_collapsed_disabled: bool = false
 
 const ShakeFXScript := preload("res://scripts/visual/shake_fx.gd")
 
@@ -91,6 +102,8 @@ func _ready() -> void:
 	add_to_group("resource_nodes")
 	add_to_group("interactables")
 	collision_layer = (1 << 1) | (1 << 4)
+	if item_id == "mat_bubble_fruit":
+		collision_layer = 1 << 4 # Allow swimming through the plant while retaining click targeting.
 	collision_mask = 0
 	_bind_or_build_visuals()
 	_build_hp_bar()
@@ -151,34 +164,51 @@ func set_visual_yaw(yaw_rad: float) -> void:
 func is_harvestable() -> bool:
 	return remaining_yield > 0 and current_hp > 0.001 and not is_collapsed_disabled
 
-func set_collapsed_state(collapsed: bool) -> void:
-	is_collapsed_disabled = collapsed
+func _on_collapse_changed() -> void:
 	_update_hp_bar()
 
-func apply_harvest_attack(damage: float, attacker_pos: Vector3 = Vector3.ZERO) -> Dictionary:
-	if not is_harvestable():
-		return {"hit": false, "dropped": 0, "hp": current_hp, "max_hp": max_hp, "depleted": true}
-	_has_interacted = true
-	var dmg := maxf(1.0, damage)
-	current_hp = maxf(0.0, current_hp - dmg)
-	var my_pos := global_position if is_inside_tree() else position
-	var d := my_pos - attacker_pos
-	d.y = 0.0
-	var hit_dir := d.normalized() if d.length() > 0.01 else Vector3(1, 0, 0)
+func harvest_hint() -> String:
+	return DEPOSITS.get(item_id, {}).get("hint", "左键靠近并采集")
 
+func get_interaction_responses(context: Dictionary) -> Dictionary:
+	if not is_harvestable():
+		return {}
+	if context.get("ram", false) and item_id not in ["mat_crystal", "mat_metal"]:
+		return {"impact": 1.0}
+	return DEPOSITS.get(item_id, {}).get("responses", {"impact": 1.0})
+
+func apply_harvest_attack(damage: float, attacker_pos: Vector3 = Vector3.ZERO) -> Dictionary:
+	var result: Variant = InteractionResolver.strike(self, null, attacker_pos, maxf(1.0, damage))
+	if result is Dictionary:
+		return result
+	return {"hit": false, "dropped": 0, "hp": current_hp, "max_hp": max_hp, "depleted": not is_harvestable()}
+
+func play_harvest_contact(hit_from: Vector3) -> void:
+	var at := global_position if is_inside_tree() else position
+	trigger_hit_shake(0.14, 0.24, at - hit_from)
+
+func apply_interaction(result: Dictionary, context: Dictionary) -> Dictionary:
+	var attacker_pos: Vector3 = context.get("hit_from", Vector3.ZERO)
+	var dmg := float(result.values().max())
+	var tool_contact := result.has("hammer") or result.has("pick")
+	var profile: Dictionary = DEPOSITS.get(item_id, {})
+	var recoil := 0.0 if tool_contact or context.get("ram", false) else float(profile.get("contact_damage", 0.0))
+	_has_interacted = true
+	current_hp = maxf(0.0, current_hp - dmg)
 	var burst_dropped := 0
 	var is_now_depleted := current_hp <= 0.001
 	if is_now_depleted:
-		var min_drop := maxi(2, max_yield - 1)
-		var max_drop := maxi(min_drop + 1, max_yield + 2)
-		burst_dropped = randi_range(min_drop, max_drop)
+		burst_dropped = GameConfig.roll_harvest_drops()
 		consume_yield(remaining_yield)
 	else:
-		trigger_hit_shake(0.14, 0.24, hit_dir)
+		play_harvest_contact(attacker_pos)
 		_update_hp_bar()
 
 	return {
 		"hit": true,
+		"tool_wear": 2.0 if tool_contact else 0.0,
+		"contact_damage": recoil,
+		"contact_source": profile.get("name", ""),
 		"damage": dmg,
 		"dropped": burst_dropped,
 		"hp": current_hp,
@@ -190,6 +220,8 @@ func consume_yield(amount: int) -> int:
 	var taken := mini(amount, remaining_yield)
 	if taken > 0:
 		_has_interacted = true
+	if taken > 0 and taken == remaining_yield and (collision_layer & (1 << 1)) != 0:
+		notify_navigation_changed()
 	remaining_yield -= taken
 	if remaining_yield <= 0:
 		current_hp = 0.0
@@ -203,35 +235,27 @@ func consume_yield(amount: int) -> int:
 
 func get_interact_prompt() -> String:
 	var def := ItemDatabase.get_item(item_id)
-	var nm := def.display_name if def != null else item_id
+	var nm: String = DEPOSITS.get(item_id, {}).get("name", def.display_name if def != null else item_id)
 	if is_collapsed_disabled:
 		return "%s [已褪色失效]" % nm
 	if remaining_yield <= 0:
 		return "%s [已耗尽]" % nm
-	return "攻击采集 %s (血量 %d/%d | 剩余 %d)" % [nm, int(ceil(current_hp)), int(round(max_hp)), remaining_yield]
+	return "攻击采集 %s (血量 %d/%d)" % [nm, int(ceil(current_hp)), int(round(max_hp))]
 
 func get_hover_info(detailed: bool) -> Dictionary:
 	var def := ItemDatabase.get_item(item_id)
-	var nm := def.display_name if def != null else item_id
-	var status := "可攻击采集（左键靠近攻击，带攻击间隔）"
+	var nm: String = DEPOSITS.get(item_id, {}).get("name", def.display_name if def != null else item_id)
+	var accent := def.color if def != null else Color.CYAN
 	if is_collapsed_disabled:
-		status = "已褪色失效（无法采集）"
-	elif remaining_yield <= 0:
-		status = "已采空"
+		return {"title": nm, "body": "已褪色失效（无法采集）", "accent": accent}
+	if not is_harvestable():
+		return {"title": nm, "body": "已采空", "accent": accent}
 
-	var brief := "资源血量：%d / %d  |  剩余产量：%d / %d\n%s" % [int(ceil(current_hp)), int(round(max_hp)), remaining_yield, max_yield, status]
-	if not detailed:
-		return {"title": nm, "body": brief, "accent": def.color if def != null else Color.CYAN}
-
-	var detail_lines := [
-		"资源血量：%d / %d" % [int(ceil(current_hp)), int(round(max_hp))],
-		"剩余产量：%d / %d" % [remaining_yield, max_yield],
-		"状态：%s" % status,
-	]
-	if def != null:
-		detail_lines.append("单件质量：%.2f kg | 类别：%s" % [def.mass_kg, "材料" if def.category == "material" else "物品"])
-		detail_lines.append("用途：%s" % def.description)
-	return {"title": nm + "（资源点）", "body": "\n".join(detail_lines), "accent": def.color if def != null else Color.CYAN}
+	var lines := PackedStringArray([harvest_hint(), "资源血量 %d / %d" % [ceili(current_hp), roundi(max_hp)]])
+	if detailed and def != null:
+		lines.append("掉落 %s ×%d–%d" % [def.display_name, GameConfig.HARVEST_DROP_MIN, GameConfig.HARVEST_DROP_MAX])
+		lines.append("每件掉落重 %s" % ItemInstance.format_weight(def.mass_kg))
+	return {"title": nm, "body": "\n".join(lines), "accent": accent}
 
 func _build_hp_bar() -> void:
 	if _hp_bar_mesh == null or not is_instance_valid(_hp_bar_mesh):
@@ -287,6 +311,10 @@ func _bind_or_build_visuals() -> void:
 		_mesh_root.name = "MeshRoot"
 		add_child(_mesh_root)
 
+	if _mesh_root.get_meta("resource_visual_id", "") != item_id:
+		for child in _mesh_root.get_children():
+			_mesh_root.remove_child(child)
+			child.queue_free()
 	if _mesh_root.get_child_count() == 0:
 		build_meshes_into(_mesh_root, item_id, null)
 
@@ -301,6 +329,12 @@ func _bind_or_build_visuals() -> void:
 		_mesh_root.rotation.y = visual_yaw
 
 func build_meshes_into(target_root: Node3D, p_item_id: String, owner_node: Node) -> void:
+	target_root.set_meta("resource_visual_id", p_item_id)
+	if p_item_id in MagicResourceArt.IDS:
+		var visual := MagicResourceArt.build(target_root, p_item_id)
+		if owner_node != null:
+			visual.owner = owner_node
+		return
 	ItemDatabase.ensure_init()
 	var def := ItemDatabase.get_item(p_item_id)
 	var base_col := def.color if def != null else Color.CYAN
@@ -310,101 +344,12 @@ func build_meshes_into(target_root: Node3D, p_item_id: String, owner_node: Node)
 	mat.shader = shader
 	mat.set_shader_parameter("albedo_color", base_col)
 
-	var stem_mat := ShaderMaterial.new()
-	stem_mat.shader = shader
-	stem_mat.set_shader_parameter("albedo_color", base_col.darkened(0.45))
-
 	match p_item_id:
-		"mat_crystal":
-			for i in range(3):
-				var mi := MeshInstance3D.new()
-				mi.name = "Crystal_%d" % i
-				var pm := PrismMesh.new()
-				pm.size = Vector3(0.42, 1.15 - i * 0.2, 0.42)
-				mi.mesh = pm
-				mi.material_override = mat
-				mi.position = Vector3((i - 1) * 0.24, pm.size.y * 0.5, (i % 2) * 0.18 - 0.08)
-				mi.rotation_degrees = Vector3((i - 1) * 14.0, i * 40.0, (1 - i) * 10.0)
-				target_root.add_child(mi)
-				if owner_node != null:
-					mi.owner = owner_node
-		"mat_resin":
-			var trunk := MeshInstance3D.new()
-			trunk.name = "Trunk"
-			var tc := CylinderMesh.new()
-			tc.top_radius = 0.22
-			tc.bottom_radius = 0.34
-			tc.height = 1.1
-			trunk.mesh = tc
-			trunk.material_override = stem_mat
-			trunk.position = Vector3(0, 0.55, 0)
-			target_root.add_child(trunk)
+		"mat_metal", "mat_fiber", "mat_parts", "mat_pebble":
+			preload("res://scripts/world/forest_resource_art.gd").build(target_root, p_item_id)
 			if owner_node != null:
-				trunk.owner = owner_node
-			for i in range(3):
-				var glob := MeshInstance3D.new()
-				glob.name = "ResinGlob_%d" % i
-				var sm := SphereMesh.new()
-				sm.radius = 0.22
-				sm.height = 0.44
-				glob.mesh = sm
-				glob.material_override = mat
-				var ang := float(i) * TAU / 3.0
-				glob.position = Vector3(cos(ang) * 0.28, 0.55 + (i % 2) * 0.22, sin(ang) * 0.28)
-				target_root.add_child(glob)
-				if owner_node != null:
-					glob.owner = owner_node
-		"mat_gel":
-			var base := MeshInstance3D.new()
-			base.name = "GelBase"
-			var bc := CylinderMesh.new()
-			bc.top_radius = 0.35
-			bc.bottom_radius = 0.45
-			bc.height = 0.3
-			base.mesh = bc
-			base.material_override = stem_mat
-			base.position = Vector3(0, 0.15, 0)
-			target_root.add_child(base)
-			if owner_node != null:
-				base.owner = owner_node
-			var pod := MeshInstance3D.new()
-			pod.name = "GelPod"
-			var pm2 := SphereMesh.new()
-			pm2.radius = 0.38
-			pm2.height = 0.72
-			pod.mesh = pm2
-			pod.material_override = mat
-			pod.position = Vector3(0, 0.58, 0)
-			target_root.add_child(pod)
-			if owner_node != null:
-				pod.owner = owner_node
-		"mat_wood":
-			var log1 := MeshInstance3D.new()
-			log1.name = "DeadwoodLog1"
-			var lc1 := CylinderMesh.new()
-			lc1.top_radius = 0.22
-			lc1.bottom_radius = 0.28
-			lc1.height = 1.35
-			log1.mesh = lc1
-			log1.material_override = mat
-			log1.position = Vector3(0.0, 0.26, 0.0)
-			log1.rotation_degrees = Vector3(0.0, 22.0, 82.0)
-			target_root.add_child(log1)
-			if owner_node != null:
-				log1.owner = owner_node
-			var log2 := MeshInstance3D.new()
-			log2.name = "DeadwoodLog2"
-			var lc2 := CylinderMesh.new()
-			lc2.top_radius = 0.16
-			lc2.bottom_radius = 0.22
-			lc2.height = 0.95
-			log2.mesh = lc2
-			log2.material_override = stem_mat
-			log2.position = Vector3(-0.18, 0.42, 0.20)
-			log2.rotation_degrees = Vector3(25.0, -35.0, 62.0)
-			target_root.add_child(log2)
-			if owner_node != null:
-				log2.owner = owner_node
+				for part in target_root.get_children():
+					part.owner = owner_node
 		_:
 			for i in range(4):
 				var clump := MeshInstance3D.new()

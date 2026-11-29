@@ -7,6 +7,8 @@ signal closed()
 signal restart_requested()
 signal settings_changed()
 
+const Icons = preload("res://scripts/ui/pixel_icons.gd")
+
 const SETTINGS_PATH := "user://settings.cfg"
 
 var audio_synth: AudioSynth
@@ -29,10 +31,10 @@ var _is_syncing_ui: bool = false
 
 func _ready() -> void:
 	visible = false
-	custom_minimum_size = Vector2(760, 620)
+	custom_minimum_size = Vector2(620, 0)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_UIPanelStyle.apply_pixel_theme_overrides(self)
-	_UIPanelStyle.apply_chamfer_panel(self, 5, 4, Color(0.08, 0.10, 0.14, 0.94), Color(1.0, 1.0, 1.0, 0.96), 0.0, 0.0)
+	_UIPanelStyle.frame(self)
 	_build_ui()
 	_load_settings()
 
@@ -57,188 +59,132 @@ func toggle() -> void:
 	else:
 		open_panel()
 
+func _label(text_value: String, font_size: int, color: Color = _UIPanelStyle.CREAM) -> Label:
+	var label := Label.new()
+	label.text = text_value
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", color)
+	return label
+
+func _settings_group(parent: VBoxContainer, title: String, icon_id: String) -> VBoxContainer:
+	var panel := PanelContainer.new()
+	_UIPanelStyle.inset(panel)
+	parent.add_child(panel)
+	var rows := VBoxContainer.new()
+	rows.add_theme_constant_override("separation", 6)
+	panel.add_child(rows)
+	var caption := HBoxContainer.new()
+	rows.add_child(caption)
+	var icon := TextureRect.new()
+	icon.texture = Icons.get_symbol(icon_id)
+	icon.custom_minimum_size = Vector2(24, 24)
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	caption.add_child(icon)
+	caption.add_child(_label(title, 18, _UIPanelStyle.MINT))
+	rows.add_child(HSeparator.new())
+	return rows
+
+func _setting_row(group: VBoxContainer, label_text: String) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.custom_minimum_size.y = 32
+	row.add_theme_constant_override("separation", 12)
+	group.add_child(row)
+	var label := _label(label_text, 18)
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(label)
+	return row
+
+func _slider(row: HBoxContainer, low: float, high: float, step_size: float, callback: Callable) -> HSlider:
+	var slider := HSlider.new()
+	slider.min_value = low
+	slider.max_value = high
+	slider.step = step_size
+	slider.custom_minimum_size = Vector2(168, 32)
+	slider.value_changed.connect(callback)
+	row.add_child(slider)
+	return slider
+
+func _value_label(row: HBoxContainer) -> Label:
+	var label := _label("", 18, _UIPanelStyle.GOLD)
+	label.custom_minimum_size.x = 58
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	row.add_child(label)
+	return label
+
+func _toggle(row: HBoxContainer, callback: Callable) -> CheckButton:
+	var toggle := CheckButton.new()
+	toggle.custom_minimum_size.x = 84
+	toggle.flat = false
+	toggle.toggled.connect(callback)
+	row.add_child(toggle)
+	return toggle
+
 func _build_ui() -> void:
 	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 24)
-	margin.add_theme_constant_override("margin_right", 24)
-	margin.add_theme_constant_override("margin_top", 20)
-	margin.add_theme_constant_override("margin_bottom", 20)
+	for side in ["left","right","top","bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 18)
 	add_child(margin)
-
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 16)
-	margin.add_child(vbox)
-
-	# Header
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 12)
+	margin.add_child(content)
 	var header := HBoxContainer.new()
 	header.add_theme_constant_override("separation", 12)
-	vbox.add_child(header)
-
-	var title := Label.new()
-	title.text = "系统菜单 / 基础设置 (Esc)"
+	content.add_child(header)
+	var gear := TextureRect.new()
+	gear.texture = Icons.get_symbol("settings")
+	gear.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+	header.add_child(gear)
+	var title := _label("设置", 36)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.add_theme_font_size_override("font_size", 36)
 	header.add_child(title)
-
-	var close_btn := Button.new()
-	close_btn.text = "返回"
-	close_btn.custom_minimum_size = Vector2(116, 48)
-	close_btn.add_theme_font_size_override("font_size", 23)
-	close_btn.pressed.connect(close_panel)
-	header.add_child(close_btn)
-
-	vbox.add_child(HSeparator.new())
-
-	# 1. Master Volume
-	var vol_row := HBoxContainer.new()
-	vol_row.add_theme_constant_override("separation", 14)
-	vbox.add_child(vol_row)
-
-	var vol_lbl := Label.new()
-	vol_lbl.text = "主音量"
-	vol_lbl.custom_minimum_size = Vector2(180, 0)
-	vol_lbl.add_theme_font_size_override("font_size", 23)
-	vol_row.add_child(vol_lbl)
-
-	_vol_slider = HSlider.new()
-	_vol_slider.min_value = 0.0
-	_vol_slider.max_value = 100.0
-	_vol_slider.step = 5.0
-	_vol_slider.value = master_volume * 100.0
-	_vol_slider.custom_minimum_size = Vector2(0, 44)
-	_vol_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_vol_slider.value_changed.connect(_on_volume_changed)
-	vol_row.add_child(_vol_slider)
-
-	_vol_val_lbl = Label.new()
-	_vol_val_lbl.text = "80%"
-	_vol_val_lbl.custom_minimum_size = Vector2(68, 0)
-	_vol_val_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_vol_val_lbl.add_theme_font_size_override("font_size", 23)
-	vol_row.add_child(_vol_val_lbl)
-
-	# 2. Mute Toggle
-	var mute_row := HBoxContainer.new()
-	mute_row.add_theme_constant_override("separation", 14)
-	vbox.add_child(mute_row)
-
-	var mute_lbl := Label.new()
-	mute_lbl.text = "静音所有音效"
-	mute_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	mute_lbl.add_theme_font_size_override("font_size", 23)
-	mute_row.add_child(mute_lbl)
-
-	_mute_chk = CheckButton.new()
-	_mute_chk.text = "关"
-	_mute_chk.custom_minimum_size = Vector2(110, 46)
-	_mute_chk.add_theme_font_size_override("font_size", 22)
-	_mute_chk.toggled.connect(_on_mute_toggled)
-	mute_row.add_child(_mute_chk)
-
-	# 3. Display Mode
-	var disp_row := HBoxContainer.new()
-	disp_row.add_theme_constant_override("separation", 14)
-	vbox.add_child(disp_row)
-
-	var disp_lbl := Label.new()
-	disp_lbl.text = "显示模式"
-	disp_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	disp_lbl.add_theme_font_size_override("font_size", 23)
-	disp_row.add_child(disp_lbl)
-
+	var close_button := Button.new()
+	close_button.icon = Icons.get_symbol("close")
+	close_button.text = "Esc"
+	close_button.tooltip_text = "返回游戏"
+	close_button.pressed.connect(close_panel)
+	header.add_child(close_button)
+	var sound := _settings_group(content, "声音", "audio")
+	var volume := _setting_row(sound, "主音量")
+	_vol_slider = _slider(volume, 0.0, 100.0, 5.0, _on_volume_changed)
+	_vol_val_lbl = _value_label(volume)
+	_mute_chk = _toggle(_setting_row(sound, "静音所有音效"), _on_mute_toggled)
+	var view := _settings_group(content, "画面与操作", "display")
+	var mode := _setting_row(view, "显示模式")
 	_display_opt = OptionButton.new()
 	_display_opt.add_item("窗口模式", 0)
 	_display_opt.add_item("全屏模式", 1)
-	_display_opt.custom_minimum_size = Vector2(210, 46)
-	_display_opt.add_theme_font_size_override("font_size", 22)
+	_display_opt.custom_minimum_size.x = 148
 	_display_opt.item_selected.connect(_on_display_selected)
-	disp_row.add_child(_display_opt)
-
-	# 4. Camera Rotation Speed
-	var cam_row := HBoxContainer.new()
-	cam_row.add_theme_constant_override("separation", 14)
-	vbox.add_child(cam_row)
-
-	var cam_lbl := Label.new()
-	cam_lbl.text = "镜头旋转速度"
-	cam_lbl.custom_minimum_size = Vector2(180, 0)
-	cam_lbl.add_theme_font_size_override("font_size", 23)
-	cam_row.add_child(cam_lbl)
-
-	_cam_slider = HSlider.new()
-	_cam_slider.min_value = 0.5
-	_cam_slider.max_value = 2.0
-	_cam_slider.step = 0.1
-	_cam_slider.value = camera_rotate_mult
-	_cam_slider.custom_minimum_size = Vector2(0, 44)
-	_cam_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_cam_slider.value_changed.connect(_on_cam_speed_changed)
-	cam_row.add_child(_cam_slider)
-
-	_cam_val_lbl = Label.new()
-	_cam_val_lbl.text = "1.0×"
-	_cam_val_lbl.custom_minimum_size = Vector2(68, 0)
-	_cam_val_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_cam_val_lbl.add_theme_font_size_override("font_size", 23)
-	cam_row.add_child(_cam_val_lbl)
-
-	# 5. Always Detailed Tooltip
-	var det_row := HBoxContainer.new()
-	det_row.add_theme_constant_override("separation", 14)
-	vbox.add_child(det_row)
-
-	var det_lbl := Label.new()
-	det_lbl.text = "默认展开悬浮详情"
-	det_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	det_lbl.add_theme_font_size_override("font_size", 23)
-	det_row.add_child(det_lbl)
-
-	_detail_chk = CheckButton.new()
-	_detail_chk.text = "关"
-	_detail_chk.custom_minimum_size = Vector2(110, 46)
-	_detail_chk.add_theme_font_size_override("font_size", 22)
-	_detail_chk.toggled.connect(_on_detail_toggled)
-	det_row.add_child(_detail_chk)
-
-	vbox.add_child(HSeparator.new())
-
-	# Action Buttons
-	var btn_box := VBoxContainer.new()
-	btn_box.add_theme_constant_override("separation", 12)
-	vbox.add_child(btn_box)
-
-	var resume_btn := Button.new()
-	resume_btn.text = "继续游戏 (Esc)"
-	resume_btn.custom_minimum_size = Vector2(0, 52)
-	resume_btn.add_theme_font_size_override("font_size", 24)
-	resume_btn.pressed.connect(close_panel)
-	btn_box.add_child(resume_btn)
-
-	var sub_row := HBoxContainer.new()
-	sub_row.add_theme_constant_override("separation", 12)
-	btn_box.add_child(sub_row)
-
-	var restart_btn := Button.new()
-	restart_btn.text = "重新开始本局"
-	restart_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	restart_btn.custom_minimum_size = Vector2(0, 48)
-	restart_btn.add_theme_font_size_override("font_size", 23)
-	restart_btn.pressed.connect(func():
+	mode.add_child(_display_opt)
+	var camera := _setting_row(view, "镜头旋转速度")
+	_cam_slider = _slider(camera, 0.5, 2.0, 0.1, _on_cam_speed_changed)
+	_cam_val_lbl = _value_label(camera)
+	_detail_chk = _toggle(_setting_row(view, "默认展开悬浮详情"), _on_detail_toggled)
+	var footer := HBoxContainer.new()
+	footer.add_theme_constant_override("separation", 8)
+	content.add_child(footer)
+	var restart := Button.new()
+	restart.text = "重新开始本局"
+	restart.pressed.connect(func():
 		close_panel()
 		restart_requested.emit()
 	)
-	sub_row.add_child(restart_btn)
-
-	var quit_btn := Button.new()
-	quit_btn.text = "退出游戏"
-	quit_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	quit_btn.custom_minimum_size = Vector2(0, 48)
-	quit_btn.add_theme_font_size_override("font_size", 23)
-	quit_btn.pressed.connect(func():
+	footer.add_child(restart)
+	var exit_button := Button.new()
+	exit_button.text = "退出游戏"
+	exit_button.pressed.connect(func():
 		_save_settings()
 		get_tree().quit()
 	)
-	sub_row.add_child(quit_btn)
+	footer.add_child(exit_button)
+	footer.add_spacer(false)
+	var resume := Button.new()
+	resume.text = "继续游戏"
+	resume.icon = Icons.get_symbol("back")
+	_UIPanelStyle.symbol_button(resume)
+	resume.pressed.connect(close_panel)
+	footer.add_child(resume)
 
 func _sync_ui_from_state() -> void:
 	_is_syncing_ui = true

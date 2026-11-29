@@ -18,6 +18,9 @@ func _assert_near(a: float, b: float, eps: float, msg: String) -> void:
 	_assert(absf(a - b) <= eps, "%s (got=%.4f expected=%.4f)" % [msg, a, b])
 
 func _initialize() -> void:
+	run.call_deferred()
+
+func run() -> void:
 	print("=== HUD Mass Bar & Compass Tests ===")
 	_test_mass_bar_unbounded_and_carry_overlay()
 	_test_compass_yaw_and_qe_sync()
@@ -49,17 +52,17 @@ func _test_mass_bar_unbounded_and_carry_overlay() -> void:
 	_assert_near(bar.get_carry_ratio(), 0.0, 0.001, "Empty inventory has 0% carry overlay")
 	_assert(bar.get_current_carry_overlay_units() == 0, "Empty inventory draws 0 carry overlay units")
 
-	# Add 15 crystals = 30.0 kg out of 60.0 kg max carry -> 50%
-	var added := inv.add_item("mat_crystal", 15)
-	_assert(added == 15, "Added 15 crystals (30 kg)")
-	_assert_near(bar.get_carry_ratio(), 0.5, 0.001, "30/60 kg carry maps to 50% of mass bar")
+	# Add 30 gel berries = 15.0 kg out of 30.0 kg max carry -> 50%
+	var added := inv.add_item("mat_gel", 30)
+	_assert(added == 30, "Added 30 gel berries (15 kg)")
+	_assert_near(bar.get_carry_ratio(), 0.5, 0.001, "15/30 kg carry maps to 50% of mass bar")
 	var half_u := bar.get_current_carry_overlay_units()
 	var full_u := bar.get_current_bar_inner_units()
 	_assert(half_u > 0 and abs(half_u - roundi(float(full_u) * 0.5)) <= 1, "Carry overlay fills ~50%% of mass bar (%d/%d)" % [half_u, full_u])
 
-	# Fill to 60.0 kg -> 100% of mass bar
-	inv.add_item("mat_crystal", 15)
-	_assert_near(bar.get_carry_ratio(), 1.0, 0.001, "60/60 kg carry maps to 100% of mass bar")
+	# Fill to 30.0 kg -> 100% of mass bar
+	inv.add_item("mat_gel", 30)
+	_assert_near(bar.get_carry_ratio(), 1.0, 0.001, "30/30 kg carry maps to 100% of mass bar")
 	_assert(bar.get_current_carry_overlay_units() == full_u, "Full carry weight overlays entire current mass bar")
 
 	# Shrink mass to 50 kg -> bar shrinks and carry overlay remains within new bar width
@@ -68,8 +71,31 @@ func _test_mass_bar_unbounded_and_carry_overlay() -> void:
 	_assert(shrunk_u < full_u, "Mass damage shrinks mass bar width (%d < %d)" % [shrunk_u, full_u])
 	_assert(bar.get_current_carry_overlay_units() <= shrunk_u, "Carry overlay never exceeds shrunken mass bar")
 
-	# Unbounded mass above 100 kg (direct assignment to simulate future unbounded growth)
-	stats.mass = 220.0
+	# Consume actual inventory entries across the old 100 kg cap.
+	inv.reset()
+	stats.reset()
+	inv.add_item("mat_gel", 5)
+	for i in 5:
+		_assert(inv.use_item_at(0).ok, "A gel berry can be eaten above the starting mass")
+	var bowl := ItemInstance.new("wood_bowl", 1, 100.0, {"potion_heal": 3.0})
+	inv.add_instance(bowl)
+	inv.equip_to_main_hand_from_stack(inv.stacks.find(bowl))
+	var result := inv.use_main_hand_item()
+	_assert(result.ok and bowl.contents.is_empty() and stats.mass == 225.0, "Five berries and three potion units yield exactly 225 kg")
+	var player: PlayerController = preload("res://scenes/player/player.tscn").instantiate()
+	root.add_child(player)
+	player.setup(stats, inv, null)
+	player._apply_size_from_mass()
+	var sphere := (player.get_node("CollisionShape3D") as CollisionShape3D).shape as SphereShape3D
+	_assert(player.get_hover_info(true).body.contains("225.0 kg"), "Detailed inspection shows actual body mass after eating")
+	var scale_factor := pow(2.25, 1.0 / 3.0)
+	_assert_near(player.get_node("VisualRoot").scale.x, scale_factor, 0.001, "Living volume scales with real body mass")
+	_assert_near(sphere.radius, GameConfig.SLIME_BASE_RADIUS * scale_factor, 0.001, "World collision grows with the model")
+	_assert_near(stats.get_total_move_mult(0.0), 2.0/3.0, 0.001, "Oversized Slime slows down even without cargo")
+	_assert_near(stats.get_jump_v_mult(0.0), 2.0/3.0, 0.001, "Oversized Slime receives the same base jump penalty")
+	stats.apply_damage(5.0, false)
+	_assert_near(player.get_node("VisualRoot").scale.x, pow(2.2, 1.0 / 3.0), 0.001, "Damage immediately shrinks the live model")
+	player.free()
 	_assert(bar.get_current_bar_inner_units() > full_u, "Mass > 100 kg expands bar beyond 100 kg baseline")
 	_assert_near(bar.get_current_max_carry_mass(), 220.0 * GameConfig.SLIME_MAX_CARRY_RATIO, 0.01, "Carry limit scales with unbounded mass")
 

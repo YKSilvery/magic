@@ -63,7 +63,7 @@ func refresh() -> void:
 	var body_fuel := inventory.get_total_fuel_units()
 
 	_dur_lbl.text = "核心耐久: %d%%" % int(round(persistent_base.core_durability))
-	_fuel_lbl.text = "油箱存量: %.2f 单位（携带/容器燃料: %.2f 单位）" % [persistent_base.core_fuel_units, body_fuel]
+	_fuel_lbl.text = "油箱存量: %.2f 单位（可加注纯燃料: %.2f 单位）" % [persistent_base.core_fuel_units, body_fuel]
 
 	_payload_lbl.text = (
 		"实时飞船载荷明细（公式 F = ceil(3 + L / 50)）：\n"
@@ -91,8 +91,8 @@ func refresh() -> void:
 		_warn_lbl.text = "无法跃迁：%s" % String(check["reason"])
 		_warn_lbl.add_theme_color_override("font_color", Color(1.0, 0.52, 0.42))
 
-	_add_one_btn.disabled = (body_fuel <= 0.001 or persistent_base.core_durability <= 0.001 or warp_controller.is_warping)
-	_add_all_btn.disabled = (body_fuel <= 0.001 or persistent_base.core_durability <= 0.001 or warp_controller.is_warping)
+	_add_one_btn.disabled = (body_fuel <= 0.0 or persistent_base.core_durability <= 0.001 or warp_controller.is_warping)
+	_add_all_btn.disabled = (body_fuel <= 0.0 or persistent_base.core_durability <= 0.001 or warp_controller.is_warping)
 	_repair_btn.disabled = (persistent_base.core_durability >= 99.9 or warp_controller.is_warping)
 	_warp_btn.disabled = not check["ok"]
 
@@ -140,7 +140,7 @@ func _build_ui() -> void:
 	fuel_row.add_child(_add_one_btn)
 
 	_add_all_btn = Button.new()
-	_add_all_btn.text = "注入全部携带燃料"
+	_add_all_btn.text = "注入全部纯燃料"
 	_add_all_btn.custom_minimum_size = Vector2(0, 44)
 	_add_all_btn.add_theme_font_size_override("font_size", 21)
 	_add_all_btn.pressed.connect(func(): _transfer_fuel(9999))
@@ -183,10 +183,10 @@ func _transfer_fuel(max_units: int) -> void:
 		status_message.emit("核心已损坏，无法加注燃料")
 		return
 	var avail := inventory.get_total_fuel_units()
-	if avail <= 0.001:
+	if avail <= 0.0:
 		return
 	var moved := inventory.consume_fuel_units(float(max_units))
-	if moved > 0.0001:
+	if moved > 0.0:
 		persistent_base.add_core_fuel(moved)
 		status_message.emit("已向跃迁核心注入 %.2f 单位燃料" % moved)
 	refresh()

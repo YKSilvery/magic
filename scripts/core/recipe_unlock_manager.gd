@@ -5,7 +5,7 @@ signal recipe_unlocked(recipe_id: String, kind: String)
 
 static var _initialized: bool = false
 static var _unlocked: Dictionary = {}
-static var _discovery_rules: Dictionary = {}
+static var current_layer := 1
 static var _active_instance: RecipeUnlockManager = null
 
 func _ready() -> void:
@@ -23,25 +23,14 @@ static func ensure_init() -> void:
 static func reset_defaults() -> void:
 	_initialized = true
 	_unlocked.clear()
-	# Starter unlocked mortar recipes ("mortar_potion_jump" is locked by default for exploration/mystery brewing)
-	_unlocked["mortar_fuel"] = true
-	_unlocked["mortar_gel"] = true
-	# Starter unlocked craft recipes ("craft_stone_mortar" is locked by default)
-	_unlocked["craft_wood_bowl"] = true
-	_unlocked["craft_workbench"] = true
-	_unlocked["craft_glass_vial"] = true
-	_unlocked["craft_reinforced_bowl"] = true
-	_unlocked["craft_crude_axe"] = true
+	enter_layer(1)
 
-	# Exploration tag -> recipe IDs discovery rules
-	_discovery_rules = {
-		"explore_moss_grove": ["mortar_potion_jump"],
-		"discover_moss_shrine": ["mortar_potion_jump"],
-		"explore_crystal_ruin": ["craft_stone_mortar"],
-		"discover_ancient_mortar": ["craft_stone_mortar"],
-		"discover_fuel": ["mortar_fuel"],
-		"discover_gel": ["mortar_gel"],
-	}
+static func enter_layer(layer: int) -> void:
+	ensure_init()
+	current_layer = maxi(1, layer)
+	for recipe in ItemDatabase.get_all_recipes():
+		if recipe.grade == "normal" and int(recipe.layer) == current_layer:
+			_unlocked[recipe.id] = true
 
 static func is_unlocked(recipe_id: String) -> bool:
 	ensure_init()
@@ -49,12 +38,21 @@ static func is_unlocked(recipe_id: String) -> bool:
 
 static func unlock_recipe(recipe_id: String) -> bool:
 	ensure_init()
-	if recipe_id.is_empty() or bool(_unlocked.get(recipe_id, false)):
+	var recipe := ItemDatabase.get_recipe(recipe_id)
+	if recipe.is_empty() or not _can_research(recipe):
+		return false
+	return _grant(recipe)
+
+static func _can_research(recipe: Dictionary) -> bool:
+	return recipe.grade == "advanced" and int(recipe.layer) <= current_layer and not is_unlocked(recipe.id)
+
+static func _grant(recipe: Dictionary) -> bool:
+	var recipe_id := String(recipe.id)
+	if is_unlocked(recipe_id):
 		return false
 	_unlocked[recipe_id] = true
-	var kind := _get_recipe_kind(recipe_id)
 	if _active_instance != null and is_instance_valid(_active_instance):
-		_active_instance.recipe_unlocked.emit(recipe_id, kind)
+		_active_instance.recipe_unlocked.emit(recipe_id, recipe.kind)
 	return true
 
 static func lock_recipe(recipe_id: String) -> void:
@@ -63,20 +61,8 @@ static func lock_recipe(recipe_id: String) -> void:
 
 static func unlock_all() -> void:
 	ensure_init()
-	for r in ItemDatabase.get_mortar_recipes():
-		unlock_recipe(String(r["id"]))
-	for r in ItemDatabase.get_craft_recipes():
-		unlock_recipe(String(r["id"]))
-
-static func unlock_by_exploration_tag(tag: String) -> Array[String]:
-	ensure_init()
-	var newly_unlocked: Array[String] = []
-	var ids: Array = _discovery_rules.get(tag, [])
-	for rid in ids:
-		var rid_str := String(rid)
-		if unlock_recipe(rid_str):
-			newly_unlocked.append(rid_str)
-	return newly_unlocked
+	for recipe in ItemDatabase.get_all_recipes():
+		_grant(recipe)
 
 static func get_unlocked_mortar_recipes() -> Array[Dictionary]:
 	ensure_init()
@@ -94,26 +80,29 @@ static func get_unlocked_craft_recipes() -> Array[Dictionary]:
 			out.append(r)
 	return out
 
+static func research_choices(material_id: String = "") -> Array[String]:
+	var choices: Array[String] = []
+	var best_priority := 0
+	for recipe in ItemDatabase.get_all_recipes():
+		var id := String(recipe.id)
+		if not _can_research(recipe):
+			continue
+		if not material_id.is_empty() and not ItemDatabase.recipe_inputs(recipe).any(func(part): return part.item_id == material_id):
+			continue
+		var priority := int(recipe.get("research_priority", 0))
+		if choices.is_empty() or priority > best_priority:
+			best_priority = priority
+			choices.clear()
+		if priority == best_priority:
+			choices.append(id)
+	return choices
+
 static func is_product_known(output_id: String) -> bool:
 	ensure_init()
-	var has_mortar_recipe := false
-	for r in ItemDatabase.get_mortar_recipes():
-		if String(r.get("output_id", "")) == output_id:
-			has_mortar_recipe = true
-			if is_unlocked(String(r["id"])):
+	var has_recipe := false
+	for recipe in ItemDatabase.get_all_recipes():
+		if recipe.output_id == output_id:
+			has_recipe = true
+			if is_unlocked(recipe.id):
 				return true
-	if not has_mortar_recipe:
-		return true
-	return false
-
-static func _get_recipe_kind(recipe_id: String) -> String:
-	for r in ItemDatabase.get_mortar_recipes():
-		if String(r.get("id", "")) == recipe_id:
-			return "mortar"
-	for r in ItemDatabase.get_craft_recipes():
-		if String(r.get("id", "")) == recipe_id:
-			return "craft"
-	for r in ItemDatabase.get_alchemy_recipes():
-		if String(r.get("id", "")) == recipe_id:
-			return "alchemy"
-	return "unknown"
+	return not has_recipe

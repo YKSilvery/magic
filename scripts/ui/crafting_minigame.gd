@@ -1,10 +1,13 @@
 class_name CraftingMinigame
 extends Control
 
+const Workshop = preload("res://scripts/ui/workshop_ui.gd")
+const Icons = preload("res://scripts/ui/pixel_icons.gd")
 const _UIPanelStyle = preload("res://scripts/ui/ui_panel_style.gd")
 
 const WORKBENCH_PROXIMITY_RADIUS: float = 4.5
 const WORKBENCH_CRAFT_WEAR: float = 20.0
+const STRIKE_HINT := "按住左键或空格蓄力，在浅绿区松开落锤。\n越接近中心，成品耐久越高。"
 
 signal item_crafted(item_id: String, count: int, durability: float)
 signal workbench_broken(wb_pos: Vector3)
@@ -14,12 +17,20 @@ signal closed()
 var inventory: Inventory
 var player_node: Node3D = null
 
-var _recipe_list: VBoxContainer
-var _wb_lbl: Label
+var _recipe_list: GridContainer
+var _selected_station: PhysicalItem
+var _station_check_time := 0.0
+var _station_ids := PackedInt64Array()
+var _workbench_icon: TextureRect
 var _recipe_title_lbl: Label
-var _recipe_desc_lbl: Label
-var _status_lbl: Label
 var _start_btn: Button
+var _blueprint_icon: TextureRect
+var _stage_camera: Camera3D
+var _ingredient_frame: StyleBox
+var _timing_frame: StyleBox
+var _ingredient_list: VBoxContainer
+var _mass_icon: TextureRect
+var _output_count_icon: TextureRect
 var _bar_canvas: Control
 
 # 3D-in-2D SubViewport Stage
@@ -34,6 +45,7 @@ var _current_preview_id: String = ""
 
 var _selected_recipe: Dictionary = {}
 var _is_forging: bool = false
+var _mouse_held: bool = false
 var _is_charging: bool = false
 var _charge_val: float = 0.0 # 0..1
 var _charge_dir: float = 1.0
@@ -56,36 +68,44 @@ func setup(p_inv: Inventory, p_player: Node3D = null) -> void:
 	inventory = p_inv
 	player_node = p_player
 
-func find_nearby_workbench() -> PhysicalItem:
-	if get_tree() == null:
-		return null
-	if player_node == null or not is_instance_valid(player_node):
-		return null
-	var ppos := player_node.global_position if player_node.is_inside_tree() else player_node.position
-	var best: PhysicalItem = null
-	var best_dist_sq := WORKBENCH_PROXIMITY_RADIUS * WORKBENCH_PROXIMITY_RADIUS
-	for n in get_tree().get_nodes_in_group("physical_items"):
-		if not (n is PhysicalItem):
+func _nearby_stations() -> Array[PhysicalItem]:
+	var nearby: Array[PhysicalItem] = []
+	if not is_inside_tree() or not is_instance_valid(player_node) or not player_node.is_inside_tree():
+		return nearby
+	for station: PhysicalItem in get_tree().get_nodes_in_group("crafting_stations"):
+		if station.is_claimed or station.is_queued_for_deletion() or station.durability <= 0.001:
 			continue
-		var pi := n as PhysicalItem
-		if not is_instance_valid(pi) or pi.is_claimed:
+		if station.global_position.distance_squared_to(player_node.global_position) <= WORKBENCH_PROXIMITY_RADIUS ** 2:
+			nearby.append(station)
+	return nearby
+
+func find_nearby_workbench(minimum_tier: int = 1) -> PhysicalItem:
+	var best: PhysicalItem
+	var best_dist_sq := INF
+	for station in _nearby_stations():
+		if station.get_def().station_tier < minimum_tier:
 			continue
-		if pi.item_id != "simple_workbench" or pi.durability <= 0.001:
-			continue
-		var wb_pos := pi.global_position if pi.is_inside_tree() else pi.position
-		var d := wb_pos - ppos
-		var d_xz_sq := d.x * d.x + d.z * d.z
-		if d_xz_sq <= best_dist_sq:
-			best_dist_sq = d_xz_sq
-			best = pi
+		if station == _selected_station:
+			return station
+		var distance := station.global_position.distance_squared_to(player_node.global_position)
+		if distance < best_dist_sq:
+			best_dist_sq = distance
+			best = station
 	return best
 
-func has_available_workbench() -> bool:
-	return find_nearby_workbench() != null or (inventory != null and inventory.has_workbench())
+func has_available_workbench(minimum_tier: int = 1) -> bool:
+	return find_nearby_workbench(minimum_tier) != null
 
-func open_panel() -> void:
+func _needs_station(recipe: Dictionary) -> bool:
+	var tier := int(recipe.get("station_tier", 1 if recipe.get("requires_workbench", false) else 0))
+	return tier > 0 and not has_available_workbench(tier)
+
+func open_panel(station: PhysicalItem = null) -> void:
+	_selected_station = station
+	_station_check_time = 0.0
 	_is_forging = false
 	_is_charging = false
+	_mouse_held = false
 	_charge_val = 0.0
 	_hammer_angle = -0.25
 	_strike_flash = 0.0
@@ -105,14 +125,41 @@ func open_panel() -> void:
 func close_panel() -> void:
 	_is_forging = false
 	_is_charging = false
+	_mouse_held = false
 	visible = false
+
+var _console_input_blocked := false
+
+func set_console_input_blocked(blocked: bool) -> void:
+	_console_input_blocked = blocked
+	if blocked and _is_charging:
+		_is_charging = false
+		_mouse_held = false
+		_charge_val = 0.0
+		_charge_dir = 1.0
+		_hammer_angle = -0.25
+		_bar_canvas.queue_redraw()
 
 func _process(delta: float) -> void:
 	if not visible:
 		return
+	_station_check_time -= delta
+	if _station_check_time <= 0.0 and is_instance_valid(player_node):
+		_station_check_time = 0.25
+		var nearby := PackedInt64Array()
+		for station in _nearby_stations():
+			nearby.append(station.get_instance_id())
+		if nearby != _station_ids:
+			_station_ids = nearby
+			_rebuild_recipe_list()
+			_refresh_ui()
+		else:
+			_refresh_station_indicator()
 	var dirty := false
 	if _strike_flash > 0.0:
 		_strike_flash = maxf(0.0, _strike_flash - delta * 2.5)
+		if _strike_flash == 0.0:
+			_sync_stage_visibility()
 		dirty = true
 	if _item_bounce > 0.0:
 		_item_bounce = maxf(0.0, _item_bounce - delta * 4.0)
@@ -141,8 +188,8 @@ func _process(delta: float) -> void:
 				n.queue_free()
 			_fx_sparks.remove_at(i)
 
-	if _is_forging:
-		var holding := _is_charging or Input.is_key_pressed(KEY_SPACE)
+	if _is_forging and not _console_input_blocked:
+		var holding := _mouse_held or Input.is_key_pressed(KEY_SPACE)
 		if holding:
 			if not _is_charging:
 				_is_charging = true
@@ -163,116 +210,87 @@ func _process(delta: float) -> void:
 		_bar_canvas.queue_redraw()
 
 func _build_ui() -> void:
-	var dim := ColorRect.new()
-	dim.color = Color(0.03, 0.04, 0.07, 0.86)
-	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	dim.mouse_filter = Control.MOUSE_FILTER_STOP
-	add_child(dim)
-
-	var frame := PanelContainer.new()
-	frame.anchor_left = 0.03
-	frame.anchor_top = 0.04
-	frame.anchor_right = 0.97
-	frame.anchor_bottom = 0.96
 	_UIPanelStyle.apply_pixel_theme_overrides(self)
-	_UIPanelStyle.apply_chamfer_panel(frame, 5, 4, Color(0.08, 0.10, 0.14, 0.94), Color(1.0, 1.0, 1.0, 0.96), 0.0, 0.0)
+	var frame := PanelContainer.new()
+	_UIPanelStyle.frame(frame)
 	add_child(frame)
-
-	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 20)
-	margin.add_theme_constant_override("margin_right", 20)
-	margin.add_theme_constant_override("margin_top", 16)
-	margin.add_theme_constant_override("margin_bottom", 16)
-	frame.add_child(margin)
-
+	Workshop.fit_frame(self, frame, Vector2(940, 490))
 	var root_v := VBoxContainer.new()
 	root_v.add_theme_constant_override("separation", 12)
-	margin.add_child(root_v)
+	var inset := MarginContainer.new()
+	inset.add_theme_constant_override("margin_left", 14)
+	inset.add_theme_constant_override("margin_right", 14)
+	inset.add_theme_constant_override("margin_top", 8)
+	inset.add_theme_constant_override("margin_bottom", 10)
+	frame.add_child(inset)
+	inset.add_child(root_v)
 
-	# Header
 	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 12)
 	root_v.add_child(header)
-
-	var title := Label.new()
-	title.text = "装备制作 · 3D 铁砧锻造 (C)"
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.add_theme_font_size_override("font_size", 32)
-	header.add_child(title)
-
-	_wb_lbl = Label.new()
-	_wb_lbl.add_theme_font_size_override("font_size", 20)
-	header.add_child(_wb_lbl)
-
+	Workshop.icon(header, Icons.get_symbol("hammer"), 32, "制作台 · 选择配方并锻造")
+	header.add_spacer(false)
+	_workbench_icon = Workshop.icon(header, Icons.get_symbol("station"), 28, "工作台")
 	var close_btn := Button.new()
-	close_btn.text = "关闭 (Esc)"
-	close_btn.custom_minimum_size = Vector2(150, 46)
-	close_btn.add_theme_font_size_override("font_size", 21)
+	Workshop.action_button(close_btn, "close", "关闭制作台（Esc）")
 	close_btn.pressed.connect(func():
 		close_panel()
 		closed.emit()
 	)
 	header.add_child(close_btn)
-
 	root_v.add_child(HSeparator.new())
 
-	# Main split: left recipe sidebar + right 3D anvil stage
 	var body := HBoxContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.add_theme_constant_override("separation", 18)
 	root_v.add_child(body)
-
-	var left_panel := PanelContainer.new()
-	left_panel.custom_minimum_size = Vector2(360, 0)
-	_UIPanelStyle.apply_chamfer_panel(left_panel, 4, 4, Color(0.09, 0.11, 0.16, 0.92), Color(1.0, 1.0, 1.0, 0.90), 16.0, 14.0)
-	body.add_child(left_panel)
-
-	var left_v := VBoxContainer.new()
-	left_v.add_theme_constant_override("separation", 10)
-	left_panel.add_child(left_v)
-
-	var l_title := Label.new()
-	l_title.text = "制作配方列表"
-	l_title.add_theme_font_size_override("font_size", 24)
-	left_v.add_child(l_title)
-
+	var shelf := PanelContainer.new()
+	shelf.custom_minimum_size = Vector2(150, 0)
+	_UIPanelStyle.inset(shelf)
+	body.add_child(shelf)
 	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	left_v.add_child(scroll)
-
-	_recipe_list = VBoxContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	shelf.add_child(scroll)
+	_recipe_list = GridContainer.new()
+	_recipe_list.columns = 2
+	_recipe_list.add_theme_constant_override("h_separation", 6)
+	_recipe_list.add_theme_constant_override("v_separation", 6)
 	_recipe_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_recipe_list.add_theme_constant_override("separation", 8)
 	scroll.add_child(_recipe_list)
 
-	# Right forging area
 	var right_v := VBoxContainer.new()
 	right_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	right_v.add_theme_constant_override("separation", 10)
+	right_v.add_theme_constant_override("separation", 12)
 	body.add_child(right_v)
-
-	_recipe_title_lbl = Label.new()
-	_recipe_title_lbl.add_theme_font_size_override("font_size", 26)
-	right_v.add_child(_recipe_title_lbl)
-
-	_recipe_desc_lbl = Label.new()
-	_recipe_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
-	_recipe_desc_lbl.add_theme_font_size_override("font_size", 20)
-	_recipe_desc_lbl.add_theme_color_override("font_color", Color(0.84, 0.90, 0.96))
-	right_v.add_child(_recipe_desc_lbl)
-
-	# 3D-in-2D Pixelated Orthographic Anvil Viewport (Kingdom: Two Crowns style!)
+	var overview := HBoxContainer.new()
+	overview.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	overview.add_theme_constant_override("separation", 12)
+	right_v.add_child(overview)
+	var info := VBoxContainer.new()
+	info.custom_minimum_size.x = 120
+	info.alignment = BoxContainer.ALIGNMENT_CENTER
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.size_flags_stretch_ratio = 0.80
+	info.add_theme_constant_override("separation", 8)
+	overview.add_child(info)
+	_recipe_title_lbl = Workshop.label(info, "", 28, _UIPanelStyle.CREAM)
+	info.add_child(HSeparator.new())
+	_ingredient_frame = _UIPanelStyle.make_chamfer_panel(2, 2, _UIPanelStyle.WELL, _UIPanelStyle.LINE, 3, 3)
+	_ingredient_list = VBoxContainer.new()
+	_ingredient_list.add_theme_constant_override("separation", 6)
+	info.add_child(_ingredient_list)
+	var measures := HBoxContainer.new()
+	measures.add_theme_constant_override("separation", 12)
+	info.add_child(measures)
+	_output_count_icon = Workshop.icon(measures, Icons.get_symbol("container"), 24, "产出数量")
+	_mass_icon = Workshop.icon(measures, Icons.get_symbol("capacity"), 24, "单件重量")
+	Workshop.icon(measures, Icons.get_symbol("shield"), 24, "成品耐久 25–100%，取决于落锤时机。")
 	var stage_holder := Control.new()
+	stage_holder.custom_minimum_size = Vector2(142, 106)
 	stage_holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	stage_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	right_v.add_child(stage_holder)
-
-	var stage_bg := ColorRect.new()
-	stage_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	stage_bg.color = Color(0.08, 0.09, 0.13)
-	stage_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	stage_holder.add_child(stage_bg)
-
+	stage_holder.size_flags_stretch_ratio = 1.30
+	overview.add_child(stage_holder)
+	Workshop.ring_stage(stage_holder)
 	_vp_container = SubViewportContainer.new()
 	_vp_container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_vp_container.stretch = true
@@ -298,29 +316,36 @@ func _build_ui() -> void:
 	_vp_container.add_child(_viewport)
 
 	_build_3d_anvil_stage()
+	_blueprint_icon = TextureRect.new()
+	_blueprint_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_blueprint_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_blueprint_icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_blueprint_icon.mouse_filter = Control.MOUSE_FILTER_STOP
+	stage_holder.add_child(_blueprint_icon)
+	var size_blueprint := func():
+		var pixels := maxf(32.0, floorf(minf(stage_holder.size.x, stage_holder.size.y) * 0.58 / 32.0) * 32.0)
+		_blueprint_icon.size = Vector2.ONE * pixels
+		_blueprint_icon.position = ((stage_holder.size - _blueprint_icon.size) * 0.5).round()
+	stage_holder.resized.connect(size_blueprint)
+
 
 	# Bottom long charge bar canvas (drawn cleanly over bottom strip)
+	_timing_frame = _UIPanelStyle.make_chamfer_panel(2, 2, _UIPanelStyle.WELL, _UIPanelStyle.LINE, 0, 0)
 	_bar_canvas = Control.new()
-	_bar_canvas.custom_minimum_size = Vector2(0, 118)
+	_bar_canvas.custom_minimum_size = Vector2(0, 66)
 	_bar_canvas.mouse_filter = Control.MOUSE_FILTER_STOP
 	_bar_canvas.draw.connect(_on_bar_draw)
 	_bar_canvas.gui_input.connect(_on_stage_input)
-	right_v.add_child(_bar_canvas)
-
 	var bottom_bar := HBoxContainer.new()
-	bottom_bar.add_theme_constant_override("separation", 14)
+	bottom_bar.add_theme_constant_override("separation", 12)
 	right_v.add_child(bottom_bar)
-
-	_status_lbl = Label.new()
-	_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_status_lbl.add_theme_font_size_override("font_size", 21)
-	_status_lbl.add_theme_color_override("font_color", Color(0.95, 0.92, 0.55))
-	bottom_bar.add_child(_status_lbl)
-
+	_bar_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bottom_bar.add_child(_bar_canvas)
 	_start_btn = Button.new()
-	_start_btn.text = "放上铁砧 · 开始锻造"
-	_start_btn.custom_minimum_size = Vector2(260, 50)
-	_start_btn.add_theme_font_size_override("font_size", 22)
+	Workshop.action_button(_start_btn, "hammer", "开始锻造")
+	_start_btn.custom_minimum_size = Vector2(54, 50)
+	_start_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_UIPanelStyle.symbol_button(_start_btn)
 	_start_btn.pressed.connect(_on_start_forging)
 	bottom_bar.add_child(_start_btn)
 
@@ -344,6 +369,7 @@ func _build_3d_anvil_stage() -> void:
 
 	# Pure Orthographic 2D-plane camera projecting 3D anvil, item & hammer onto 2D plane!
 	var cam := Camera3D.new()
+	_stage_camera = cam
 	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	cam.size = 2.55
 	cam.position = Vector3(0.0, 0.88, 6.0)
@@ -402,6 +428,9 @@ func _update_3d_preview_item(item_id: String) -> void:
 	if _item_holder == null or item_id == _current_preview_id:
 		return
 	_current_preview_id = item_id
+	if _blueprint_icon != null:
+		_blueprint_icon.texture = Icons.get_icon(item_id)
+		_sync_stage_visibility()
 	for c in _item_holder.get_children():
 		c.queue_free()
 	if not item_id.is_empty():
@@ -431,22 +460,16 @@ func _spawn_3d_sparks() -> void:
 func _rebuild_recipe_list() -> void:
 	for c in _recipe_list.get_children():
 		c.queue_free()
-	var has_wb := has_available_workbench()
 	for r in RecipeUnlockManager.get_unlocked_craft_recipes():
-		var req_wb := bool(r.get("requires_workbench", false))
-		var locked := req_wb and not has_wb
+		var locked := _needs_station(r)
 		var has_mat := inventory != null and inventory.has_ingredients(r["inputs"])
-		var btn := Button.new()
-		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn.custom_minimum_size = Vector2(0, 54)
-		btn.add_theme_font_size_override("font_size", 21)
-		var tag := " [需工作台]" if locked else (" [可制作]" if has_mat else " [缺料]")
-		btn.text = "%s%s" % [String(r["name"]), tag]
+		var selected: bool = _selected_recipe.get("id", "") == r["id"]
+		var btn := Workshop.recipe_button(_recipe_list, String(r["output_id"]), String(r["name"]), selected)
 		btn.disabled = _is_forging
-		if _selected_recipe.get("id", "") == r["id"]:
-			btn.add_theme_color_override("font_color", Color(0.45, 1.0, 0.72))
-		elif locked:
-			btn.add_theme_color_override("font_color", Color(0.60, 0.55, 0.55))
+		if locked:
+			btn.tooltip_text += " · 需要工作台"
+		elif not has_mat:
+			btn.tooltip_text += " · 材料不足"
 		var rec: Dictionary = r
 		btn.pressed.connect(func():
 			if not _is_forging:
@@ -456,9 +479,14 @@ func _rebuild_recipe_list() -> void:
 				_rebuild_recipe_list()
 				_refresh_ui()
 		)
-		_recipe_list.add_child(btn)
 
 func _sync_stage_visibility() -> void:
+	if _blueprint_icon != null:
+		_blueprint_icon.visible = not _is_forging and _strike_flash <= 0.0 and _blueprint_icon.texture != null
+		_vp_container.visible = not _blueprint_icon.visible
+	if _stage_camera != null:
+		_stage_camera.position = Vector3(0.0, 0.88, 6.0) if _is_forging else Vector3(0.0, 4.5, 6.0)
+		_stage_camera.look_at_from_position(_stage_camera.position, Vector3(0.0, 0.88, 0.0))
 	if _anvil_root != null:
 		_anvil_root.visible = _is_forging
 	if _hammer_pivot != null:
@@ -466,62 +494,81 @@ func _sync_stage_visibility() -> void:
 	if _item_holder != null:
 		_item_holder.visible = not _is_forging
 
+func _refresh_station_indicator() -> void:
+	var near_wb := find_nearby_workbench()
+	if near_wb != null:
+		_workbench_icon.tooltip_text = "工作台耐久  %d%%" % int(round(near_wb.durability))
+	else:
+		_workbench_icon.tooltip_text = "附近无工作台"
+	_workbench_icon.self_modulate.a = 1.0 if near_wb != null else 0.45
+
 func _refresh_ui() -> void:
 	_sync_stage_visibility()
 	if inventory == null:
 		return
-	var near_wb := find_nearby_workbench()
-	var has_wb := has_available_workbench()
-	if near_wb != null:
-		_wb_lbl.text = "工作台状态：附近有简易工作台（耐久 %d%%）   " % int(round(near_wb.durability))
-	elif inventory.has_workbench():
-		_wb_lbl.text = "工作台状态：已持有简易工作台   "
-	else:
-		_wb_lbl.text = "工作台状态：附近无工作台（靠近地面上的简易工作台解锁高级配方）   "
-	_wb_lbl.add_theme_color_override("font_color", Color(0.45, 0.96, 0.65) if has_wb else Color(0.95, 0.78, 0.42))
+	_refresh_station_indicator()
 
 	if _selected_recipe.is_empty():
+		_start_btn.disabled = true
+		_start_btn.tooltip_text = "尚未解锁制作配方"
 		return
 	_update_3d_preview_item(String(_selected_recipe.get("output_id", "")))
-	_recipe_title_lbl.text = "当前蓝图：%s" % String(_selected_recipe["name"])
-	var req_parts: Array[String] = []
+	_recipe_title_lbl.text = String(_selected_recipe["name"])
+	var product := ItemDatabase.get_item(String(_selected_recipe.output_id))
+	var details := product.description if product != null else String(_selected_recipe["description"])
+	_blueprint_icon.tooltip_text = _recipe_title_lbl.text + "\n" + details
+	_recipe_title_lbl.tooltip_text = _blueprint_icon.tooltip_text
+	_recipe_title_lbl.mouse_filter = Control.MOUSE_FILTER_PASS
+	_output_count_icon.tooltip_text = "产出数量 ×%d" % int(_selected_recipe.get("output_count", 1))
+	_mass_icon.tooltip_text = "单件重量 %.2f kg" % product.mass_kg if product != null else "重量未知"
+	for child in _ingredient_list.get_children():
+		_ingredient_list.remove_child(child)
+		child.queue_free()
 	for inp in _selected_recipe["inputs"]:
-		var iid := String(inp["item_id"])
+		var id := String(inp["item_id"])
 		var need := int(inp["count"])
-		var have := inventory.get_item_count(iid)
-		var def := ItemDatabase.get_item(iid)
-		var nm := def.display_name if def != null else iid
-		req_parts.append("%s %d/%d" % [nm, have, need])
-	_recipe_desc_lbl.text = "%s\n所需材料：%s" % [String(_selected_recipe["description"]), "   |   ".join(req_parts)]
+		var have := inventory.get_item_count(id)
+		var def := ItemDatabase.get_item(id)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		_ingredient_list.add_child(row)
+		var slot := PanelContainer.new()
+		slot.add_theme_stylebox_override("panel", _ingredient_frame)
+		row.add_child(slot)
+		Workshop.icon(slot, Icons.get_icon(id), 40)
+		var name_text := def.display_name if def != null else id
+		row.tooltip_text = "%s · 已有 %d，需要 %d" % [name_text, have, need]
+		row.mouse_filter = Control.MOUSE_FILTER_STOP
+		slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var quantity := Workshop.label(row, "%d / %d" % [have, need], 16, _UIPanelStyle.MINT if have >= need else _UIPanelStyle.GOLD)
+		quantity.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
-	var req_wb := bool(_selected_recipe.get("requires_workbench", false))
-	var locked := req_wb and not has_wb
+	var locked := _needs_station(_selected_recipe)
 	var has_mat := inventory.has_ingredients(_selected_recipe["inputs"])
 	_start_btn.disabled = _is_forging or locked or not has_mat
 
+	_start_btn.tooltip_text = "开始锻造" + "\n" + STRIKE_HINT
 	if _is_forging:
-		_status_lbl.text = "在上方铁砧区【长按左键或空格】蓄力，靠近金色完美线时【松手】砸下！"
+		_start_btn.tooltip_text = STRIKE_HINT
 	elif locked:
-		_status_lbl.text = "需要先制作并在「简易工作台」周围才能解锁此配方。"
+		_start_btn.tooltip_text = "需要靠近工作台才能锻造此物品。"
 	elif not has_mat:
-		_status_lbl.text = "材料不足，请先前往野外采集对应材料。"
-	elif not _last_result_text.is_empty():
-		_status_lbl.text = _last_result_text
-	else:
-		_status_lbl.text = "点击右侧「开始锻造」，用敲铁砧小游戏决定 3D 成品耐久度！"
+		_start_btn.tooltip_text = "材料不足。将指针移到原料上可查看所需数量。"
+	_bar_canvas.tooltip_text = STRIKE_HINT if _last_result_text.is_empty() else _last_result_text
+	_vp_container.tooltip_text = _bar_canvas.tooltip_text
 	_bar_canvas.queue_redraw()
 
 func _on_start_forging() -> void:
 	if _is_forging or _selected_recipe.is_empty() or inventory == null:
 		return
-	var req_wb := bool(_selected_recipe.get("requires_workbench", false))
-	if req_wb and not has_available_workbench():
+	if not RecipeUnlockManager.is_unlocked(_selected_recipe.id) or _needs_station(_selected_recipe):
 		return
 	if not inventory.has_ingredients(_selected_recipe["inputs"]):
 		return
 
 	_is_forging = true
 	_is_charging = false
+	_mouse_held = false
 	_charge_val = 0.0
 	_charge_dir = 1.0
 	_perfect_pos = randf_range(0.24, 0.84)
@@ -536,15 +583,19 @@ func _on_stage_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		var mb := event as InputEventMouseButton
+		_mouse_held = mb.pressed
 		if mb.pressed:
 			_is_charging = true
 			_charge_val = 0.0
 			_charge_dir = 1.0
-		elif _is_charging:
+		elif _is_charging and not Input.is_key_pressed(KEY_SPACE):
 			_release_strike()
 
 func _release_strike() -> void:
+	if not _is_forging:
+		return
 	_is_charging = false
+	_mouse_held = false
 	_is_forging = false
 	_hammer_angle = 0.14
 	_strike_flash = 1.0
@@ -573,19 +624,21 @@ func _release_strike() -> void:
 		grade = "粗糙锻造"
 		_last_result_color = Color(1.0, 0.55, 0.40)
 
-	if inventory.consume_ingredients(_selected_recipe["inputs"]):
+	if _needs_station(_selected_recipe):
+		_last_result_text = "工作台不可用，材料已保留。"
+	elif inventory.consume_ingredients(_selected_recipe["inputs"]):
 		var out_id := String(_selected_recipe["output_id"])
 		var out_cnt := int(_selected_recipe["output_count"])
 		_last_result_text = "%s 制成「%s」— 初始耐久 %d%%！" % [grade, String(_selected_recipe["name"]), int(durability)]
-		item_crafted.emit(out_id, out_cnt, durability)
 		if bool(_selected_recipe.get("requires_workbench", false)):
-			var wb := find_nearby_workbench()
+			var wb := find_nearby_workbench(int(_selected_recipe.get("station_tier", 1)))
 			if wb != null:
 				var wb_pos := wb.global_position
 				var broke := wb.consume_craft_durability(WORKBENCH_CRAFT_WEAR)
 				if broke:
 					workbench_broken.emit(wb_pos)
-					_last_result_text += "（简易工作台耐久耗尽爆裂了！）"
+					_last_result_text += "（工作台耐久耗尽爆裂了！）"
+		item_crafted.emit(out_id, out_cnt, durability)
 	else:
 		_last_result_text = "材料不足，锻造中止。"
 		_last_result_color = Color(1.0, 0.45, 0.45)
@@ -594,46 +647,24 @@ func _release_strike() -> void:
 	_refresh_ui()
 
 func _on_bar_draw() -> void:
-	var sz := _bar_canvas.size
-	_bar_canvas.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.08, 0.10, 0.14))
-	_bar_canvas.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.35, 0.46, 0.60), false, 2.0)
-
-	var bar_margin := 36.0
-	var bar_w := maxf(240.0, sz.x - bar_margin * 2.0)
-	var bar_h := 38.0
-	var bar_y := 46.0
-	var bar_rect := Rect2(bar_margin, bar_y, bar_w, bar_h)
-
-	_bar_canvas.draw_rect(bar_rect, Color(0.11, 0.14, 0.19))
-
-	# Colored zones around randomized perfect line
-	var px := bar_rect.position.x + bar_rect.size.x * _perfect_pos
-	var ok_w := bar_rect.size.x * 0.22
-	var good_w := bar_rect.size.x * 0.10
-	var perf_w := bar_rect.size.x * 0.035
-	_bar_canvas.draw_rect(Rect2(maxf(bar_rect.position.x, px - ok_w), bar_y + 2, minf(bar_rect.end.x, px + ok_w) - maxf(bar_rect.position.x, px - ok_w), bar_h - 4), Color(0.22, 0.40, 0.56, 0.55))
-	_bar_canvas.draw_rect(Rect2(maxf(bar_rect.position.x, px - good_w), bar_y + 2, minf(bar_rect.end.x, px + good_w) - maxf(bar_rect.position.x, px - good_w), bar_h - 4), Color(0.24, 0.72, 0.44, 0.65))
-	_bar_canvas.draw_rect(Rect2(maxf(bar_rect.position.x, px - perf_w), bar_y + 2, minf(bar_rect.end.x, px + perf_w) - maxf(bar_rect.position.x, px - perf_w), bar_h - 4), Color(1.0, 0.84, 0.18, 0.82))
-
-	# Current charge fill
-	var show_val := _charge_val if _is_forging else (_last_cursor if _last_cursor >= 0.0 else 0.0)
-	if show_val > 0.001:
-		_bar_canvas.draw_rect(Rect2(bar_rect.position.x, bar_y + 6, bar_rect.size.x * show_val, bar_h - 12), Color(1.0, 0.62, 0.22, 0.82))
-
-	# Crisp randomized perfect line
-	_bar_canvas.draw_line(Vector2(px, bar_y - 10), Vector2(px, bar_y + bar_h + 10), Color(1.0, 0.94, 0.32), 4.0)
-
-	# Cursor needle
-	if _is_forging or _last_cursor >= 0.0:
-		var cx := bar_rect.position.x + bar_rect.size.x * show_val
-		_bar_canvas.draw_line(Vector2(cx, bar_y - 8), Vector2(cx, bar_y + bar_h + 8), Color.WHITE, 4.0)
-
-	_bar_canvas.draw_rect(bar_rect, Color(0.75, 0.84, 0.96), false, 3.0)
-
-	var font := get_theme_default_font()
-	if font != null:
-		if not _last_result_text.is_empty():
-			_bar_canvas.draw_string(font, Vector2(bar_margin, 28), _last_result_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, _last_result_color)
-		else:
-			var hint := "蓄力中... 靠近金色完美线松手！" if _is_charging else ("按住左键或空格开始蓄力，越接近金色完美线耐久越高" if _is_forging else "点击右下角「开始锻造」在铁砧上敲击 3D 成品")
-			_bar_canvas.draw_string(font, Vector2(bar_margin, 28), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.92, 0.96, 1.0))
+	var canvas := _bar_canvas
+	var size_px := canvas.size
+	canvas.draw_style_box(_timing_frame, Rect2(Vector2.ZERO, size_px))
+	var bar := Rect2(22, floorf((size_px.y - 20) * 0.5), maxf(size_px.x - 44, 1.0), 20)
+	canvas.draw_rect(bar.grow(2), _UIPanelStyle.CREAM)
+	canvas.draw_rect(bar, Color("425257"))
+	var center_x := bar.position.x + bar.size.x * _perfect_pos
+	var bands := [Color("55765e"), Color("719560"), Color("9fc780")]
+	var widths := [0.22, 0.10, 0.035]
+	for i in widths.size():
+		var half_width: float = bar.size.x * widths[i]
+		var band := Rect2(center_x - half_width, bar.position.y, half_width * 2.0, bar.size.y).intersection(bar)
+		canvas.draw_rect(band, bands[i])
+	canvas.draw_rect(Rect2(center_x - 1, bar.position.y, 2, bar.size.y), _UIPanelStyle.CREAM)
+	var charge := _charge_val if _is_forging else (_last_cursor if _last_cursor >= 0.0 else _perfect_pos)
+	if charge >= 0.0:
+		var x := roundf(bar.position.x + bar.size.x * charge)
+		var marker := _UIPanelStyle.CREAM if _last_result_text.is_empty() else _last_result_color
+		canvas.draw_rect(Rect2(x - 2, bar.position.y - 6, 4, bar.size.y + 12), marker)
+		var tip := Vector2(x, bar.position.y - 5)
+		canvas.draw_colored_polygon(PackedVector2Array([tip + Vector2.UP * 6, tip + Vector2.RIGHT * 5, tip + Vector2.DOWN * 5, tip + Vector2.LEFT * 5]), marker)

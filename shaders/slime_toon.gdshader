@@ -4,15 +4,15 @@ render_mode cull_back, ambient_light_disabled, specular_disabled;
 #include "res://shaders/stylized_light.gdshaderinc"
 
 // Core 2-tone cel shading parameters
-uniform vec4 base_color : source_color = vec4(0.28, 0.88, 0.62, 1.0);
-uniform vec4 shadow_tint : source_color = vec4(0.14, 0.50, 0.58, 1.0);
+uniform vec4 base_color : source_color = vec4(0.49, 0.91, 0.74, 1.0);
+uniform vec4 shadow_tint : source_color = vec4(0.28, 0.60, 0.62, 1.0);
 uniform float shadow_hue_shift : hint_range(0.0, 1.0) = 0.58;
 uniform float terminator : hint_range(-0.4, 0.5) = 0.08;
 uniform float softness : hint_range(0.002, 0.25) = 0.010;
 
 // Fine-grained vertical & environment gradients layered onto the 2-tone base
-uniform vec4 top_gradient_tint : source_color = vec4(0.58, 1.0, 0.74, 1.0);
-uniform vec4 bottom_gradient_tint : source_color = vec4(0.16, 0.68, 0.52, 1.0);
+uniform vec4 top_gradient_tint : source_color = vec4(0.70, 0.98, 0.82, 1.0);
+uniform vec4 bottom_gradient_tint : source_color = vec4(0.32, 0.76, 0.62, 1.0);
 uniform vec4 ground_bounce_color : source_color = vec4(0.56, 0.86, 0.34, 1.0);
 uniform float ground_bounce_strength : hint_range(0.0, 1.0) = 0.36;
 uniform vec4 sky_tint : source_color = vec4(0.76, 0.96, 1.0, 1.0);

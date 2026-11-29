@@ -15,12 +15,17 @@ enum TurfType {
 	GRASS = 0,
 	DIRT = 1,
 	WATER = 2,
+	STONE = 3,
 }
 
 const WORLD_SIZE: float = WorldDefinition.WORLD_DIAMETER
 const HALF_WORLD: float = WorldDefinition.WORLD_RADIUS
 
+var diameter := WORLD_SIZE
+var radius := HALF_WORLD
+
 const PondField = preload("res://scripts/world/pond_field.gd")
+var rim := preload("res://scripts/world/world_rim.gd").new()
 var ponds: PondField
 var world_seed: int = 0
 var is_world_a: bool = true
@@ -49,20 +54,45 @@ var _grass_values := PackedFloat32Array()
 var _texture: ImageTexture
 var _sand_values: ImageTexture
 
+# R holds one field sample for the whole flagstone. G identifies its polygon
+# (zero is exposed turf), B marks moss and grassy joints. Nearest texels
+# are the common CPU/GPU material map.
+const STONE_PIXELS_PER_METRE := 12.0
+var _stone_atlas: Image
+var _stone_texture: Texture2DArray
+var _stone_lookup: ImageTexture
+var _stone_pages: Array[Image] = []
+var _stone_origins := PackedVector2Array()
+var _stone_index: Image
+var _page_span := 0.0
+const PAGE_INDEX_CELL := 8.0
+var _stone_origin := Vector2.ZERO
+var _stone_interior := {}
+
 func generate(
 		p_seed: int,
 		p_is_world_a: bool = true,
 		p_tile_size: float = 1.25,
 		p_field_scale: float = 0.055,
-		p_dirt_threshold: float = 0.28) -> void:
+		p_dirt_threshold: float = 0.28,
+		rim_prepared: bool = false) -> void:
 	world_seed = p_seed
+	_stone_atlas = null
+	_stone_texture = null
+	_stone_lookup = null
+	_stone_index = null
+	_stone_pages.clear()
+	_stone_origins.clear()
+	_stone_interior.clear()
 	is_world_a = p_is_world_a
 	tile_size = clampf(p_tile_size, 0.4, 4.0)
 	field_scale = clampf(p_field_scale, 0.01, 0.25)
 	dirt_threshold = clampf(p_dirt_threshold, 0.05, 0.75)
-	grid_res = maxi(int(round(WORLD_SIZE / tile_size)), 16)
+	grid_res = maxi(int(round(diameter / tile_size)), 16)
+	if not rim_prepared:
+		rim.generate(radius, grid_res, p_seed)
 	if ponds != null:
-		ponds.blocks.generate(ponds.basins, HALF_WORLD, grid_res, p_seed)
+		ponds.blocks.generate(ponds.basins, radius, grid_res, p_seed)
 	_bank_noise.seed = p_seed ^ 0xBA9C5
 	_bank_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	_bank_noise.frequency = 0.145
@@ -94,12 +124,12 @@ func generate(
 
 	var img := Image.create(grid_res, grid_res, false, Image.FORMAT_RGBA8)
 	var sand_field := Image.create(grid_res, grid_res, false, Image.FORMAT_R8)
-	var step := WORLD_SIZE / float(grid_res)
+	var step := diameter / float(grid_res)
 
 	for tz in range(grid_res):
-		var wz := -HALF_WORLD + (float(tz) + 0.5) * step
+		var wz := -radius + (float(tz) + 0.5) * step
 		for tx in range(grid_res):
-			var wx := -HALF_WORLD + (float(tx) + 0.5) * step
+			var wx := -radius + (float(tx) + 0.5) * step
 			# Sample sediment at the same tile centres as turf, independently of
 			# the shore mask (coverage) and the grass/dirt threshold.
 			var deposit := _bank_noise.get_noise_2d(wx + 41.0, wz - 23.0)
@@ -162,18 +192,286 @@ func _build_border_mask() -> void:
 func get_turf_texture() -> ImageTexture:
 	return _texture
 
+# The dual of the jittered construction grid supplies broad, interlocking
+# slabs. Every adjacent pair receives the same subdivided edge, including
+# its small chips. The bake runs once per seed, never per frame or chunk.
+func set_stone_floor(courtyard) -> void:
+	set_stone_floors([courtyard])
+
+func set_stone_floors(courts: Array) -> void:
+	_stone_atlas = null
+	_stone_texture = null
+	_stone_lookup = null
+	_stone_index = null
+	_stone_pages.clear()
+	_stone_origins.clear()
+	_stone_interior.clear()
+	if courts.is_empty():
+		return
+	var spacing := diameter / grid_res
+	var half_page := ceilf(courts[0].RESERVE_HALF.length() + 3.0 * spacing)
+	_page_span = half_page * 2.0
+	var lookup_size := ceili(diameter / PAGE_INDEX_CELL)
+	_stone_index = Image.create_empty(lookup_size, lookup_size, false, Image.FORMAT_RGBAF)
+	for site in courts:
+		var page_origin: Vector2 = site.origin - Vector2.ONE * half_page
+		var page := _bake_stone_page(site, page_origin, spacing)
+		var layer := _stone_pages.size()
+		_stone_pages.append(page)
+		_stone_origins.append(page_origin)
+		var lo := Vector2i(((page_origin + Vector2.ONE * radius) / PAGE_INDEX_CELL).floor()).max(Vector2i.ZERO)
+		var hi := Vector2i(((page_origin + Vector2.ONE * (_page_span + radius)) / PAGE_INDEX_CELL).ceil()).min(Vector2i.ONE * lookup_size)
+		var info := Color(site.origin.x, site.origin.y, layer + 1, site.frame.get_rotation())
+		for z in range(lo.y, hi.y):
+			for x in range(lo.x, hi.x):
+				var old := _stone_index.get_pixel(x, z)
+				var at := (Vector2(x, z) + Vector2.ONE * 0.5) * PAGE_INDEX_CELL - Vector2.ONE * radius
+				# Adjacent lookup pages can overlap in empty grass. Give the
+				# cell to the nearest reserved rectangle, including long corners.
+				if old.b > 0.0:
+					var previous = courts[roundi(old.b) - 1]
+					var old_edge: Vector2 = (previous.inverse * at).abs() - previous.RESERVE_HALF
+					var new_edge: Vector2 = (site.inverse * at).abs() - site.RESERVE_HALF
+					if maxf(old_edge.x, old_edge.y) <= maxf(new_edge.x, new_edge.y):
+						continue
+				_stone_index.set_pixel(x, z, info)
+	_stone_atlas = _stone_pages[0]
+	_stone_origin = _stone_origins[0]
+	_stone_texture = Texture2DArray.new()
+	_stone_texture.create_from_images(_stone_pages)
+	_stone_lookup = ImageTexture.create_from_image(_stone_index)
+
+func _bake_stone_page(courtyard, page_origin: Vector2, spacing: float) -> Image:
+	var solid := {}
+	var bounds := Rect2i()
+	var lo := Vector2i(((page_origin + Vector2.ONE * radius) / spacing).floor()).max(Vector2i.ZERO)
+	var hi := Vector2i(((page_origin + Vector2.ONE * (_page_span + radius)) / spacing).ceil()).min(Vector2i.ONE * grid_res)
+	for z in range(lo.y, hi.y):
+		for x in range(lo.x, hi.x):
+			var cell := Vector2i(x, z)
+			var center := (Vector2(cell) + Vector2(0.5, 0.5)) * spacing - Vector2.ONE * radius
+			if _type_grid[z * grid_res + x] == TurfType.WATER or not courtyard.is_precinct(courtyard.inverse * center):
+				continue
+			solid[cell] = true
+			var rect := Rect2i(cell, Vector2i.ONE)
+			bounds = rect if solid.size() == 1 else bounds.merge(rect)
+	var size := Vector2i.ONE * roundi(_page_span * STONE_PIXELS_PER_METRE)
+	if solid.is_empty():
+		return Image.create_empty(size.x, size.y, false, Image.FORMAT_RGB8)
+	# Two rows of ghost sites close every boundary slab, including islets.
+	bounds = bounds.grow(2)
+	var sites := PackedVector2Array()
+	var corners: Array[PackedVector2Array] = []
+	var rng := RandomNumberGenerator.new()
+	rng.seed = world_seed ^ 0x9A46CE
+	for z in range(bounds.position.y, bounds.end.y):
+		for x in range(bounds.position.x, bounds.end.x):
+			var jitter := Vector2(rng.randf_range(-0.34, 0.34), rng.randf_range(-0.34, 0.34))
+			sites.append((Vector2(x + 0.5, z + 0.5) + jitter) * spacing - Vector2.ONE * radius)
+			corners.append(PackedVector2Array())
+	var triples := Geometry2D.triangulate_delaunay(sites)
+	for t in range(0, triples.size(), 3):
+		var at := sites[triples[t]]
+		var ab := sites[triples[t + 1]] - at
+		var ac := sites[triples[t + 2]] - at
+		var cross_twice := 2.0 * ab.cross(ac)
+		if absf(cross_twice) < 0.00001:
+			continue
+		var ab2 := ab.length_squared()
+		var ac2 := ac.length_squared()
+		var corner := at + Vector2(ac.y * ab2 - ab.y * ac2, ab.x * ac2 - ac.x * ab2) / cross_twice
+		for v in 3:
+			corners[triples[t + v]].append(corner)
+
+	var pixels := PackedByteArray()
+	pixels.resize(3 * size.x * size.y)
+	var field := FastNoiseLite.new()
+	field.seed = world_seed ^ 0xFA17
+	field.frequency = 0.11
+	field.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	field.fractal_type = FastNoiseLite.FRACTAL_FBM
+	field.fractal_octaves = 2
+	var chip := FastNoiseLite.new()
+	chip.seed = world_seed ^ 0xD97
+	chip.frequency = 2.4
+	chip.fractal_type = FastNoiseLite.FRACTAL_NONE
+	var colonies: Array[Dictionary] = []
+	for key: Vector2i in solid:
+		var cell := key - bounds.position
+		var idx := cell.y * bounds.size.x + cell.x
+		var site := sites[idx]
+		var hull := Geometry2D.convex_hull(corners[idx])
+		var outline := PackedVector2Array()
+		for edge in range(hull.size() - 1):
+			var a := hull[edge]
+			var b := hull[edge + 1]
+			outline.append((a - page_origin) * STONE_PIXELS_PER_METRE)
+			var strength := minf(a.distance_to(b) * 0.34, spacing * 0.25)
+			for fraction: float in [1.0/3.0, 2.0/3.0]:
+				var point := a.lerp(b, fraction).snapped(Vector2.ONE / 4096.0)
+				var irregularity := Vector2(chip.get_noise_2dv(point), chip.get_noise_2dv(point + Vector2(76.4, 38.1)))
+				outline.append((point + irregularity * strength - page_origin) * STONE_PIXELS_PER_METRE)
+		# Neighbouring stones come from the same continuous deposit, sampled
+		# once at each site. No gradient or random speckle crosses the slab.
+		var value := 0.52 + 0.77 * field.get_noise_2dv(site) + 0.47 * field.get_noise_2dv(site * 3.7 + Vector2(57, -33))
+		var tone := roundi(clampf(value, 0.0, 1.0) * 255.0)
+		var owner := 1 + posmod(key.x * 17 + key.y * 53, 254)
+		_fill_stone_polygon(pixels, size, outline, tone, owner)
+		var local: Vector2 = courtyard.inverse * site
+		# Foot traffic preserves the altar, the main entrance and the nave.
+		if local.distance_squared_to(courtyard.ALTAR) > 25.0 and absf(local.x) > 2.8:
+			var moisture := field.get_noise_2dv(site * 1.6 + Vector2(21, 75))
+			var exposed := smoothstep(10.0, 22.0, local.length())
+			if rng.randf() < clampf(0.067 + 0.125 * exposed + 0.86 * moisture, 0.0, 0.66):
+				colonies.append({"perimeter": outline, "grassy": rng.randf() < 0.30 + 0.14 * exposed})
+		var wholly_paved := true
+		for dz in range(-1, 2):
+			for dx in range(-1, 2):
+				if not solid.has(key + Vector2i(dx, dz)):
+					wholly_paved = false
+		if wholly_paved:
+			_stone_interior[key.y * grid_res + key.x] = true
+	# Draw after every tile has an owner so one offshoot can colonise both
+	# banks of a joint. The stone mask still clips every protruding tip.
+	for colony in colonies:
+		grow_stone_joint(pixels, size, colony.perimeter, colony.grassy, spacing * STONE_PIXELS_PER_METRE, page_origin, chip, rng)
+	return Image.create_from_data(size.x, size.y, false, Image.FORMAT_RGB8, pixels)
+
+# Half-open pixel-centre scan conversion makes both sides of a shared edge
+# meet exactly, including concave notches formed by the fine breakup.
+static func _fill_stone_polygon(pixels: PackedByteArray, size: Vector2i, outline: PackedVector2Array, tone: int, owner: int) -> void:
+	if outline.size() < 3:
+		return
+	var bounds := Rect2(outline[0], Vector2.ZERO)
+	for p in outline:
+		bounds = bounds.expand(p)
+	for y in range(maxi(0, ceili(bounds.position.y - 0.5)), mini(size.y, ceili(bounds.end.y - 0.5))):
+		var row := float(y) + 0.5
+		var crossings := PackedFloat32Array()
+		var a := outline[-1]
+		for b in outline:
+			if (a.y <= row and row < b.y) or (b.y <= row and row < a.y):
+				crossings.append(lerpf(a.x, b.x, (row - a.y) / (b.y - a.y)))
+			a = b
+		crossings.sort()
+		for i in range(1, crossings.size(), 2):
+			for x in range(maxi(0, ceili(crossings[i - 1] - 0.5)), mini(size.x, ceili(crossings[i] - 0.5))):
+				var offset := 3 * (y * size.x + x)
+				pixels[offset] = tone
+				pixels[offset + 1] = owner
+				pixels[offset + 2] = 0
+
+# A colony follows a varying length of the actual chipped polygon perimeter.
+# Offset runners turn onto the slab or across the neighbouring joint. Some
+# begin beyond a dry gap and appear as small detached pieces.
+static func grow_stone_joint(pixels: PackedByteArray, size: Vector2i, perimeter: PackedVector2Array,
+		grassy: bool, scale_px: float, map_origin: Vector2, noise: FastNoiseLite, rng: RandomNumberGenerator) -> void:
+	var reach := rng.randf_range(0.43, 2.10) * scale_px
+	var width := (0.076 + 0.38 * pow(rng.randf(), 1.85)) * scale_px
+	var runner := rng.randf() < 0.29
+	if runner:
+		reach = rng.randf_range(0.36, 0.85) * scale_px
+		width = rng.randf_range(0.070, 0.155) * scale_px
+	var start := rng.randi_range(0, perimeter.size() - 1)
+	var direction := 1 if rng.randf() < 0.5 else -1
+	var head := perimeter[start]
+	var walked := 0.0
+	var width_a := width * rng.randf_range(0.28, 0.82)
+	var branches := rng.randi_range(0, 1 if runner else 3)
+	var fork_distance := rng.randf_range(0.1, 0.4) * reach
+	for i in range(1, perimeter.size()):
+		var next := perimeter[posmod(start + i * direction, perimeter.size())]
+		var edge := next - head
+		var length := edge.length()
+		if length < 0.05:
+			continue
+		var tangent := edge / length
+		length = minf(length, reach - walked)
+		var tip := head + tangent * length
+		var phase := (walked + length) / reach
+		var width_b := width * rng.randf_range(0.74, 1.2) * (1.0 - 0.80 * smoothstep(0.60, 1.0, phase))
+		_paint_growth_segment(pixels, size, head, tip, width_a, width_b, grassy, map_origin, noise)
+		if branches > 0 and walked + length >= fork_distance:
+			var fork := head.lerp(tip, clampf((fork_distance - walked) / length, 0.0, 1.0))
+			var turn := rng.randf_range(0.54, 1.72) * (-1.0 if rng.randf() < 0.5 else 1.0)
+			var outward := tangent.rotated(turn)
+			if rng.randf() < 0.26:
+				fork += outward * rng.randf_range(0.18, 0.43) * scale_px
+			var branch_length := rng.randf_range(0.34, 1.29) * scale_px
+			var knee := fork + outward * branch_length * 0.50
+			var end := knee + outward.rotated(rng.randf_range(-0.86, 0.86)) * branch_length * 0.50
+			var middle_width := width * rng.randf_range(0.32, 0.98)
+			_paint_growth_segment(pixels, size, fork, knee, width_a * 0.6, middle_width, grassy, map_origin, noise)
+			_paint_growth_segment(pixels, size, knee, end, middle_width, 0.30, grassy, map_origin, noise)
+			branches -= 1
+			fork_distance += reach * rng.randf_range(0.14, 0.39)
+		walked += length
+		if walked >= reach - 0.01:
+			if runner:
+				var stem := tangent.rotated(rng.randf_range(-0.58, 0.58))
+				var knee := tip + stem * scale_px * rng.randf_range(0.54, 1.41)
+				var end := knee + stem.rotated(rng.randf_range(-0.52, 0.52)) * scale_px * rng.randf_range(0.46, 1.17)
+				_paint_growth_segment(pixels, size, tip, knee, width * 0.8, width * 1.1, grassy, map_origin, noise)
+				_paint_growth_segment(pixels, size, knee, end, width * 1.1, 0.42, grassy, map_origin, noise)
+			break
+		head = tip
+		width_a = width_b
+
+# The same erosion field cuts every overlapping segment of a colony. Its
+# islands and two flat tones remain continuous through forks and tile edges.
+static func _paint_growth_segment(pixels: PackedByteArray, size: Vector2i, a: Vector2, b: Vector2,
+		width_a: float, width_b: float, grassy: bool, map_origin: Vector2, noise: FastNoiseLite) -> void:
+	var axis := b - a
+	var length_sq := maxf(axis.length_squared(), 0.0001)
+	var padding := Vector2.ONE * (maxf(width_a, width_b) + 2.2)
+	var lo := Vector2i((a.min(b) - padding).floor()).max(Vector2i.ZERO)
+	var hi := Vector2i((a.max(b) + padding).ceil()).min(size)
+	for y in range(lo.y, hi.y):
+		for x in range(lo.x, hi.x):
+			var offset := 3 * (y * size.x + x)
+			if pixels[offset + 1] == 0:
+				continue
+			var at := Vector2(x + 0.5, y + 0.5)
+			var t := clampf((at - a).dot(axis) / length_sq, 0.0, 1.0)
+			var edge := at.distance_to(a + t * axis) - lerpf(width_a, width_b, t)
+			var p := map_origin + at / STONE_PIXELS_PER_METRE
+			var erosion := noise.get_noise_2dv(p * 0.53) * 3.0 + noise.get_noise_2dv(p * 1.65) * 1.16
+			if edge + erosion > 0.0:
+				continue
+			var grass_color := pixels[offset + 2] > 160 or grassy
+			var highlight := edge + erosion < -1.15 and noise.get_noise_2dv(p * 0.58 + Vector2(-17, 39)) > -0.16
+			var shade := (255 if highlight else 192) if grass_color else (128 if highlight else 64)
+			pixels[offset + 2] = maxi(pixels[offset + 2], shade)
+
+func stone_sample(point: Vector2) -> Color:
+	if _stone_index != null:
+		var cell := Vector2i(((point + Vector2.ONE * radius) / PAGE_INDEX_CELL).floor())
+		if Rect2i(Vector2i.ZERO, _stone_index.get_size()).has_point(cell):
+			var page := roundi(_stone_index.get_pixelv(cell).b) - 1
+			if page >= 0:
+				var pixel := Vector2i(((point - _stone_origins[page]) * STONE_PIXELS_PER_METRE).floor())
+				if Rect2i(Vector2i.ZERO, _stone_pages[page].get_size()).has_point(pixel):
+					return _stone_pages[page].get_pixelv(pixel)
+	return Color(0, 0, 0)
+
+func is_stone_cell(cell: Vector2i) -> bool:
+	var center := (Vector2(cell) + Vector2(0.5, 0.5)) * (diameter / grid_res) - Vector2.ONE * radius
+	return stone_sample(center).g > 0.0
+
 func get_tile_value_at(world_x: float, world_z: float) -> float:
 	if _tile_values.is_empty():
 		return 0.65
-	var ix := clampi(int(floor(((world_x + HALF_WORLD) / WORLD_SIZE) * float(grid_res))), 0, grid_res - 1)
-	var iz := clampi(int(floor(((world_z + HALF_WORLD) / WORLD_SIZE) * float(grid_res))), 0, grid_res - 1)
+	var ix := clampi(int(floor(((world_x + radius) / diameter) * float(grid_res))), 0, grid_res - 1)
+	var iz := clampi(int(floor(((world_z + radius) / diameter) * float(grid_res))), 0, grid_res - 1)
 	return _tile_values[iz * grid_res + ix]
 
 func get_turf_at(world_x: float, world_z: float) -> int:
 	if _type_grid.is_empty():
 		return TurfType.GRASS
 	var point := Vector2(world_x, world_z)
-	var logical := ponds.blocks.logical_at(point) if ponds != null else (point + Vector2.ONE * HALF_WORLD) * grid_res / WORLD_SIZE
+	if stone_sample(point).g > 0.0:
+		return TurfType.STONE
+	var logical := ponds.blocks.logical_at(point) if ponds != null else (point + Vector2.ONE * radius) * grid_res / diameter
 	var key := Vector2i(logical.floor()).clamp(Vector2i.ZERO, Vector2i.ONE * (grid_res - 1))
 	return int(_type_grid[key.y * grid_res + key.x])
 
@@ -189,8 +487,8 @@ func get_dirt_ratio() -> float:
 func _sample_bilinear_tile_val(wx: float, wz: float) -> float:
 	if _tile_values.is_empty():
 		return 0.65
-	var fx := ((wx + HALF_WORLD) / WORLD_SIZE) * float(grid_res) - 0.5
-	var fz := ((wz + HALF_WORLD) / WORLD_SIZE) * float(grid_res) - 0.5
+	var fx := ((wx + radius) / diameter) * float(grid_res) - 0.5
+	var fz := ((wz + radius) / diameter) * float(grid_res) - 0.5
 	var ix0 := clampi(int(floor(fx)), 0, grid_res - 1)
 	var iz0 := clampi(int(floor(fz)), 0, grid_res - 1)
 	var ix1 := mini(ix0 + 1, grid_res - 1)
@@ -281,8 +579,8 @@ func _get_tile_micro_grid(
 	var grid := PackedByteArray()
 	grid.resize(sub * sub)
 	var sub_step := step / float(sub)
-	var base_wx := -HALF_WORLD + float(tx) * step
-	var base_wz := -HALF_WORLD + float(tz) * step
+	var base_wx := -radius + float(tx) * step
+	var base_wz := -radius + float(tz) * step
 	var amp := edge_breakup_strength * 1.48
 	var do_warp := edge_breakup_strength > 0.001
 	var do_hf := hf_island_strength > 0.01
@@ -395,16 +693,17 @@ func build_stepped_terrain_mesh(
 		size_x: float,
 		size_z: float,
 		step_height: float = 0.06,
-		height_fn: Callable = Callable()) -> ArrayMesh:
+		height_fn: Callable = Callable(),
+		excluded_cells: Dictionary = {}) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
 	if _type_grid.is_empty() or grid_res <= 0:
 		return mesh
 
-	var step := WORLD_SIZE / float(grid_res)
-	var tx_start := clampi(int(floor(((x0 + HALF_WORLD) / WORLD_SIZE) * float(grid_res))), 0, grid_res)
-	var tx_end := clampi(int(floor(((x0 + size_x + HALF_WORLD) / WORLD_SIZE) * float(grid_res))), 0, grid_res)
-	var tz_start := clampi(int(floor(((z0 + HALF_WORLD) / WORLD_SIZE) * float(grid_res))), 0, grid_res)
-	var tz_end := clampi(int(floor(((z0 + size_z + HALF_WORLD) / WORLD_SIZE) * float(grid_res))), 0, grid_res)
+	var step := diameter / float(grid_res)
+	var tx_start := clampi(int(floor(((x0 + radius) / diameter) * float(grid_res))), 0, grid_res)
+	var tx_end := clampi(int(floor(((x0 + size_x + radius) / diameter) * float(grid_res))), 0, grid_res)
+	var tz_start := clampi(int(floor(((z0 + radius) / diameter) * float(grid_res))), 0, grid_res)
+	var tz_end := clampi(int(floor(((z0 + size_z + radius) / diameter) * float(grid_res))), 0, grid_res)
 	if tx_end <= tx_start or tz_end <= tz_start:
 		return mesh
 
@@ -449,23 +748,23 @@ func build_stepped_terrain_mesh(
 	var indices := PackedInt32Array()
 
 	for tz in range(tz_start, tz_end):
-		var cz0 := -HALF_WORLD + float(tz) * step - z0
+		var cz0 := -radius + float(tz) * step - z0
 		var row_off := tz * grid_res
 		for tx in range(tx_start, tx_end):
-			var cx0 := -HALF_WORLD + float(tx) * step - x0
+			var cx0 := -radius + float(tx) * step - x0
 
-			var tile_center := Vector2(x0 + cx0 + step * 0.5, z0 + cz0 + step * 0.5)
-			if tile_center.length() > HALF_WORLD + step:
+			if not rim.has_cell(Vector2i(tx,tz)):
 				continue
 			var idx := row_off + tx
 			var tval := _tile_values[idx]
-			if _type_grid[idx] == TurfType.WATER:
+			if _type_grid[idx] == TurfType.WATER or excluded_cells.has(Vector2i(tx, tz)):
 				continue
-			if _border_mask[idx] == 0:
+			var solid_stone := _stone_interior.has(idx)
+			if solid_stone or _border_mask[idx] == 0:
 				var is_grass := _tile_values[idx] >= dirt_threshold
-				var height := 0.0 if is_grass else -sh
+				var height := 0.0 if is_grass or solid_stone else -sh
 				var color := Color(tval, 1.0 if is_grass else 0.0, 0.5, 1.0)
-				if _fine_bed[idx] == 1:
+				if (_fine_bed[idx] == 1 and not solid_stone) or rim.blocks.has_patch(Vector2i(tx,tz)):
 					# Even a uniform sand tile needs enough vertices to follow the bank.
 					for sz in range(SUB):
 						for sx in range(SUB):
@@ -586,14 +885,15 @@ func build_stepped_terrain_mesh(
 	arrays[Mesh.ARRAY_NORMAL] = norms
 	arrays[Mesh.ARRAY_COLOR] = cols
 	arrays[Mesh.ARRAY_INDEX] = indices
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	if not verts.is_empty():
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return mesh
 
 func _has_subdivisions(tx: int, tz: int) -> bool:
 	if tx < 0 or tz < 0 or tx >= grid_res or tz >= grid_res:
 		return false
 	var idx := tz * grid_res + tx
-	return _border_mask[idx] != 0 or _fine_bed[idx] != 0
+	return rim.blocks.has_patch(Vector2i(tx,tz)) or (not _stone_interior.has(idx) and (_border_mask[idx] != 0 or _fine_bed[idx] != 0))
 
 func _emit_coarse_tile(verts: PackedVector3Array, norms: PackedVector3Array, cols: PackedColorArray,
 		indices: PackedInt32Array, tx: int, tz: int, x: float, z: float,
@@ -640,12 +940,12 @@ func _shore_corner_offsets(verts: PackedVector3Array, norms: PackedVector3Array,
 		i += 4 # vertical walls are always emitted as separate quads
 		if ponds.fraction_at((a.x + b.x) * 0.5, (a.y + b.y) * 0.5) > 1.83:
 			continue
-		var ak := Vector2i(((a + Vector2.ONE * HALF_WORLD) / spacing).round())
-		var bk := Vector2i(((b + Vector2.ONE * HALF_WORLD) / spacing).round())
+		var ak := Vector2i(((a + Vector2.ONE * radius) / spacing).round())
+		var bk := Vector2i(((b + Vector2.ONE * radius) / spacing).round())
 		offsets[ak] = Vector2(offsets.get(ak, Vector2.ZERO)) + (b - a)
 		offsets[bk] = Vector2(offsets.get(bk, Vector2.ZERO)) + (a - b)
 	for key: Vector2i in offsets:
-		var p := Vector2(key) * spacing - Vector2.ONE * HALF_WORLD
+		var p := Vector2(key) * spacing - Vector2.ONE * radius
 		var r := ponds.fraction_at(p.x, p.y)
 		var weight := smoothstep(0.78, 0.9, r) * (1.0 - smoothstep(1.55, 1.78, r))
 		var bend: Vector2 = offsets[key] * 0.36
@@ -667,8 +967,24 @@ func _conform_to_ground(verts: PackedVector3Array, norms: PackedVector3Array,
 	const DELTA := 0.46
 	var cache := {}
 	var positions := {}
-	var micro_spacing := WORLD_SIZE / (MICRO_DIVISIONS * grid_res)
-	var offsets := _shore_corner_offsets(verts, norms, Vector2(x0, z0), micro_spacing, tiles) if ponds != null else {}
+	var tile_spacing := diameter / grid_res
+	var micro_spacing := diameter / (MICRO_DIVISIONS * grid_res)
+	var bounds := Rect2(Vector2(tiles.position) * tile_spacing - Vector2.ONE * radius,
+			Vector2(tiles.size) * tile_spacing).grow(tile_spacing)
+	var near_pond := false
+	if ponds != null:
+		for basin in ponds.basins:
+			var nearest := basin.center.clamp(bounds.position, bounds.end)
+			# Include the full distorted shore and the deformed bed-cell apron.
+			if nearest.distance_to(basin.center) <= maxf(basin.axes.x, basin.axes.y) * 2.2 + tile_spacing * 2.0:
+				near_pond = true
+				break
+	var has_stone := false
+	for page_origin in _stone_origins:
+		if bounds.intersects(Rect2(page_origin, Vector2.ONE * _page_span)):
+			has_stone = true
+			break
+	var offsets := _shore_corner_offsets(verts, norms, Vector2(x0, z0), micro_spacing, tiles) if near_pond else {}
 	for i in range(verts.size()):
 		var pos := verts[i]
 		var key := Vector2i(roundi((pos.x + x0) * PRECISION), roundi((pos.z + z0) * PRECISION))
@@ -680,11 +996,11 @@ func _conform_to_ground(verts: PackedVector3Array, norms: PackedVector3Array,
 		else:
 			point = Vector2(key) / PRECISION
 			var lip := 1.0
-			if ponds != null:
+			if near_pond:
 				var fraction := ponds.fraction_at(point.x, point.y)
 				var bank_contact := smoothstep(0.0, 0.35, ponds.blocks.bank_distance(point)) if fraction < 1.6 else 1.0
 				if fraction > 0.78 and fraction < 1.8:
-					var lattice := (point + Vector2.ONE * HALF_WORLD) / micro_spacing
+					var lattice := (point + Vector2.ONE * radius) / micro_spacing
 					var cell := Vector2i(lattice.floor())
 					var f := lattice - Vector2(cell)
 					# Interpolate the same corner offsets for grass tips attached
@@ -697,6 +1013,14 @@ func _conform_to_ground(verts: PackedVector3Array, norms: PackedVector3Array,
 					fraction = ponds.fraction_at(point.x, point.y)
 				lip = smoothstep(0.98, 1.27, fraction) * bank_contact
 				point = ponds.blocks.map_point(point)
+			# A stone slab replaces the turf lip on both sides of a shared
+			# vertex, including dirt micro-cells beside a fully paved tile.
+			# Otherwise their recessed edges leave an open vertical seam.
+			if has_stone and stone_sample(point).g > 0.0:
+				lip = 0.0
+			if point.length_squared() > rim.inner_radius * rim.inner_radius:
+				lip *= smoothstep(0.0, 0.65, rim.blocks.bank_distance(point))
+				point = rim.blocks.map_point(point)
 			var bed := float(height_fn.call(point.x, point.y))
 			var dx := float(height_fn.call(point.x - DELTA, point.y)) - float(height_fn.call(point.x + DELTA, point.y))
 			var dz := float(height_fn.call(point.x, point.y - DELTA)) - float(height_fn.call(point.x, point.y + DELTA))
@@ -778,7 +1102,7 @@ func _extend_edge_colors(img: Image, field: FastNoiseLite, detail: FastNoiseLite
 					distance[n] = d
 					queue.append(n)
 	var meadow := _grass_values.duplicate()
-	var step := WORLD_SIZE / grid_res
+	var step := diameter / grid_res
 	for idx in queue:
 		var x := idx % grid_res
 		@warning_ignore("integer_division")
@@ -798,8 +1122,8 @@ func _extend_edge_colors(img: Image, field: FastNoiseLite, detail: FastNoiseLite
 			local_tone = total / weight_sum
 		else:
 			# Dense soil patches may have no intact meadow in sampling range.
-			var wx := (x + 0.5) * step - HALF_WORLD
-			var wz := (z + 0.5) * step - HALF_WORLD
+			var wx := (x + 0.5) * step - radius
+			var wz := (z + 0.5) * step - radius
 			var vigour := _meadow_sample(wx + 137.9, wz - 83.7, field, detail)
 			local_tone = lerpf(dirt_threshold, 1.0, 0.18 + vigour * 0.40)
 		var strength := 1.0 - smoothstep(1.0, BAND, distance[idx])
@@ -895,7 +1219,12 @@ static func apply_turf_map_to_material(mat: ShaderMaterial, turf_map: TurfMap) -
 	if turf_map.get_turf_texture() != null:
 		mat.set_shader_parameter("tile_value_tex", turf_map.get_turf_texture())
 		mat.set_shader_parameter("sand_value_tex", turf_map._sand_values)
-	mat.set_shader_parameter("world_size", WORLD_SIZE)
+	mat.set_shader_parameter("stone_page_span", turf_map._page_span if turf_map._stone_texture != null else 0.0)
+	mat.set_shader_parameter("stone_index_cell", PAGE_INDEX_CELL)
+	if turf_map._stone_texture != null:
+		mat.set_shader_parameter("stone_pages", turf_map._stone_texture)
+		mat.set_shader_parameter("stone_index", turf_map._stone_lookup)
+	mat.set_shader_parameter("world_size", turf_map.diameter)
 	mat.set_shader_parameter("tile_size", turf_map.tile_size)
 	mat.set_shader_parameter("dirt_threshold", turf_map.dirt_threshold)
 	var sx := float(posmod(turf_map.world_seed * 17 + 13, 1000)) * 0.13

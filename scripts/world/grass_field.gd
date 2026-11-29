@@ -199,7 +199,8 @@ const TURF_SHARED_UNIFORMS: Array[StringName] = [
 		fade_band = v
 		apply_material_params()
 
-var _chunks: Array[Dictionary] = [] # { "node": MultiMeshInstance3D, "center": Vector2 }
+var _chunks: Dictionary[Vector2i, MultiMeshInstance3D] = {}
+var _visible_chunks: Dictionary[Vector2i, MultiMeshInstance3D] = {}
 var _card_mesh: ArrayMesh
 var _foliage_mat: ShaderMaterial
 var _bound_terrain_mat: ShaderMaterial = null
@@ -210,7 +211,12 @@ var variant_counts: Dictionary = {"grass": 0, "flower1": 0, "flower2": 0}
 static var _cached_atlas_tex: ImageTexture = null
 
 
+var _grid_divs := GRID_DIVS
+var _radius := HALF_WORLD
+
 func build_for_world(gen: BiomeWorldGenerator, is_world_a: bool, p_seed: int, tufts_per_chunk: int = 110) -> void:
+	_radius = gen.radius
+	_grid_divs = ceili(2.0 * _radius / CHUNK_SIZE)
 	_clear_chunks()
 	if config == null:
 		config = _load_or_create_config(is_world_a)
@@ -230,10 +236,10 @@ func build_for_world(gen: BiomeWorldGenerator, is_world_a: bool, p_seed: int, tu
 
 	var count_per_chunk := maxi(1, int(round(float(tufts_per_chunk) * density_multiplier)))
 
-	for cz in range(GRID_DIVS):
-		for cx in range(GRID_DIVS):
-			var x0 := -HALF_WORLD + float(cx) * CHUNK_SIZE
-			var z0 := -HALF_WORLD + float(cz) * CHUNK_SIZE
+	for cz in range(_grid_divs):
+		for cx in range(_grid_divs):
+			var x0 := -_radius + float(cx) * CHUNK_SIZE
+			var z0 := -_radius + float(cz) * CHUNK_SIZE
 			var transforms: Array[Transform3D] = []
 			var customs: Array[Color] = []
 
@@ -246,11 +252,13 @@ func build_for_world(gen: BiomeWorldGenerator, is_world_a: bool, p_seed: int, tu
 					continue
 				if absf(gx) < 1.8 and gz >= 2.5 and gz <= 5.2:
 					continue
-				if Vector2(gx, gz).length() > HALF_WORLD - 0.45:
+				if not gen.turf_map.rim.contains(Vector2(gx, gz)):
 					continue
 				if gen.is_under_ruin_or_chest(Vector2(gx, gz)):
 					continue
-				if gen.get_turf_at(Vector3(gx, 0.0, gz)) != TurfMap.TurfType.GRASS:
+				var cover := gen.get_turf_at(Vector3(gx, 0.0, gz))
+				var grassy_joint := cover == TurfMap.TurfType.STONE and gen.turf_map.stone_sample(Vector2(gx, gz)).b > 0.65
+				if cover != TurfMap.TurfType.GRASS and not grassy_joint:
 					continue
 
 				var biome := gen.sample_biome(gx, gz)
@@ -266,7 +274,7 @@ func build_for_world(gen: BiomeWorldGenerator, is_world_a: bool, p_seed: int, tu
 				if absf(hx - h) > 0.35 or absf(hz - h) > 0.35:
 					continue
 
-				var variant := _pick_variant(gx, gz, biome, seed_off, rng)
+				var variant := VARIANT_GRASS if grassy_joint else _pick_variant(gx, gz, biome, seed_off, rng)
 				match variant:
 					VARIANT_GRASS:
 						variant_counts["grass"] += 1
@@ -276,7 +284,7 @@ func build_for_world(gen: BiomeWorldGenerator, is_world_a: bool, p_seed: int, tu
 						variant_counts["flower2"] += 1
 
 				var yaw := rng.randf_range(0.0, TAU)
-				var s_base := rng.randf_range(scale_min, scale_max)
+				var s_base := rng.randf_range(scale_min, scale_max) * (0.66 if grassy_joint else 1.0)
 				# Flowers sit slightly taller & fuller than plain grass clumps
 				var s_xz := s_base * (1.04 if variant != VARIANT_GRASS else rng.randf_range(0.92, 1.08))
 				var s_y := s_base * (rng.randf_range(0.98, 1.14) if variant != VARIANT_GRASS else rng.randf_range(0.84, 1.06))
@@ -308,10 +316,7 @@ func build_for_world(gen: BiomeWorldGenerator, is_world_a: bool, p_seed: int, tu
 			mmi.visible = false
 			add_child(mmi)
 
-			_chunks.append({
-				"node": mmi,
-				"center": Vector2(x0 + CHUNK_SIZE * 0.5, z0 + CHUNK_SIZE * 0.5),
-			})
+			_chunks[Vector2i(cx, cz)] = mmi
 			total_instances += transforms.size()
 
 	update_visibility(Vector3.ZERO)
@@ -354,12 +359,24 @@ func update_visibility(player_pos: Vector3) -> void:
 	_last_cull_pos = p2
 	var max_dist := visible_radius + CHUNK_HALF_DIAG
 	var max_dist_sq := max_dist * max_dist
-	for entry in _chunks:
-		var mmi := entry["node"] as MultiMeshInstance3D
-		if mmi == null or not is_instance_valid(mmi):
-			continue
-		var c: Vector2 = entry["center"]
-		mmi.visible = p2.distance_squared_to(c) <= max_dist_sq
+	var grid_pos := (p2 + Vector2.ONE * _radius) / CHUNK_SIZE
+	var extent := Vector2.ONE * (max_dist / CHUNK_SIZE)
+	var lo := Vector2i((grid_pos - extent).floor()).max(Vector2i.ZERO)
+	var hi := Vector2i((grid_pos + extent).floor()).min(Vector2i.ONE * (_grid_divs - 1))
+	var nearby: Dictionary[Vector2i, MultiMeshInstance3D] = {}
+	for z in range(lo.y, hi.y + 1):
+		for x in range(lo.x, hi.x + 1):
+			var key := Vector2i(x, z)
+			var mmi := _chunks.get(key) as MultiMeshInstance3D
+			var center := (Vector2(key) + Vector2.ONE * 0.5) * CHUNK_SIZE - Vector2.ONE * _radius
+			if is_instance_valid(mmi) and p2.distance_squared_to(center) <= max_dist_sq:
+				nearby[key] = mmi
+				mmi.visible = true
+	for key in _visible_chunks:
+		var mmi := _visible_chunks[key]
+		if not nearby.has(key) and is_instance_valid(mmi):
+			mmi.visible = false
+	_visible_chunks = nearby
 
 
 func update_culling(player_pos: Vector3) -> void:
@@ -367,12 +384,7 @@ func update_culling(player_pos: Vector3) -> void:
 
 
 func get_visible_chunk_count() -> int:
-	var cnt := 0
-	for entry in _chunks:
-		var mmi := entry["node"] as MultiMeshInstance3D
-		if mmi != null and mmi.visible:
-			cnt += 1
-	return cnt
+	return _visible_chunks.size()
 
 
 func get_total_chunk_count() -> int:
@@ -506,11 +518,11 @@ func _resolve_player_pos() -> Vector3:
 
 
 func _clear_chunks() -> void:
-	for entry in _chunks:
-		var mmi := entry["node"] as MultiMeshInstance3D
-		if mmi != null and is_instance_valid(mmi):
+	for mmi in _chunks.values():
+		if is_instance_valid(mmi):
 			mmi.queue_free()
 	_chunks.clear()
+	_visible_chunks.clear()
 	total_instances = 0
 	variant_counts = {"grass": 0, "flower1": 0, "flower2": 0}
 

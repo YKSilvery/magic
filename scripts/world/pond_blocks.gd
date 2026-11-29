@@ -6,7 +6,7 @@ const NEIGHBORS := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
 const CORNERS := [Vector2i.ZERO, Vector2i.RIGHT, Vector2i.ONE, Vector2i.DOWN]
 
 var spacing := 1.0
-var half_size := 96.0
+var half_size := WorldDefinition.WORLD_RADIUS
 var levels := {}
 var by_pond: Array = []
 var _corners := {}
@@ -42,11 +42,7 @@ func generate(basins: Array, radius: float, grid_count: int, seed_value: int) ->
 				var depth := 1 if shelf > 0.73 else (2 if shelf > 0.41 else 3)
 				levels[key] = depth
 				cells.append(key)
-				for delta: Vector2i in CORNERS:
-					var node := key + delta
-					if not _corners.has(node):
-						var offset := Vector2(rng.randf_range(-0.19, 0.19), rng.randf_range(-0.19, 0.19))
-						_corners[node] = (Vector2(node) + offset) * spacing - Vector2.ONE * half_size
+				_seed_corners(key, rng)
 		by_pond.append(cells)
 	# One exposed face is exactly one level. Thin fingers of water receive a
 	# first shelf even where the centre samples on opposite sides jump a tier.
@@ -54,6 +50,32 @@ func generate(basins: Array, radius: float, grid_count: int, seed_value: int) ->
 		for cell: Vector2i in levels:
 			for dir: Vector2i in NEIGHBORS:
 				levels[cell] = mini(int(levels[cell]), int(levels.get(cell + dir, 0)) + 1)
+	_build_contours()
+
+# Dry excavations and raised foundations use the same shared corners,
+# triangulation and inverse lookup as the stepped water basins.
+func generate_dry_columns(columns: Dictionary, radius: float, grid_count: int, seed_value: int) -> void:
+	spacing = 2.0 * radius / grid_count
+	half_size = radius
+	levels = columns.duplicate()
+	by_pond.clear()
+	_corners.clear()
+	_quads.clear()
+	_pieces.clear()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	for key: Vector2i in levels:
+		_seed_corners(key, rng)
+	_build_contours()
+
+func _seed_corners(cell: Vector2i, rng: RandomNumberGenerator) -> void:
+	for offset: Vector2i in CORNERS:
+		var k := cell + offset
+		if not _corners.has(k):
+			var jitter := Vector2(rng.randf_range(-0.19, 0.19), rng.randf_range(-0.19, 0.19))
+			_corners[k] = (Vector2(k) + jitter) * spacing - Vector2.ONE * half_size
+
+func _build_contours() -> void:
 	# Keep an undeformed border around each patch for inverse point lookup.
 	for key: Vector2i in levels:
 		for dz in range(-1, 2):
@@ -68,8 +90,8 @@ func generate(basins: Array, radius: float, grid_count: int, seed_value: int) ->
 	# orthogonal stair - teeth without introducing ramps in the vertical dimension.
 	var adjusted := {}
 	for k: Vector2i in _corners:
-		var around := [int(levels.get(k - Vector2i.ONE, 0)), int(levels.get(k - Vector2i.DOWN, 0)),
-				int(levels.get(k, 0)), int(levels.get(k - Vector2i.RIGHT, 0))]
+		var around := [absi(int(levels.get(k - Vector2i.ONE, 0))), absi(int(levels.get(k - Vector2i.DOWN, 0))),
+				absi(int(levels.get(k, 0))), absi(int(levels.get(k - Vector2i.RIGHT, 0)))]
 		for tier in range(1, 4):
 			var neighbors := PackedVector2Array()
 			for side in range(4):

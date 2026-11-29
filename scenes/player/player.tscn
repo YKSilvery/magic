@@ -6,18 +6,15 @@
 [ext_resource type="Shader" path="res://shaders/navigation_glow.gdshader" id="4_navigation"]
 
 [sub_resource type="SphereShape3D" id="SphereShape3D_dovo2"]
+resource_local_to_scene = true
 radius = 0.42
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_slime_toon"]
 render_priority = 0
 shader = ExtResource("2_slime")
-shader_parameter/base_color = Color(0.28, 0.88, 0.62, 1)
-shader_parameter/shadow_tint = Color(0.14, 0.5, 0.58, 1)
 shader_parameter/shadow_hue_shift = 0.58
 shader_parameter/terminator = 0.08
 shader_parameter/softness = 0.032
-shader_parameter/top_gradient_tint = Color(0.58, 1, 0.74, 1)
-shader_parameter/bottom_gradient_tint = Color(0.16, 0.68, 0.52, 1)
 shader_parameter/ground_bounce_color = Color(0.56, 0.86, 0.34, 1)
 shader_parameter/ground_bounce_strength = 0.36
 shader_parameter/sky_tint = Color(0.76, 0.96, 1, 1)
@@ -97,7 +94,7 @@ mesh = SubResource("PlaneMesh_path_dot")
 
 [node name="Player" type="CharacterBody3D" unique_id=1406212563]
 collision_layer = 4
-collision_mask = 11
+collision_mask = 3
 floor_max_angle = 0.80285144
 floor_snap_length = 0.25
 script = ExtResource("1_8afob")

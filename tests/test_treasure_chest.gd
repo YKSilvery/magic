@@ -30,9 +30,14 @@ func click(chest: Node3D, height := 0.39) -> void:
 	event.position = rect.position + rel * rect.size
 	game._unhandled_input(event)
 
+func loot_pipeline_count() -> int:
+	return int(Performance.get_monitor(Performance.PIPELINE_COMPILATIONS_SURFACE)
+			+ Performance.get_monitor(Performance.PIPELINE_COMPILATIONS_DRAW))
+
 func run() -> void:
 	game = preload("res://scenes/main.tscn").instantiate()
 	root.add_child(game)
+	game.audio_synth.set_muted(true)
 	game._start_new_run(false, 779340)
 	while game.is_generating_world:
 		await process_frame
@@ -57,16 +62,22 @@ func run() -> void:
 	click(chest)
 	check(not chest.is_open and game.player.state == PlayerController.MoveState.MOVING and game.player._pending_interact_target == chest, "closed chest schedules real click navigation")
 	var waited := 0
+	var pipelines_before_open := 0
 	while not chest.is_open and waited < 400:
+		pipelines_before_open = loot_pipeline_count()
 		await physics_frame
 		waited += 1
 	check(chest.is_open and open_count == 1 and game.player.global_position.distance_to(chest.global_position) < 1.85, "arrival opens exactly once")
+	var reward_count := game.world_controller.get_world_items_parent().get_child_count() - before_loot
+	check(reward_count in [2, 3] and is_equal_approx(before_mass, game.inventory.get_total_mass()), "Chest releases physical rewards into the world")
 	var previous_angle := 0.0
 	var previous_direction := 0
 	var extrema: Array[float] = []
 	var repeat_rejected := true
 	for i in 85:
 		await physics_frame
+		if i == 4 and DisplayServer.get_name() != "headless" and RenderingServer.get_current_rendering_method() == "forward_plus":
+			check(loot_pipeline_count() == pipelines_before_open, "first chest uses prewarmed surface and draw pipelines")
 		var angle := -lid.rotation_degrees.x
 		if i in [5, 12, 22, 45]:
 			click(chest, 0.31)
@@ -82,7 +93,7 @@ func run() -> void:
 	click(chest, 0.31)
 	await tick(12)
 	check(open_count == 1 and is_equal_approx(lid.rotation_degrees.x, -108.0), "open chest remains open on later click")
-	check(is_equal_approx(before_mass, game.inventory.get_total_mass()) and before_loot == game.world_controller.get_world_items_parent().get_child_count(), "no inventory, pickups or reward spawned")
+	check(game.world_controller.get_world_items_parent().get_child_count() <= before_loot + reward_count, "Subsequent interactions never duplicate chest rewards")
 	game.queue_free()
 	await process_frame
 	quit(1 if failed else 0)

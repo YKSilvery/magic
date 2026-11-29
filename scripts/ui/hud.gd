@@ -415,7 +415,7 @@ func _build_ui() -> void:
 
 	_hotbar_potion_btn = Button.new()
 	_hotbar_potion_btn.name = "PotionButton"
-	_hotbar_potion_btn.text = "[2] 轻跃苔 ×0 (15s微效)"
+	_hotbar_potion_btn.text = "[2] 轻跃苔 ×0 (敏捷)"
 	_hotbar_potion_btn.custom_minimum_size = Vector2(230, 40)
 	_hotbar_potion_btn.pressed.connect(_on_potion_btn)
 	hotbar.add_child(_hotbar_potion_btn)

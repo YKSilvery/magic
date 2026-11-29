@@ -5,10 +5,13 @@ extends Node3D
 # Main Prototype Orchestrator (binds to editable scenes/main.tscn hierarchy)
 # ==============================================================================
 
+const PortalRuin := preload("res://scripts/world/portal_ruin.gd")
+const Fixture := preload("res://scripts/world/world_fixture.gd")
 const TreasureChest = preload("res://scripts/world/treasure_chest.gd")
 const SUBPIXEL_COMP_SHADER_PATH := "res://shaders/pixel_subpixel_compensate.gdshader"
 const HoverOutlineControllerScript := preload("res://scripts/visual/hover_outline_controller.gd")
 const LootBeaconControllerScript := preload("res://scripts/visual/loot_beacon_controller.gd")
+const ResearchPanel := preload("res://scripts/ui/research_panel.gd")
 const ExplorationMap := preload("res://scripts/ui/exploration_map.gd")
 const OUTLINE_LAYER_BIT: int = 1 << 19
 
@@ -45,6 +48,9 @@ var sun_light: DirectionalLight3D
 var world_env: WorldEnvironment
 
 var persistent_base: PersistentBase
+var _pending_placement: ItemInstance
+var _pointer_position := Vector2.INF
+@onready var vial_aim := preload("res://scripts/interaction/vial_aim.gd").new()
 var player: PlayerController
 var persistent_cargo: Node3D
 var world_container: Node3D
@@ -62,6 +68,7 @@ var interaction_controller: InteractionController
 var audio_synth: AudioSynth
 var recipe_unlock_manager: RecipeUnlockManager
 
+var menu_shade: ColorRect
 var ui_layer: CanvasLayer
 var exploration_map: ExplorationMap
 var hud: GameHUD
@@ -70,19 +77,28 @@ var hover_tooltip: HoverTooltip
 var inventory_ui: InventoryUI
 var brewing_ui: BrewingMinigame
 var crafting_ui: CraftingMinigame
+var research_ui: ResearchPanel
 var core_ui: CoreUI
 var esc_menu: EscMenu
 var debug_menu: DebugMenu
 var loading_screen: WorldLoadingScreen
+var _developer_console: CanvasLayer
 
 var is_generating_world: bool = false
 var _shaders_prewarmed: bool = false
+var _hurt_pulse := 0.0
 
 func _ready() -> void:
+	add_to_group("portal_travel")
 	ItemDatabase.ensure_init()
 	_bind_scene_nodes()
+	add_child(vial_aim)
 	_wire_systems()
 	_connect_signals()
+	if OS.is_debug_build():
+		_developer_console = load("res://scripts/ui/developer_console.gd").new()
+		_developer_console.set("game", self)
+		add_child(_developer_console)
 	call_deferred("_start_new_run", false)
 
 func _bind_scene_nodes() -> void:
@@ -133,6 +149,7 @@ func _bind_scene_nodes() -> void:
 	world_viewport.add_child(loot_beacon_controller)
 
 	ui_layer = get_node("UILayer") as CanvasLayer
+	menu_shade = ui_layer.get_node("MenuShade") as ColorRect
 	exploration_map = ExplorationMap.new()
 	exploration_map.name = "ExplorationMap"
 	ui_layer.add_child(exploration_map)
@@ -156,6 +173,8 @@ func _bind_scene_nodes() -> void:
 		crafting_ui = CraftingMinigame.new()
 		crafting_ui.name = "CraftingMinigame"
 		ui_layer.add_child(crafting_ui)
+	research_ui = ResearchPanel.new()
+	ui_layer.add_child(research_ui)
 	core_ui = ui_layer.get_node("ModalCenter/CoreUI") as CoreUI
 	esc_menu = ui_layer.get_node_or_null("ModalCenter/EscMenu") as EscMenu
 	if esc_menu == null:
@@ -186,6 +205,7 @@ func _wire_systems() -> void:
 	player.setup(slime_stats, inventory, camera_rig)
 	camera_rig.setup(player, persistent_base, cargo_tracker)
 	camera_rig.bind_display(world_viewport, world_display_material)
+	camera_rig.bind_sun_light(get_node_or_null("SunLight") as DirectionalLight3D)
 	camera_rig.bind_outline_mask(outline_mask_viewport, outline_mask_camera)
 	if art_style_controller != null:
 		camera_rig.set_pitch_deg(art_style_controller.camera_pitch_deg)
@@ -201,19 +221,25 @@ func _wire_systems() -> void:
 	debug_menu.setup(slime_stats, inventory, persistent_base, cargo_tracker, clock, collapse_controller, world_controller)
 
 func _connect_signals() -> void:
+	exploration_map.portal_selected.connect(_on_portal_selected)
+	world_controller.world_loaded.connect(func(world: WorldDefinition): RecipeUnlockManager.enter_layer(world.layer))
 	inventory.items_auto_ejected.connect(_on_items_auto_ejected)
 	if recipe_unlock_manager != null:
 		recipe_unlock_manager.recipe_unlocked.connect(func(recipe_id: String, _kind: String):
 			var rec := ItemDatabase.get_recipe(recipe_id)
 			var rname := String(rec.get("name", recipe_id)) if not rec.is_empty() else recipe_id
-			hud.show_toast("探索解锁新配方：%s！" % rname, 4.0)
+			hud.show_toast("已学会配方：%s！" % rname, 4.0)
 		)
 	inventory.item_destroyed_by_durability.connect(func(iid: String, cnt: int):
 		var def := ItemDatabase.get_item(iid)
 		var nm := def.display_name if def != null else iid
 		hud.show_toast("体内 %s ×%d 因耐久归零损毁！" % [nm, cnt])
 	)
+	slime_stats.mass_changed.connect(_on_feedback_mass_changed)
 	slime_stats.direct_damage_taken.connect(func(amt: float, src: String):
+		research_ui.close_panel()
+		var hit_strength := clampf(0.32 + 2.4 * amt / GameConfig.SLIME_INITIAL_MASS, 0.0, 0.85)
+		_hurt_pulse += (1.0 - _hurt_pulse) * hit_strength
 		audio_synth.play("hurt")
 		hud.show_toast("受到伤害 -%.1f kg（来源：%s）" % [amt, src])
 	)
@@ -226,12 +252,28 @@ func _connect_signals() -> void:
 	player.jumped.connect(func(_q): audio_synth.play("jump"))
 	player.landed.connect(func(_fd): audio_synth.play("land"))
 
+	interaction_controller.portal_repair_offered.connect(func(gate: PortalRuin):
+		if _can_offer_portal_repair(gate):
+			hover_tooltip.show_repair_offer(gate, inventory, get_viewport().get_mouse_position())
+	)
+	hover_tooltip.repair_requested.connect(func(gate: PortalRuin):
+		if _can_offer_portal_repair(gate):
+			var message := gate.repair(player, inventory)
+			if not message.is_empty():
+				hud.show_toast(message)
+		hover_tooltip.hide_tooltip()
+	)
 	interaction_controller.status_message.connect(func(msg: String): hud.show_toast(msg))
 	interaction_controller.harvest_attack_performed.connect(_on_harvest_attack_performed)
 	interaction_controller.prop_attack_performed.connect(_on_prop_attack_performed)
 	interaction_controller.fallen_tree_spawned.connect(_on_fallen_tree_spawned)
 	interaction_controller.fallen_log_attack_performed.connect(_on_fallen_log_attack_performed)
 	interaction_controller.open_crafting_requested.connect(_open_crafting_panel)
+	interaction_controller.open_research_requested.connect(func(altar: Node3D):
+		_close_all_modals()
+		player.stop_movement()
+		research_ui.open_for(altar, inventory, player)
+	)
 	interaction_controller.open_core_requested.connect(func():
 		_close_all_modals()
 		core_ui.open_panel()
@@ -264,6 +306,7 @@ func _connect_signals() -> void:
 
 	inventory_ui.drop_requested.connect(_on_inventory_drop_requested)
 	inventory_ui.main_hand_drop_requested.connect(_on_main_hand_drop_requested)
+	main_hand_hud.action_requested.connect(_on_hand_action)
 	inventory_ui.use_requested.connect(_on_inventory_use_requested)
 	inventory_ui.mortar_requested.connect(_on_inventory_mortar_requested)
 	inventory_ui.empty_container_requested.connect(_on_inventory_empty_container)
@@ -309,6 +352,7 @@ func _start_new_run_async(custom_seed: int = 0) -> void:
 	player.stop_movement()
 	for c in persistent_cargo.get_children():
 		c.queue_free()
+	_hurt_pulse = 0.0
 	slime_stats.reset()
 	inventory.reset()
 	RecipeUnlockManager.reset_defaults()
@@ -354,7 +398,7 @@ func _prewarm_runtime_shaders_async() -> void:
 	if DisplayServer.get_name() == "headless" or world_container == null:
 		return
 	if loading_screen != null:
-		loading_screen.update_progress(0.96, "预热砍树截面与特效着色器...")
+		loading_screen.update_progress(0.96, "正在准备采集与宝箱特效…")
 
 	var rig := Node3D.new()
 	rig.name = "ShaderPrewarmRig"
@@ -432,25 +476,44 @@ func _prewarm_runtime_shaders_async() -> void:
 			rig.add_child(omi)
 		outline_mask_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
-	# Render 2 frames while still covered by WorldLoadingScreen so GPU compiles pipelines now
-	await get_tree().process_frame
-	await get_tree().process_frame
+	TreasureChest.prewarm_loot_visuals(rig)
+	# Wait for submitted draws, including the particle multimesh.
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
 	if is_instance_valid(rig):
 		rig.queue_free()
 
+func _on_feedback_mass_changed(new_mass: float, _old_mass: float) -> void:
+	var ratio := clampf(new_mass / GameConfig.SLIME_INITIAL_MASS, 0.0, 1.0)
+	world_display_material.set_shader_parameter("low_health", 1.0 - smoothstep(0.0, 0.70, ratio))
+
 func _process(delta: float) -> void:
+	var ambient_hurt := 0.15 if slime_stats.in_collapse_zone and not slime_stats.is_dead else 0.0
+	world_display_material.set_shader_parameter("hurt_pulse", maxf(_hurt_pulse, ambient_hurt))
+	_hurt_pulse = move_toward(_hurt_pulse, 0.0, delta * 1.5)
 	if clock != null and clock.is_running:
-		slime_stats.tick(delta * clock.time_scale)
+		var dt := delta * clock.time_scale
+		slime_stats.tick(dt)
+		get_tree().call_group("growing_resources", "advance_growth", dt)
+		get_tree().call_group("enemies", "tick_status_effects", dt)
+		inventory.advance_states(dt)
+		brewing_ui.advance_states(dt)
+		if get_tree().has_group("timed_item_states"):
+			get_tree().call_group("timed_item_states", "advance_states", dt)
 
 	if player != null and is_instance_valid(player):
 		RenderingServer.global_shader_parameter_set("player_world_pos", player.global_position)
 
+	if _pending_placement != null and (slime_stats.is_dead or warp_controller.is_warping or _has_any_panel_open() or not inventory.owns_instance(_pending_placement)):
+		_pending_placement = null
 	var blocking_modal := _has_blocking_modal()
 	player.input_locked_by_ui = blocking_modal
+	menu_shade.visible = research_ui.visible or inventory_ui.visible or brewing_ui.visible or crafting_ui.visible or esc_menu.visible
+	var show_gameplay_hud := not blocking_modal and not inventory_ui.visible
 	if main_hand_hud != null:
-		main_hand_hud.visible = not blocking_modal
+		main_hand_hud.visible = show_gameplay_hud
 	if hud != null:
-		hud.set_gameplay_hud_visible(not blocking_modal)
+		hud.set_gameplay_hud_visible(show_gameplay_hud)
 
 	_update_collapse_camera_shake()
 	_update_selected_outline()
@@ -464,7 +527,10 @@ func _process(delta: float) -> void:
 		if player.state == PlayerController.MoveState.CHARGING:
 			var aim_pt := camera_rig.raycast_horizontal_plane(vp_pos, player.global_position.y)
 			player.update_charge_aim(aim_pt)
-		if not _is_pointer_over_ui() and not _has_blocking_modal():
+		var gate := hover_tooltip.repair_target
+		if is_instance_valid(gate) and _can_offer_portal_repair(gate) and hover_tooltip.get_global_rect().grow(16.0).has_point(mouse_win):
+			hover_tooltip.show_repair_offer(gate, inventory, mouse_win)
+		elif not _is_pointer_over_ui() and not _has_blocking_modal():
 			_update_hover_tooltip(vp_pos, mouse_win)
 		else:
 			hover_tooltip.hide_tooltip()
@@ -475,8 +541,67 @@ func _process(delta: float) -> void:
 
 	_update_outline_mask_pass()
 
+func _can_aim_vial() -> bool:
+	return not slime_stats.is_dead and not warp_controller.is_warping and not _has_any_panel_open()
+
+func _vial_cursor() -> Vector2:
+	var pos := _pointer_position if _pointer_position.is_finite() else get_viewport().get_mouse_position()
+	return _window_to_subviewport_pos(pos)
+
+func _vial_target(vp: Vector2) -> Vector3:
+	var hit := camera_rig.raycast_from_viewport_pos(vp, 1 | 2)
+	if hit.is_empty():
+		return camera_rig.raycast_horizontal_plane(vp, player.global_position.y)
+	var point: Vector3 = hit.position
+	if point.y < WorldController.WATER_LEVEL and player.global_position.y >= WorldController.WATER_LEVEL - 0.4:
+		var surface := camera_rig.raycast_horizontal_plane(vp, WorldController.WATER_LEVEL)
+		if world_controller.get_water_depth_at(surface) > 0.0:
+			return surface
+	return point
+
+func _physics_process(delta: float) -> void:
+	if vial_aim.held == null:
+		return
+	if not _can_aim_vial() or inventory.get_main_hand_item() != vial_aim.held:
+		vial_aim.cancel()
+		return
+	var cursor := _vial_cursor()
+	if cursor.x < 0:
+		vial_aim.hide()
+		return
+	vial_aim.refresh(delta, player, _vial_target(cursor), world_controller)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and is_instance_valid(vial_aim):
+		vial_aim.cancel()
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouse:
+		_pointer_position = event.position
+	if vial_aim.held != null and event is InputEventKey and event.keycode == KEY_T and not event.pressed:
+		var cursor := _vial_cursor()
+		if _can_aim_vial() and cursor.x >= 0.0:
+			if vial_aim.release(inventory, player, _vial_target(cursor), world_controller):
+				audio_synth.play("drop")
+		else:
+			vial_aim.cancel()
+		get_viewport().set_input_as_handled()
+
 func _unhandled_input(event: InputEvent) -> void:
+	if _pending_placement != null and event.is_pressed():
+		if (event is InputEventKey and event.keycode == KEY_ESCAPE) or (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT):
+			_pending_placement = null
+			get_viewport().set_input_as_handled()
+			return
+	if _developer_console != null and _developer_console.visible:
+		get_viewport().set_input_as_handled()
+		return
 	if is_generating_world:
+		return
+	if research_ui.visible:
+		if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+			research_ui.close_panel()
+			get_viewport().set_input_as_handled()
 		return
 	if exploration_map.visible:
 		if event is InputEventKey and event.pressed and not event.echo:
@@ -513,6 +638,16 @@ func _unhandled_input(event: InputEvent) -> void:
 					if not slime_stats.is_dead:
 						_open_portable_mortar()
 					return
+				KEY_T:
+					if _can_aim_vial():
+						vial_aim.begin(inventory.get_main_hand_item())
+					return
+				KEY_R:
+					if not _has_any_panel_open() and not slime_stats.is_dead and not warp_controller.is_warping:
+						var vp := _window_to_subviewport_pos(get_viewport().get_mouse_position())
+						if vp.x >= 0.0:
+							_throw_main_hand_at(camera_rig.raycast_horizontal_plane(vp, player.global_position.y))
+					return
 				KEY_1:
 					_on_quick_use_item("mat_gel")
 					return
@@ -520,7 +655,9 @@ func _unhandled_input(event: InputEvent) -> void:
 					_on_quick_use_item("mat_moss")
 					return
 				KEY_ESCAPE:
-					if player.state == PlayerController.MoveState.CHARGING:
+					if vial_aim.held != null:
+						vial_aim.cancel()
+					elif player.state == PlayerController.MoveState.CHARGING:
 						player.cancel_charge()
 					elif esc_menu != null and esc_menu.visible:
 						esc_menu.close_panel()
@@ -749,18 +886,16 @@ func toggle_pixel_snap(show_toast: bool = true) -> void:
 	set_pixel_snap_enabled(next_state, show_toast)
 
 func _handle_world_left_click(vp_pos: Vector2) -> void:
+	if _pending_placement != null:
+		var hit := camera_rig.raycast_from_viewport_pos(vp_pos, 1 | 2 | 4 | 8 | 16, false)
+		_try_place_item(hit)
+		return
 	# 1. Check Interactables (Layer 5: PhysicalItems, ResourceNodes, Devices — bodies only so HazardZone Area doesn't block movement!)
-	var hit_i := camera_rig.raycast_from_viewport_pos(vp_pos, (1 << 4), false)
+	var hit_i := camera_rig.raycast_interactable(vp_pos)
 	if not hit_i.is_empty():
 		var col = hit_i["collider"]
-		if col is HarvestableProp and (col as HarvestableProp).is_collapsed_disabled:
-			hud.show_toast("该物体已被空间褪色覆盖，无法交互")
-			return
-		if col is FallenTreeLog and (col as FallenTreeLog).is_collapsed_disabled:
-			hud.show_toast("该树干已被空间褪色覆盖，无法劈砍")
-			return
-		if col is ResourceNode and (col as ResourceNode).is_collapsed_disabled:
-			hud.show_toast("该资源已被空间褪色覆盖，无法采集")
+		if Fixture.disabled(col):
+			hud.show_toast("该物体已褪色，无法交互")
 			return
 		if col is Node3D:
 			player.command_interact_with(col as Node3D)
@@ -770,7 +905,7 @@ func _handle_world_left_click(vp_pos: Vector2) -> void:
 	# 2. Check Walkable Ground / Ship Floor (Layer 1)
 	var hit_g := camera_rig.raycast_from_viewport_pos(vp_pos, (1 << 0), false)
 	if not hit_g.is_empty():
-		if interaction_controller.active_kind == "harvest":
+		if interaction_controller.active_kind in ["harvest", "contact"]:
 			interaction_controller.clear_active()
 		var pt: Vector3 = hit_g["position"]
 		if pt.y < WorldController.WATER_LEVEL and player.can_float_in_water():
@@ -794,17 +929,17 @@ func _is_outlineable_selected_target(node: Variant) -> bool:
 	var n3 := node as Node3D
 	if not n3.is_inside_tree() or not n3.visible or n3.is_queued_for_deletion():
 		return false
+	if Fixture.disabled(n3):
+		return false
 	if n3 is PhysicalItem and (n3 as PhysicalItem).is_claimed:
 		return false
 	if n3 is ResourceNode and not (n3 as ResourceNode).is_harvestable():
 		return false
 	if n3 is HarvestableProp:
 		var hp := n3 as HarvestableProp
-		if hp.is_collapsed_disabled:
-			return false
 		if hp.is_depleted and hp.prop_kind != "stump":
 			return false
-	if n3 is FallenTreeLog and ((n3 as FallenTreeLog).is_depleted or (n3 as FallenTreeLog).is_falling or (n3 as FallenTreeLog).is_collapsed_disabled):
+	if n3 is FallenTreeLog and ((n3 as FallenTreeLog).is_depleted or (n3 as FallenTreeLog).is_falling):
 		return false
 	return true
 
@@ -818,7 +953,7 @@ func _update_selected_outline() -> void:
 		sel = interaction_controller.active_target
 	hover_outline_controller.call("set_selected_target", sel)
 
-# Only shows tooltip for the single front-most object under the cursor; Shift toggles detailed info.
+# Shift expands the inspection text for the current target.
 func _update_hover_tooltip(vp_pos: Vector2, screen_pos: Vector2) -> void:
 	var hit := camera_rig.raycast_hover_frontmost(vp_pos)
 	if hit.is_empty():
@@ -833,38 +968,11 @@ func _update_hover_tooltip(vp_pos: Vector2, screen_pos: Vector2) -> void:
 	if col is PhysicalItem:
 		var pi := col as PhysicalItem
 		outline_target = pi
-		var cargo_st := ""
-		if detailed and cargo_tracker != null:
-			var box := pi.get_world_aabb()
-			if cargo_tracker.is_aabb_fully_inside(box):
-				cargo_st = "舱内（跃迁保留，计入载荷）"
-			elif cargo_tracker.is_aabb_overlapping_boundary(box):
-				cargo_st = "跨边界（不计入，跃迁丢弃）"
-			else:
-				cargo_st = "舱外（跃迁丢弃）"
-		info = pi.get_hover_info(detailed, cargo_st)
-	elif col is ResourceNode:
-		var rn := col as ResourceNode
-		if not rn.is_collapsed_disabled:
-			outline_target = rn
-		info = rn.get_hover_info(detailed)
-	elif col is HarvestableProp:
-		var hp := col as HarvestableProp
-		if not hp.is_collapsed_disabled:
-			outline_target = hp
-		info = hp.get_hover_info(detailed)
-	elif col is FallenTreeLog:
-		var fl := col as FallenTreeLog
-		if not fl.is_collapsed_disabled:
-			outline_target = fl
-		info = fl.get_hover_info(detailed)
-	elif col is TreasureChest:
-		outline_target = col
+		info = pi.get_hover_info(detailed)
+	elif col.has_method("get_hover_info"):
 		info = col.get_hover_info(detailed)
-	elif col is HazardZone:
-		info = (col as HazardZone).get_hover_info(detailed)
-	elif col is PlayerController:
-		info = (col as PlayerController).get_hover_info(detailed)
+		if col is CollisionObject3D and col.get_collision_layer_value(5) and not col is HazardZone:
+			outline_target = col
 	elif col is Node and col.has_meta("interact_type"):
 		if col is Node3D:
 			outline_target = col as Node3D
@@ -872,28 +980,41 @@ func _update_hover_tooltip(vp_pos: Vector2, screen_pos: Vector2) -> void:
 		var payload := cargo_tracker.compute_payload(slime_stats, inventory, persistent_base.core_fuel_units) if detailed else {}
 		info = persistent_base.get_device_hover_info(t, detailed, payload)
 
+	if Fixture.disabled(col) and not info.is_empty():
+		info["body"] = "已被空间褪色覆盖，无法使用。"
+		outline_target = null
 	if hover_outline_controller != null:
 		if outline_target != null and not info.is_empty():
 			hover_outline_controller.call("set_hovered_target", outline_target)
 		else:
 			hover_outline_controller.call("clear_hovered")
 
-	if info.is_empty():
+	if col is PortalRuin and _can_offer_portal_repair(col):
+		hover_tooltip.show_repair_offer(col, inventory, screen_pos)
+	elif info.is_empty():
 		hover_tooltip.hide_tooltip()
 	else:
 		hover_tooltip.show_info(info, detailed, screen_pos)
+
+func _can_offer_portal_repair(gate: PortalRuin) -> bool:
+	return is_instance_valid(gate) and gate.is_in_repair_reach(player) and not slime_stats.is_dead and not warp_controller.is_warping and not _has_any_panel_open()
 
 func _is_pointer_over_ui() -> bool:
 	var hovered := get_viewport().gui_get_hovered_control()
 	return hovered != null
 
 func _has_blocking_modal() -> bool:
-	return is_generating_world or (exploration_map != null and exploration_map.visible) or brewing_ui.visible or (crafting_ui != null and crafting_ui.visible) or core_ui.visible or (esc_menu != null and esc_menu.visible)
+	if _developer_console != null and _developer_console.visible:
+		return true
+	return is_generating_world or research_ui.visible or (exploration_map != null and exploration_map.visible) or brewing_ui.visible or (crafting_ui != null and crafting_ui.visible) or core_ui.visible or (esc_menu != null and esc_menu.visible)
 
 func _has_any_panel_open() -> bool:
 	return _has_blocking_modal() or inventory_ui.visible or debug_menu.visible
 
 func _close_all_modals() -> void:
+	if _developer_console != null and _developer_console.visible:
+		_developer_console.call("close")
+	research_ui.close_panel()
 	if exploration_map != null:
 		exploration_map.hide()
 	brewing_ui.force_interrupt()
@@ -904,7 +1025,42 @@ func _close_all_modals() -> void:
 	if esc_menu != null:
 		esc_menu.close_panel()
 
-func _open_crafting_panel() -> void:
+func on_portal_entered(portal: Node3D) -> void:
+	if slime_stats.is_dead or warp_controller.is_warping or _has_any_panel_open():
+		return
+	if not _portal_available(portal):
+		return
+	player.cancel_charge()
+	player.stop_movement()
+	vial_aim.cancel()
+	interaction_controller.clear_active()
+	exploration_map.open_portal_map(portal)
+
+func _portal_available(portal: Node3D) -> bool:
+	return (is_instance_valid(portal) and not portal.is_queued_for_deletion()
+			and world_container.is_ancestor_of(portal) and portal.is_in_group("portal_ruins")
+			and portal.is_operational() and not collapse_controller.is_position_collapsed(portal.global_position))
+
+func _on_portal_selected(source: Node3D, destination: Node3D) -> void:
+	if not exploration_map.visible or slime_stats.is_dead or warp_controller.is_warping:
+		return
+	if not _portal_available(source) or not source.contains_player(player):
+		exploration_map.hide()
+		return
+	if source == destination or not _portal_available(destination) or not exploration_map.is_portal_discovered(destination):
+		return
+	var front: Vector3 = destination.get_arrival_position()
+	var center := destination.global_position
+	var landing := find_safe_landing(Vector2(center.x, center.z), Vector2(front.x, front.z), 8)
+	if not landing.is_finite():
+		hud.show_toast("这座门前没有安全落点。")
+		return
+	exploration_map.hide()
+	interaction_controller.clear_active()
+	player.reset_position(landing)
+	audio_synth.play("warp_done")
+
+func _open_crafting_panel(station: PhysicalItem = null) -> void:
 	if is_generating_world or slime_stats.is_dead:
 		return
 	if crafting_ui.visible:
@@ -912,7 +1068,7 @@ func _open_crafting_panel() -> void:
 		return
 	_close_all_modals()
 	player.stop_movement()
-	crafting_ui.open_panel()
+	crafting_ui.open_panel(station)
 
 func _open_portable_mortar() -> void:
 	if is_generating_world or slime_stats.is_dead:
@@ -945,7 +1101,7 @@ func _on_harvest_attack_performed(node: ResourceNode, result: Dictionary) -> voi
 	if not depleted or dropped <= 0:
 		return
 	var item_id := node.item_id
-	interaction_controller.spawn_burst_loot(item_id, dropped, node.global_position)
+	interaction_controller.spawn_harvest_loot(item_id, dropped, node.global_position)
 	var def := ItemDatabase.get_item(item_id)
 	var nm := def.display_name if def != null else item_id
 	audio_synth.play("pickup")
@@ -960,11 +1116,11 @@ func _on_prop_attack_performed(prop: HarvestableProp, result: Dictionary) -> voi
 	if felled:
 		audio_synth.play("craft_ok")
 		if camera_rig != null:
-			camera_rig.add_camera_shake(0.14, 0.28, 22.0, 2.0)
+			camera_rig.shake_at(prop.global_position, 0.14, 0.28, 22.0, 2.0)
 	else:
 		audio_synth.play("pull")
 		if camera_rig != null:
-			camera_rig.add_camera_shake(0.06, 0.14, 24.0, 2.2)
+			camera_rig.shake_at(prop.global_position, 0.06, 0.14, 24.0, 2.2)
 
 func _on_fallen_tree_spawned(log_node: FallenTreeLog) -> void:
 	if log_node == null or not is_instance_valid(log_node):
@@ -980,15 +1136,16 @@ func _on_fallen_tree_impact_landed(
 		half_width: float,
 		damage: float) -> void:
 	if camera_rig != null:
-		camera_rig.add_camera_shake(0.34, 0.45, 22.0, 1.8)
+		camera_rig.shake_at(rect_origin + fall_dir * length * 0.5, 0.34, 0.45, 22.0, 1.8)
 	if audio_synth != null:
 		audio_synth.play("drop")
 	if interaction_controller != null:
+		var mass_before := slime_stats.mass
 		var hits := interaction_controller.apply_physical_rect_impact(
 			rect_origin, fall_dir, length, half_width, damage, "倒木砸击"
 		)
 		if hits.has(player) and hud != null:
-			hud.show_toast("被倒下的树木砸中！受到 %.0f 点物理伤害" % damage, 3.5)
+			hud.show_toast("被倒下的树木砸中！受到 %.0f 点物理伤害" % (mass_before - slime_stats.mass), 3.5)
 
 func _on_fallen_log_attack_performed(log_node: FallenTreeLog, result: Dictionary) -> void:
 	if log_node == null or not is_instance_valid(log_node) or not bool(result.get("hit", false)):
@@ -999,19 +1156,19 @@ func _on_fallen_log_attack_performed(log_node: FallenTreeLog, result: Dictionary
 	if bool(result.get("depleted", false)):
 		audio_synth.play("craft_ok")
 		if camera_rig != null:
-			camera_rig.add_camera_shake(0.12, 0.22, 22.0, 2.0)
+			camera_rig.shake_at(mid_pos, 0.12, 0.22, 22.0, 2.0)
 	else:
 		audio_synth.play("pull")
 		if camera_rig != null:
-			camera_rig.add_camera_shake(0.05, 0.12, 24.0, 2.2)
+			camera_rig.shake_at(mid_pos, 0.05, 0.12, 24.0, 2.2)
 
-func _on_workbench_broken(_wb_pos: Vector3) -> void:
+func _on_workbench_broken(wb_pos: Vector3) -> void:
 	if audio_synth != null:
 		audio_synth.play("hurt")
 	if camera_rig != null:
-		camera_rig.add_camera_shake(0.22, 0.30, 24.0, 2.0)
+		camera_rig.shake_at(wb_pos, 0.22, 0.30, 24.0, 2.0)
 	if hud != null:
-		hud.show_toast("简易工作台耐久耗尽爆裂损毁！", 4.0)
+		hud.show_toast("工作台耐久耗尽，已损毁。", 4.0)
 
 func _on_craft_completed(_recipe_id: String, _yield_count: int, _output_id: String) -> void:
 	# Mortar outputs stay in the bowl (or directly inside wooden bowl) until stored into a container.
@@ -1045,6 +1202,23 @@ func _on_inventory_drop_requested(stack_index: int, count: int) -> void:
 	interaction_controller.spawn_physical_item(inst, player.global_position)
 	audio_synth.play("drop")
 
+func _throw_main_hand_at(aim: Vector3) -> void:
+	var held := inventory.get_main_hand_item()
+	if held == null or held.get_def().shatter_radius > 0.0 or player.state == PlayerController.MoveState.CHARGING:
+		return
+	var direction := Vector3(aim.x - player.global_position.x, 0, aim.z - player.global_position.z)
+	if direction.length_squared() < 0.04:
+		return
+	direction = direction.normalized()
+	var origin := player.global_position + Vector3.UP * 0.55
+	var clearance := PhysicsRayQueryParameters3D.create(origin, origin + direction * 1.0, 3)
+	if not player.get_world_3d().direct_space_state.intersect_ray(clearance).is_empty():
+		return
+	var item := interaction_controller.spawn_physical_item(inventory.drop_main_hand(), player.global_position, direction)
+	var speed := clampf(9.0 / sqrt(maxf(1.0, item.mass)), 3.0, 9.0)
+	item.linear_velocity = direction * speed + Vector3.UP * 2.2
+	audio_synth.play("drop")
+
 func _on_main_hand_drop_requested() -> void:
 	if warp_controller.is_warping:
 		hud.show_toast("跃迁倒计时中禁止吐出物品")
@@ -1074,26 +1248,62 @@ func _on_inventory_empty_container(stack_index: int) -> void:
 func _on_inventory_use_requested(stack_index: int) -> void:
 	if slime_stats.is_dead:
 		return
-	var res := inventory.use_item_at(stack_index)
+	_show_item_use(inventory.use_item_at(stack_index))
+
+func _on_hand_action(held: ItemInstance, mortar: bool) -> void:
+	if slime_stats.is_dead or _has_any_panel_open() or warp_controller.is_warping or held == null or inventory.main_hand_item != held:
+		return
+	if mortar and held.get_def().is_mortar_tool:
+		player.stop_movement()
+		brewing_ui.open_portable_panel(held)
+	elif not mortar:
+		_show_item_use(inventory.use_main_hand_item())
+
+func _try_place_item(hit: Dictionary) -> void:
+	var item := _pending_placement
+	if not inventory.owns_instance(item) or slime_stats.is_dead or warp_controller.is_warping:
+		_pending_placement = null
+		return
+	if hit.is_empty() or collapse_controller.is_position_collapsed(hit.position) or not world_controller.place_fixture(item.get_def().placed_scene, hit, player.global_position):
+		hud.show_toast("请选择身旁一块空旷的草地或泥土。")
+		return
+	_pending_placement = null
+	inventory.consume_placed_item(item)
+	audio_synth.play("drop")
+	hud.show_toast("已放置：" + item.get_def().display_name)
+
+func _show_item_use(res: Dictionary) -> void:
 	if not bool(res.get("ok", false)):
 		var r := String(res.get("reason", ""))
-		if r == "mass_full":
-			hud.show_toast("质量已满，无需恢复。")
-		elif not r.is_empty():
+		if not r.is_empty():
 			hud.show_toast(r)
 		return
-	audio_synth.play("pickup")
 	var eff := String(res.get("effect", ""))
+	if eff == "place":
+		if warp_controller.is_warping:
+			hud.show_toast("跃迁期间无法放置。")
+			return
+		inventory_ui.close_panel()
+		player.stop_movement()
+		interaction_controller.clear_active()
+		_pending_placement = res.item
+		hud.show_toast("点击身旁空地放置，右键取消。")
+		return
+	audio_synth.play("pickup")
 	if eff == "container_use":
 		hud.show_toast(String(res.get("message", "已饮用容器内容物")))
+	elif eff == "research" or eff == "dose":
+		hud.show_toast(String(res.message))
 	elif eff == "heal":
 		hud.show_toast("食用成功！恢复 +%.1f kg 质量" % float(res.get("amount", 0.0)))
 	elif eff == "buff":
-		var bid := String(res.get("buff_id", ""))
-		if bid == "buff_moss_raw":
-			hud.show_toast("生吃轻跃苔！获得微量跳跃增益（15s）")
+		var gained := float(res.effects.get("agility", 0.0))
+		if gained > 0.0:
+			hud.show_toast("敏捷 +%.1f%% · 当前 %.1f%%" % [gained * 100.0, slime_stats.effects.get_strength("agility") * 100.0])
+		elif res.effects.has("agility"):
+			hud.show_toast("敏捷已达上限。")
 		else:
-			hud.show_toast("使用轻跃药水！跳跃能力大幅提升（60s）")
+			hud.show_toast("已使用。")
 
 func _on_quick_use_item(item_id: String) -> void:
 	if slime_stats.is_dead:
@@ -1105,3 +1315,48 @@ func _on_quick_use_item(item_id: String) -> void:
 	var def := ItemDatabase.get_item(item_id)
 	var nm := def.display_name if def != null else item_id
 	hud.show_toast("身体内没有 %s" % nm)
+
+func find_safe_landing(target: Vector2, approach_from: Vector2, max_radius := 36) -> Vector3:
+	var space := player.get_world_3d().direct_space_state
+	var collider := player.get_node_or_null("CollisionShape3D") as CollisionShape3D
+	if collider == null or collider.shape == null:
+		return Vector3.INF
+	var clearance := PhysicsShapeQueryParameters3D.new()
+	clearance.shape = collider.shape
+	clearance.collision_mask = 2 | 8 | 16
+	clearance.collide_with_areas = true
+	clearance.exclude = [player.get_rid()]
+	var bearing := (approach_from - target).angle()
+	for radius in range(2, max_radius + 1, 2):
+		for step in 16:
+			var point := target + Vector2.from_angle(bearing + step * TAU / 16.0) * radius
+			var landing := _landing_on_ground(point, space)
+			if not landing.is_finite():
+				continue
+			clearance.transform = Transform3D(player.global_basis, landing) * collider.transform
+			if not space.intersect_shape(clearance, 1).is_empty():
+				continue
+			if _overlaps_ruin_trigger(landing, collider.position.y + 0.9):
+				continue
+			return landing
+	return Vector3.INF
+
+func _landing_on_ground(point: Vector2, space: PhysicsDirectSpaceState3D) -> Vector3:
+	if not world_controller.contains_point(point):
+		return Vector3.INF
+	var ground := Vector3(point.x, 0.0, point.y)
+	if world_controller.get_water_depth_at(ground) > 0.0 or collapse_controller.is_position_collapsed(ground):
+		return Vector3.INF
+	ground.y = world_controller.get_ground_height_at(ground)
+	var ray := PhysicsRayQueryParameters3D.create(ground + Vector3.UP * 1.5, ground + Vector3.DOWN, 1)
+	var hit := space.intersect_ray(ray)
+	if hit.is_empty() or (hit.normal as Vector3).dot(Vector3.UP) < cos(player.floor_max_angle):
+		return Vector3.INF
+	return (hit.position as Vector3) + Vector3.UP * 0.08
+
+func _overlaps_ruin_trigger(position: Vector3, clearance: float) -> bool:
+	var point := Vector2(position.x, position.z)
+	for node: Node3D in get_tree().get_nodes_in_group("ruin_mechanisms"):
+		if point.distance_squared_to(Vector2(node.global_position.x, node.global_position.z)) < clearance * clearance:
+			return true
+	return false

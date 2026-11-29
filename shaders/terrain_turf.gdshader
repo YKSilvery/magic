@@ -3,7 +3,11 @@ render_mode cull_back, ambient_light_disabled, specular_disabled;
 
 #include "res://shaders/stylized_light.gdshaderinc"
 #include "res://shaders/terrain_noise.gdshaderinc"
+#include "res://shaders/courtyard_stone.gdshaderinc"
 #include "res://shaders/collapse_ring.gdshaderinc"
+
+uniform vec4 wake_bands[4];
+uniform bool wake_active = false;
 
 global uniform float warp_phase;
 global uniform float sim_time;
@@ -13,7 +17,7 @@ group_uniforms TilemapTurf;
 // is interpolated to keep neighbouring ground meshes joined at the banks.
 uniform sampler2D tile_value_tex : filter_linear, repeat_disable;
 uniform sampler2D sand_value_tex : filter_nearest, repeat_disable;
-uniform float world_size : hint_range(16.0, 512.0) = 128.0;
+uniform float world_size : hint_range(16.0, 1024.0) = 128.0;
 uniform float tile_size : hint_range(0.4, 4.0) = 1.25;
 uniform float dirt_threshold : hint_range(0.05, 0.75) = 0.28;
 uniform vec2 noise_seed_offset = vec2(13.7, 29.4);
@@ -68,6 +72,8 @@ varying flat float v_tile_val;
 varying float v_is_grass;
 varying float v_has_step_mesh;
 varying flat float pond_block;
+varying flat float rock_face;
+varying flat float ruin_deck;
 varying float v_wall_ao;
 
 // Samples the discretized tile value at a world-space snapped XZ coordinate,
@@ -109,8 +115,18 @@ void vertex() {
 	vec4 wp = MODEL_MATRIX * vec4(VERTEX, 1.0);
 	vec2 map_uv = wp.xz / world_size + vec2(0.5);
 	pond_block = float(COLOR.b > 0.82 && COLOR.b < 0.98);
+	rock_face = float(COLOR.b > 0.67 && COLOR.b < 0.74);
+	ruin_deck = float(COLOR.b > 0.58 && COLOR.b < 0.67);
 	// The pond mesh already carries the same deformed corners as its collider.
 	float bank_lock = max(pond_block, textureLod(tile_value_tex, map_uv, 0.0).a);
+	// A shared lock at both sides of replacement terrain keeps its real
+	// step edges joined even when an adjacent top happens to be bare turf.
+	vec4 page = court_page(wp.xz, world_size);
+	if (page.z > 0.0) { bank_lock = max(bank_lock, 1.0 - smoothstep(23.0, 27.0, length(wp.xz - page.xy))); }
+	if ((COLOR.b > 0.58 && COLOR.b < 0.74) ||
+			(page.z > 0.0 && textureLod(stone_pages, court_uv(wp.xz, page), 0.0).g > 0.0)) {
+		bank_lock = 1.0;
+	}
 	// A shared corner offset shears each logical block. Bilinear interpolation
 	// keeps fine grass-edge subdivisions joined to their coarse neighbours.
 	float grid_count = floor(world_size / tile_size + 0.5);
@@ -120,7 +136,7 @@ void vertex() {
 	vec2 id = cell + floor(noise_seed_offset);
 	vec2 dxz = mix(mix(tn_hash22(id), tn_hash22(id + vec2(1,0)), f.x),
 			mix(tn_hash22(id + vec2(0,1)), tn_hash22(id + vec2(1,1)), f.x), f.y);
-	vec2 offset = dxz * tile_size * 0.20 * (1.0 - bank_lock) * (1.0 - smoothstep(world_size * 0.5 - 2.0, world_size * 0.5, length(wp.xz)));
+	vec2 offset = dxz * tile_size * 0.20 * (1.0 - bank_lock) * (1.0 - smoothstep(world_size * 0.5 - 9.0 * tile_size, world_size * 0.5 - 6.0 * tile_size, length(wp.xz)));
 	VERTEX.xz += offset;
 	wp.xz += offset;
 	world_pos = wp.xyz;
@@ -130,7 +146,7 @@ void vertex() {
 	// COLOR.r = tile_val, COLOR.g = is_grass (1/0), COLOR.b = 0.5 (marker), COLOR.a = wall AO
 	v_tile_val = COLOR.r;
 	v_is_grass = COLOR.g;
-	v_has_step_mesh = (COLOR.b > 0.25 && COLOR.b < 0.75) ? 1.0 : 0.0;
+	v_has_step_mesh = (COLOR.b > 0.25 && COLOR.b < 0.55) ? 1.0 : 0.0;
 	v_wall_ao = COLOR.a;
 
 	if (warp_phase > 0.001) {
@@ -142,64 +158,80 @@ void vertex() {
 }
 
 void fragment() {
-	if (length(world_pos.xz) > world_size * 0.5) { discard; }
+	// The deformed outer tile faces define the silhouette.
 	// 1. Lock sampling to world-space pixel grid (cross-chunk continuous, zero rotation slide)
 	vec2 snapped_xz = tn_snap_world_xz(world_pos.xz, world_pixel_density);
 	bool is_side_wall = abs(world_normal.y) < 0.5;
 
 	vec3 base_col;
-	ivec2 cell = tn_tile_cell(textureSize(tile_value_tex, 0), turf_sample_xz(snapped_xz), world_size);
-	if (pond_block > 0.5) {
-		base_col = sand_color(cell);
-		if (is_side_wall) {
-			base_col *= vec3(0.69, 0.77, 0.81);
-		}
-	} else if (is_side_wall) {
-		// Vertical turf-step face: soft vertical gradient from raised grass top
-		// down into a warm mossy/earthy blend toward the adjacent dirt bottom.
-		float t_val = (v_has_step_mesh > 0.5) ? v_tile_val : tn_grass_value(texelFetch(tile_value_tex, cell, 0));
-		float grass_t = clamp((t_val - dirt_threshold) / max(1.0 - dirt_threshold, 0.001), 0.0, 1.0);
-		vec3 grass_col = texture(grass_color_ramp, vec2(grass_t, 0.5)).rgb;
-		vec3 dirt_col = texture(dirt_color_ramp, vec2(0.55, 0.5)).rgb;
-		// v_wall_ao carries vertical height along the step face (1.0 = top grass edge, 0.0 = bottom dirt edge)
-		float wall_h = clamp(v_wall_ao, 0.0, 1.0);
-		float dirt_mix = (1.0 - wall_h) * side_wall_dirt_blend;
-		vec3 blended = mix(grass_col, dirt_col, dirt_mix);
-		vec3 tint_mix = mix(side_wall_tint.rgb, vec3(1.0), wall_h * 0.65);
-		float shade_mix = mix(side_wall_shade, mix(side_wall_shade, 1.0, 0.55), wall_h);
-		base_col = blended * tint_mix * shade_mix;
+	vec4 page = court_page(world_pos.xz, world_size);
+	vec3 stone_uv = court_uv(world_pos.xz, page);
+	vec3 stone = vec3(0.0);
+	if (page.z > 0.0 && pond_block < 0.5) {
+		stone = texture(stone_pages, stone_uv).rgb;
+	}
+	if (rock_face > 0.5) {
+		base_col = mix(vec3(0.103, 0.134, 0.141), vec3(0.442, 0.442, 0.373), v_tile_val);
+	} else if (stone.g > 0.0) {
+		base_col = court_paving(world_pos.xz, stone_uv, page, stone);
 	} else {
-		// Top face: category strictly matches 3D stepped geometry when present
-		vec4 tile = texelFetch(tile_value_tex, cell, 0);
-		float sampled_val = tile.r;
-		bool is_grass = (v_has_step_mesh > 0.5) ? v_is_grass > 0.5 : sampled_val >= dirt_threshold;
-		// R follows cover and dirt. G stores the meadow colour at that same cell,
-		// including underneath worn-off turf. The cut never darkens surviving tips.
-		float soil_value = sampled_val < dirt_threshold ? sampled_val : v_tile_val;
-		float tile_val = is_grass ? tn_grass_value(tile) : soil_value;
-
-		if (is_grass) {
-			float grass_t = clamp((tile_val - dirt_threshold) / max(1.0 - dirt_threshold, 0.001), 0.0, 1.0);
-			base_col = texture(grass_color_ramp, vec2(grass_t, 0.5)).rgb;
-		} else {
-			float dirt_t = clamp(tile_val / max(dirt_threshold, 0.001), 0.0, 1.0);
-			base_col = texture(dirt_color_ramp, vec2(dirt_t, 0.5)).rgb;
-			if (tile.b > 0.0) {
-				base_col = mix(base_col, sand_color(cell), smoothstep(0.04, 0.87, tile.b));
+		ivec2 cell = tn_tile_cell(textureSize(tile_value_tex, 0), turf_sample_xz(snapped_xz), world_size);
+		if (pond_block > 0.5) {
+			base_col = sand_color(cell);
+			if (is_side_wall) {
+				base_col *= vec3(0.69, 0.77, 0.81);
 			}
+		} else if (is_side_wall) {
+			// Vertical turf-step face: soft vertical gradient from raised grass top
+			// down into a warm mossy/earthy blend toward the adjacent dirt bottom.
+			float t_val = (v_has_step_mesh > 0.5) ? v_tile_val : tn_grass_value(texelFetch(tile_value_tex, cell, 0));
+			float grass_t = clamp((t_val - dirt_threshold) / max(1.0 - dirt_threshold, 0.001), 0.0, 1.0);
+			vec3 grass_col = texture(grass_color_ramp, vec2(grass_t, 0.5)).rgb;
+			vec3 dirt_col = texture(dirt_color_ramp, vec2(0.55, 0.5)).rgb;
+			// v_wall_ao carries vertical height along the step face (1.0 = top grass edge, 0.0 = bottom dirt edge)
+			float wall_h = clamp(v_wall_ao, 0.0, 1.0);
+			float dirt_mix = (1.0 - wall_h) * side_wall_dirt_blend;
+			vec3 blended = mix(grass_col, dirt_col, dirt_mix);
+			vec3 tint_mix = mix(side_wall_tint.rgb, vec3(1.0), wall_h * 0.65);
+			float shade_mix = mix(side_wall_shade, mix(side_wall_shade, 1.0, 0.55), wall_h);
+			base_col = blended * tint_mix * shade_mix;
+		} else {
+			// Top face: category strictly matches 3D stepped geometry when present
+			vec4 tile = texelFetch(tile_value_tex, cell, 0);
+			float sampled_val = tile.r;
+			bool is_grass = (v_has_step_mesh > 0.5) ? v_is_grass > 0.5 : sampled_val >= dirt_threshold;
+			// R follows cover and dirt. G stores the meadow colour at that same cell,
+			// including underneath worn-off turf. The cut never darkens surviving tips.
+			float soil_value = sampled_val < dirt_threshold ? sampled_val : v_tile_val;
+			float tile_val = is_grass ? tn_grass_value(tile) : soil_value;
+
+			if (is_grass) {
+				float grass_t = clamp((tile_val - dirt_threshold) / max(1.0 - dirt_threshold, 0.001), 0.0, 1.0);
+				base_col = texture(grass_color_ramp, vec2(grass_t, 0.5)).rgb;
+			} else {
+				float dirt_t = clamp(tile_val / max(dirt_threshold, 0.001), 0.0, 1.0);
+				base_col = texture(dirt_color_ramp, vec2(dirt_t, 0.5)).rgb;
+				if (tile.b > 0.0) {
+					base_col = mix(base_col, sand_color(cell), smoothstep(0.04, 0.87, tile.b));
+				}
+			}
+		}
+
+		// Overlay the same sparse, world-locked flecks after choosing the tile colour.
+		if ((!is_side_wall || pond_block > 0.5) && micro_noise_strength > 0.0001) {
+			float mask_n = tn_perlin_01(snapped_xz * micro_mask_scale + noise_seed_offset * 1.9 + vec2(61.4, 23.8));
+			float micro_mask = smoothstep(micro_mask_threshold, min(micro_mask_threshold + 0.22, 0.99), mask_n);
+			vec2 grain_pos = world_pos.xz;
+			if (is_side_wall) {
+				grain_pos = vec2(abs(world_normal.x) > abs(world_normal.z) ? world_pos.z : world_pos.x, world_pos.y);
+			}
+			float h = tn_hash21(floor(grain_pos * micro_noise_scale) + floor(noise_seed_offset)) * 2.0 - 1.0;
+			base_col *= 1.0 + sign(h) * step(0.40, abs(h)) * micro_noise_strength * micro_mask;
 		}
 	}
 
-	// Overlay the same sparse, world-locked flecks after choosing the tile colour.
-	if ((!is_side_wall || pond_block > 0.5) && micro_noise_strength > 0.0001) {
-		float mask_n = tn_perlin_01(snapped_xz * micro_mask_scale + noise_seed_offset * 1.9 + vec2(61.4, 23.8));
-		float micro_mask = smoothstep(micro_mask_threshold, min(micro_mask_threshold + 0.22, 0.99), mask_n);
-		vec2 grain_pos = world_pos.xz;
-		if (is_side_wall) {
-			grain_pos = vec2(abs(world_normal.x) > abs(world_normal.z) ? world_pos.z : world_pos.x, world_pos.y);
-		}
-		float h = tn_hash21(floor(grain_pos * micro_noise_scale) + floor(noise_seed_offset)) * 2.0 - 1.0;
-		base_col *= 1.0 + sign(h) * step(0.40, abs(h)) * micro_noise_strength * micro_mask;
+	if (rock_face > 0.5 || ruin_deck > 0.5) {
+		base_col = court_ledge(base_col, world_pos, is_side_wall, UV, UV2);
 	}
 
 	// Space-collapse & warp-dissolve gameplay effects
@@ -232,6 +264,19 @@ void fragment() {
 		emit_col += refract_col * w * 0.85;
 		if (n < w * 0.92) {
 			discard;
+		}
+	}
+
+	// Project waking shock fronts onto the real stairs and fractured ground.
+	if (wake_active) {
+		for (int i = 0; i < 4; i++) {
+			vec4 wave = wake_bands[i];
+			if (wave.w <= 0.0 || abs(distance(world_pos.xz, wave.xy) - wave.z) > 1.0) { continue; }
+			float chips = (cr_voronoi_f1(snapped_xz * 1.7) - 0.45) * 0.65;
+			float stripe = abs(distance(snapped_xz, wave.xy) - wave.z + chips);
+			float glow = (1.0 - smoothstep(0.06, 0.18, stripe)) * wave.w;
+			base_col = mix(base_col, vec3(1.0), glow);
+			emit_col += vec3(glow * 0.65);
 		}
 	}
 

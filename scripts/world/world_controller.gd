@@ -64,8 +64,25 @@ func get_current_world_id() -> String:
 func get_world_seed() -> int:
 	return _current_def.world_seed if _current_def != null else 0
 
+func contains_point(point: Vector2) -> bool:
+	var world := get_current_world_def()
+	if world == null or not point.is_finite() or point.length() > world.size_m * 0.5:
+		return false
+	var turf := get_turf_map()
+	return turf == null or turf.rim.contains(point)
+
 func get_water_depth_at(world_pos: Vector3) -> float:
 	return _generator.water_depth(world_pos.x, world_pos.z) if _generator != null else 0.0
+
+func is_touching_water(feet: Vector3, footprint: float) -> bool:
+	if feet.y > WATER_LEVEL or _generator == null:
+		return false
+	if get_water_depth_at(feet) > 0.0:
+		return true
+	for direction in [Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:
+		if get_water_depth_at(feet + direction * footprint) > 0.0:
+			return true
+	return false
 
 func get_ground_height_at(world_pos: Vector3) -> float:
 	return _generator.sample_height(world_pos.x, world_pos.z) if _generator != null else 0.0
@@ -86,13 +103,14 @@ func get_map_color_at(world_pos: Vector3) -> Color:
 	var depth := get_water_depth_at(world_pos)
 	if depth > 0.0:
 		return Color("#69cfc0").lerp(Color("#24678c"), smoothstep(0.0, 2.0, depth))
-	var height := _generator.sample_height(world_pos.x, world_pos.z)
-	var biome := _generator.sample_biome(world_pos.x, world_pos.z)
-	var color := _generator.get_biome_color(biome)
-	if get_turf_at(world_pos) == TurfMap.TurfType.DIRT:
-		color = color.lerp(Color("#b39b6d"), 0.68)
-	var value := _generator.turf_map.get_tile_value_at(world_pos.x, world_pos.z)
-	return color.lightened(clampf(0.05 + value * 0.20 + height * 0.055, 0.0, 0.44))
+	match get_turf_at(world_pos):
+		TurfMap.TurfType.STONE:
+			var height := _generator.sample_height(world_pos.x, world_pos.z)
+			return Color("#888e89").lightened(clampf(height * 0.045, -0.09, 0.10))
+		TurfMap.TurfType.DIRT:
+			return Color("#b39b6d")
+		_:
+			return Color("#699564")
 
 func get_turf_map() -> TurfMap:
 	return _generator.turf_map if _generator != null else null
@@ -105,8 +123,53 @@ func get_grass_step_height() -> float:
 func get_generator_stats() -> Dictionary:
 	return _generator.stats if _generator != null else {}
 
+func get_debug_landmarks(kind: String) -> PackedVector2Array:
+	if not OS.is_debug_build() or _generator == null:
+		return PackedVector2Array()
+	return _generator.get_debug_landmarks(kind)
+
 func is_on_final_world() -> bool:
 	return _current_def != null and _current_def.is_final_mvp_world
+
+func place_fixture(scene: PackedScene, ground_hit: Dictionary, from: Vector3) -> bool:
+	if scene == null or _current_world_node == null or ground_hit.is_empty():
+		return false
+	var soil := _current_world_node.get_node_or_null("TerrainChunks")
+	var surface := ground_hit.get("collider") as Node
+	if soil == null or surface == null or not soil.is_ancestor_of(surface):
+		return false
+	var point: Vector3 = ground_hit.position
+	if not contains_point(Vector2(point.x, point.z)) or point.distance_to(from) > GameConfig.INTERACT_DISTANCE + 0.75:
+		return false
+	if get_water_depth_at(point) > 0.0 or get_turf_at(point) not in [TurfMap.TurfType.GRASS, TurfMap.TurfType.DIRT]:
+		return false
+	if (ground_hit.normal as Vector3).dot(Vector3.UP) < 0.8:
+		return false
+	var shape := CylinderShape3D.new()
+	shape.radius = 0.60
+	shape.height = 1.2
+	var clearance := PhysicsShapeQueryParameters3D.new()
+	clearance.shape = shape
+	clearance.transform.origin = point + Vector3.UP * 0.62
+	clearance.collision_mask = 2 | 4 | 8 | 16
+	if not _current_world_node.get_world_3d().direct_space_state.intersect_shape(clearance, 1).is_empty():
+		return false
+	var instance := scene.instantiate()
+	if not instance is StaticBody3D:
+		instance.free()
+		return false
+	var fixture := instance as StaticBody3D
+	var parent := _current_world_node.get_node("Props") as Node3D
+	fixture.position = parent.to_local(point)
+	parent.add_child(fixture)
+	get_tree().call_group("harvest_navigation", "obstacle_changed", fixture)
+	return true
+
+func grow_planted_tree(sapling: StaticBody3D) -> void:
+	var tree := _generator.grow_planted_tree(sapling.get_parent(), sapling.position)
+	if tree != null:
+		sapling.queue_free()
+		tree.notify_navigation_changed()
 
 func get_world_items_parent() -> Node3D:
 	if _current_world_node != null:

@@ -91,47 +91,18 @@ func build_for_world(
 		verts, norms, uvs, cols, indices, turf_map, height_fn, 0.28)
 
 	# 2. All tall static structures, buildings, trees, Ghibli rocks, and props (height > 0.22m)
-	var static_containers: Array[Node] = []
-	for group_name in ["Props", "Buildings", "Structures"]:
-		var grp := world_root.get_node_or_null(group_name)
-		if grp != null:
-			static_containers.append(grp)
-	# Also scan any other static structure containers under world_root that aren't terrain/nav/foliage/resources
-	var skip_names := {
-		"Props": true, "Buildings": true, "Structures": true,
-		"Resources": true, "Hazards": true, "Navigation": true, "Nav": true,
-		"Terrain": true, "Ground": true, "Turf": true,
-		"Grass": true, "GrassField": true, "GrassFringeEmbedder": true,
-		"Foliage": true, "Items": true, "Loot": true,
-	}
-	for child in world_root.get_children():
-		if child is Node3D and not skip_names.has(child.name):
-			if child is StaticBody3D:
-				static_containers.append(world_root)
-				break
-			elif child.get_child_count() > 0:
-				var has_static := false
-				for sub in child.get_children():
-					if sub is StaticBody3D or sub is MeshInstance3D:
-						has_static = true
-						break
-				if has_static and not child.name.contains("Terrain") and not child.name.contains("Grass") and not child.name.contains("Nav"):
-					static_containers.append(child)
-
-	var visited := {}
+	# Terrain chunks, the world rim and dynamic actors may all have geometry
+	# rooted at (0,0). Only placed scenery owns a static ground collar.
 	var idx := 0
-	for container in static_containers:
-		for child in container.get_children():
-			if not (child is Node3D):
+	for group_name in ["Props", "Buildings", "Structures"]:
+		var container := world_root.get_node_or_null(group_name)
+		if container == null:
+			continue
+		for prop in container.get_children():
+			if not (prop is StaticBody3D or prop.is_in_group("grass_fringe_props")):
 				continue
-			if visited.has(child.get_instance_id()):
-				continue
-			if container == world_root and skip_names.has(child.name):
-				continue
-			visited[child.get_instance_id()] = true
-			var n3 := child as Node3D
 			var seed_val := fmod(float(idx) * 0.371 + 0.13, 1.0)
-			if _append_prop_fringe(verts, norms, uvs, cols, indices, n3, turf_map, height_fn, seed_val):
+			if _append_prop_fringe(verts, norms, uvs, cols, indices, prop, turf_map, height_fn, seed_val):
 				prop_collar_count += 1
 			idx += 1
 

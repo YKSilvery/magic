@@ -1,6 +1,12 @@
 class_name BrewingMinigame
 extends Control
 
+const LiquidAmountDialog = preload("res://scripts/ui/liquid_amount_dialog.gd")
+var _pour_dialog: LiquidAmountDialog
+
+const Mix = preload("res://scripts/data/mixture.gd")
+const Workshop = preload("res://scripts/ui/workshop_ui.gd")
+const Icons = preload("res://scripts/ui/pixel_icons.gd")
 const _UIPanelStyle = preload("res://scripts/ui/ui_panel_style.gd")
 const _InventoryGridWidget = preload("res://scripts/ui/inventory_grid_widget.gd")
 
@@ -26,29 +32,30 @@ var warp_controller: WarpController = null
 # Mode: "station" (ship alchemy table) or "portable" (wooden bowl / stone mortar)
 var _mode: String = "station"
 var _mortar_tool: ItemInstance = null
-var _station_bowl_contents: Dictionary = {} # { item_id: float_units } for station or non-container mortar
+var _station_bowl_contents: Dictionary = {} # Owned by the station, independent of portable mortars.
 
 # UI nodes
 var _main_frame: PanelContainer
 var _inv_grid_widget: Control
-var _title_lbl: Label
-var _mode_info_lbl: Label
+var _mode_icon: TextureRect
+var _durability_meter: ProgressBar
+var _durability_icon: TextureRect
 var _recipe_list: VBoxContainer
 var _alchemy_box: VBoxContainer
+var _product_icon: TextureRect
 var _recipe_title_lbl: Label
-var _recipe_desc_lbl: Label
+var _input_row: HBoxContainer
 var _bowl_status_lbl: Label
 var _progress_bar: ProgressBar
-var _status_lbl: Label
+var _stage_input: Control
 var _start_btn: Button
 var _stop_btn: Button
 var _store_box: HBoxContainer
 var _container_opt: OptionButton
 var _store_btn: Button
-var _take_solid_btn: Button
 var _empty_bowl_btn: Button
 var _repair_btn: Button
-var _overflow_lbl: Label
+var _overflow_icon: TextureRect
 
 # 3D-in-2D SubViewport Stage
 var _stage_holder: Control
@@ -73,7 +80,6 @@ var _active_inputs: Array[ItemInstance] = []
 var _is_grinding: bool = false
 var _progress: float = 0.0 # 0..100
 var _produced_this_batch: float = 0.0
-var _overflow_this_batch: float = 0.0
 var _pestle_pos_3d: Vector3 = Vector3(0.0, 1.55, 0.0)
 var _pestle_target_3d: Vector3 = Vector3(0.0, 1.55, 0.0)
 var _pestle_grabbed: bool = false
@@ -87,25 +93,55 @@ var _overflow_flash: float = 0.0
 var _ingredient_bodies: Array[RigidBody3D] = []
 var _fx_particles: Array[Dictionary] = [] # { "node": MeshInstance3D, "vel": Vector3, "life": float }
 var _container_refs: Array[ItemInstance] = []
+var _inventory_dirty := false
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	visible = false
 	_build_ui()
+	_pour_dialog = LiquidAmountDialog.new()
+	add_child(_pour_dialog)
 
 func setup(p_inv: Inventory, p_base: PersistentBase, p_warp: WarpController = null) -> void:
+	if inventory != null and inventory != p_inv:
+		if inventory.inventory_changed.is_connected(_on_inventory_changed):
+			inventory.inventory_changed.disconnect(_on_inventory_changed)
+		if inventory.inventory_reset.is_connected(_on_inventory_reset):
+			inventory.inventory_reset.disconnect(_on_inventory_reset)
 	inventory = p_inv
 	persistent_base = p_base
 	warp_controller = p_warp
 	if inventory != null and not inventory.inventory_changed.is_connected(_on_inventory_changed):
 		inventory.inventory_changed.connect(_on_inventory_changed)
+	if inventory != null and not inventory.inventory_reset.is_connected(_on_inventory_reset):
+		inventory.inventory_reset.connect(_on_inventory_reset)
 	if _inv_grid_widget != null and inventory != null:
 		_inv_grid_widget.setup(inventory, warp_controller)
+
+func _on_inventory_reset() -> void:
+	_station_bowl_contents.clear()
+	_active_inputs.clear()
+	_is_grinding = false
+	_mortar_tool = null
+	close_panel()
+
+func advance_states(dt: float) -> void:
+	for inst in _active_inputs:
+		if not inst.states.is_empty():
+			inst.advance_states(dt)
 
 func _on_inventory_changed() -> void:
 	if _inv_grid_widget != null:
 		_inv_grid_widget.refresh()
+	if visible and not _inventory_dirty:
+		_inventory_dirty = true
+		_refresh_changed_inventory.call_deferred()
+
+func _refresh_changed_inventory() -> void:
+	if _inventory_dirty and visible:
+		_rebuild_recipe_list()
+		_refresh_ui()
 
 func open_panel() -> void:
 	open_station_panel()
@@ -132,7 +168,6 @@ func _open_common() -> void:
 	_active_recipe_is_locked = false
 	_progress = 0.0
 	_produced_this_batch = 0.0
-	_overflow_this_batch = 0.0
 	_impact_flash = 0.0
 	_overflow_flash = 0.0
 	_clear_3d_ingredients()
@@ -183,20 +218,17 @@ func _get_active_efficiency() -> float:
 	return 1.0
 
 func _get_active_bowl_contents() -> Dictionary:
-	if _is_dual_container_tool():
-		return _mortar_tool.contents
+	if _mode == "portable":
+		return _mortar_tool.contents if _mortar_tool != null else {}
 	return _station_bowl_contents
 
 func _get_active_bowl_capacity() -> float:
-	if _is_dual_container_tool():
-		return _mortar_tool.get_container_capacity()
+	if _mode == "portable":
+		return _mortar_tool.get_channel_capacity() if _mortar_tool != null else 0.0
 	return 8.0
 
 func _get_bowl_total_units() -> float:
-	var total := 0.0
-	for v in _get_active_bowl_contents().values():
-		total += float(v)
-	return total
+	return Mix.total(_get_active_bowl_contents())
 
 func _process(delta: float) -> void:
 	if not visible:
@@ -212,11 +244,11 @@ func _process(delta: float) -> void:
 		_impact_flash = maxf(0.0, _impact_flash - delta * 3.0)
 	if _overflow_flash > 0.0:
 		_overflow_flash = maxf(0.0, _overflow_flash - delta * 1.4)
-		if _overflow_lbl != null:
-			_overflow_lbl.visible = _overflow_flash > 0.05
-			_overflow_lbl.modulate.a = clampf(_overflow_flash, 0.0, 1.0)
-	elif _overflow_lbl != null and _overflow_lbl.visible:
-		_overflow_lbl.visible = false
+		if _overflow_icon != null:
+			_overflow_icon.visible = _overflow_flash > 0.05
+			_overflow_icon.modulate.a = clampf(_overflow_flash, 0.0, 1.0)
+	elif _overflow_icon != null and _overflow_icon.visible:
+		_overflow_icon.visible = false
 
 	# Smoothly drive 3D pestle toward target
 	if _pestle_node != null:
@@ -265,89 +297,57 @@ func _process(delta: float) -> void:
 			_fx_particles.remove_at(i)
 
 func _build_ui() -> void:
-	var dim := ColorRect.new()
-	dim.color = Color(0.03, 0.04, 0.07, 0.86)
-	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	dim.mouse_filter = Control.MOUSE_FILTER_STOP
-	add_child(dim)
-
-	var frame := PanelContainer.new()
-	_main_frame = frame
-	frame.anchor_left = 0.03
-	frame.anchor_top = 0.03
-	frame.anchor_right = 0.97
-	frame.anchor_bottom = 0.97
 	_UIPanelStyle.apply_pixel_theme_overrides(self)
-	_UIPanelStyle.apply_chamfer_panel(frame, 5, 4, Color(0.08, 0.10, 0.14, 0.94), Color(1.0, 1.0, 1.0, 0.96), 0.0, 0.0)
-	add_child(frame)
-
-	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 18)
-	margin.add_theme_constant_override("margin_right", 18)
-	margin.add_theme_constant_override("margin_top", 14)
-	margin.add_theme_constant_override("margin_bottom", 14)
-	frame.add_child(margin)
-
+	_main_frame = PanelContainer.new()
+	_UIPanelStyle.frame(_main_frame)
+	add_child(_main_frame)
+	Workshop.fit_frame(self, _main_frame)
 	var root_v := VBoxContainer.new()
 	root_v.add_theme_constant_override("separation", 10)
-	margin.add_child(root_v)
-
-	# Header
+	var inset := MarginContainer.new()
+	inset.add_theme_constant_override("margin_left", 14)
+	inset.add_theme_constant_override("margin_right", 14)
+	inset.add_theme_constant_override("margin_top", 8)
+	inset.add_theme_constant_override("margin_bottom", 10)
+	_main_frame.add_child(inset)
+	inset.add_child(root_v)
 	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 10)
 	root_v.add_child(header)
-
-	_title_lbl = Label.new()
-	_title_lbl.text = "捣药与炼药"
-	_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_title_lbl.add_theme_font_size_override("font_size", 32)
-	header.add_child(_title_lbl)
-
+	_mode_icon = Workshop.icon(header, Icons.get_symbol("mortar"), 40, "飞船炼药台")
+	header.add_child(VSeparator.new())
+	_durability_icon = Workshop.icon(header, Icons.get_symbol("shield"), 24, "耐久")
+	_durability_meter = ProgressBar.new()
+	_durability_meter.show_percentage = false
+	_durability_meter.custom_minimum_size = Vector2(76, 8)
+	_durability_meter.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	header.add_child(_durability_meter)
+	header.add_spacer(false)
 	_repair_btn = Button.new()
-	_repair_btn.text = "修理炼药台 (+30耐久)"
-	_repair_btn.custom_minimum_size = Vector2(240, 46)
-	_repair_btn.add_theme_font_size_override("font_size", 21)
-	_repair_btn.pressed.connect(func(): repair_requested.emit())
+	Workshop.action_button(_repair_btn, "hammer", "修理炼药台")
+	_repair_btn.pressed.connect(_repair_station)
 	header.add_child(_repair_btn)
-
 	var close_btn := Button.new()
-	close_btn.text = "关闭 (Esc)"
-	close_btn.custom_minimum_size = Vector2(150, 46)
-	close_btn.add_theme_font_size_override("font_size", 21)
+	Workshop.action_button(close_btn, "close", "关闭（Esc）")
 	close_btn.pressed.connect(func():
 		close_panel()
 		closed.emit()
 	)
 	header.add_child(close_btn)
-
-	_mode_info_lbl = Label.new()
-	_mode_info_lbl.add_theme_font_size_override("font_size", 20)
-	_mode_info_lbl.add_theme_color_override("font_color", Color(0.84, 0.92, 1.0))
-	root_v.add_child(_mode_info_lbl)
-
 	root_v.add_child(HSeparator.new())
 
-	# Split body: narrow inventory strip + recipes + 3D mortar viewport
 	var body := HBoxContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	body.add_theme_constant_override("separation", 14)
+	body.add_theme_constant_override("separation", 12)
 	root_v.add_child(body)
-
 	var inv_strip_panel := PanelContainer.new()
-	inv_strip_panel.custom_minimum_size = Vector2(104, 0)
-	inv_strip_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_UIPanelStyle.apply_chamfer_panel(inv_strip_panel, 4, 4, Color(0.09, 0.11, 0.16, 0.92), Color(1.0, 1.0, 1.0, 0.90), 10.0, 10.0)
+	inv_strip_panel.custom_minimum_size = Vector2(108, 0)
+	_UIPanelStyle.inset(inv_strip_panel)
 	body.add_child(inv_strip_panel)
-
 	var inv_strip_v := VBoxContainer.new()
 	inv_strip_v.add_theme_constant_override("separation", 6)
 	inv_strip_panel.add_child(inv_strip_v)
-
-	var inv_strip_lbl := Label.new()
-	inv_strip_lbl.text = "背包"
-	inv_strip_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	inv_strip_lbl.add_theme_font_size_override("font_size", 20)
-	inv_strip_v.add_child(inv_strip_lbl)
-
+	Workshop.icon(inv_strip_v, Icons.get_symbol("bag"), 28, "背包。将一份原料拖到研钵中。")
 	_inv_grid_widget = _InventoryGridWidget.new()
 	_inv_grid_widget.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_inv_grid_widget.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -361,62 +361,50 @@ func _build_ui() -> void:
 		_inv_grid_widget.setup(inventory, warp_controller)
 
 	var left_panel := PanelContainer.new()
-	left_panel.custom_minimum_size = Vector2(360, 0)
-	_UIPanelStyle.apply_chamfer_panel(left_panel, 4, 4, Color(0.09, 0.11, 0.16, 0.92), Color(1.0, 1.0, 1.0, 0.90), 16.0, 14.0)
+	left_panel.custom_minimum_size = Vector2(84, 0)
+	_UIPanelStyle.inset(left_panel)
 	body.add_child(left_panel)
-
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	left_panel.add_child(scroll)
 	var left_v := VBoxContainer.new()
 	left_v.add_theme_constant_override("separation", 10)
-	left_panel.add_child(left_v)
-
-	var lt := Label.new()
-	lt.text = "捣药配方"
-	lt.add_theme_font_size_override("font_size", 24)
-	left_v.add_child(lt)
-
+	left_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(left_v)
+	Workshop.icon(left_v, Icons.get_symbol("mortar"), 28, "捣药配方。点选已知配方，或从背包拖入原料探索新配方。")
 	_recipe_list = VBoxContainer.new()
-	_recipe_list.add_theme_constant_override("separation", 8)
+	_recipe_list.add_theme_constant_override("separation", 6)
 	left_v.add_child(_recipe_list)
-
-	left_v.add_child(HSeparator.new())
-
 	_alchemy_box = VBoxContainer.new()
-	_alchemy_box.add_theme_constant_override("separation", 8)
+	_alchemy_box.add_theme_constant_override("separation", 6)
 	left_v.add_child(_alchemy_box)
 
-	# Right workspace
 	var right_v := VBoxContainer.new()
 	right_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	right_v.add_theme_constant_override("separation", 10)
+	right_v.add_theme_constant_override("separation", 8)
 	body.add_child(right_v)
+	var selected_row := HBoxContainer.new()
+	selected_row.add_theme_constant_override("separation", 8)
+	right_v.add_child(selected_row)
+	_product_icon = Workshop.icon(selected_row, Icons.get_symbol("mystery"), 40, "配方产物")
+	_recipe_title_lbl = Workshop.label(selected_row, "", 22, _UIPanelStyle.CREAM)
+	_recipe_title_lbl.clip_text = true
+	_recipe_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_input_row = HBoxContainer.new()
+	_input_row.add_theme_constant_override("separation", 10)
+	selected_row.add_child(_input_row)
 
-	_recipe_title_lbl = Label.new()
-	_recipe_title_lbl.add_theme_font_size_override("font_size", 25)
-	right_v.add_child(_recipe_title_lbl)
-
-	_recipe_desc_lbl = Label.new()
-	_recipe_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
-	_recipe_desc_lbl.add_theme_font_size_override("font_size", 20)
-	right_v.add_child(_recipe_desc_lbl)
-
-	_bowl_status_lbl = Label.new()
-	_bowl_status_lbl.add_theme_font_size_override("font_size", 20)
-	_bowl_status_lbl.add_theme_color_override("font_color", Color(0.55, 0.96, 0.85))
-	right_v.add_child(_bowl_status_lbl)
-
-	# 3D-in-2D SubViewport Stage (Kingdom: Two Crowns pixelated 3D-on-2D-plane vessel!)
+	var stage_panel := PanelContainer.new()
+	_UIPanelStyle.inset(stage_panel)
+	stage_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right_v.add_child(stage_panel)
 	_stage_holder = Control.new()
+	_stage_holder.custom_minimum_size.y = 122
 	_stage_holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_stage_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	right_v.add_child(_stage_holder)
-
-	var stage_bg := ColorRect.new()
-	stage_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	stage_bg.color = Color(0.08, 0.10, 0.14)
-	stage_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_stage_holder.add_child(stage_bg)
-
+	stage_panel.add_child(_stage_holder)
+	Workshop.ring_stage(_stage_holder)
 	_vp_container = SubViewportContainer.new()
 	_vp_container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_vp_container.stretch = true
@@ -429,8 +417,7 @@ func _build_ui() -> void:
 		smat.set_shader_parameter("color_steps", 12.0)
 		smat.set_shader_parameter("enable_outline", true)
 		_vp_container.material = smat
-	_vp_container.mouse_filter = Control.MOUSE_FILTER_STOP
-	_vp_container.gui_input.connect(_on_viewport_input)
+	_vp_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_stage_holder.add_child(_vp_container)
 
 	_viewport = SubViewport.new()
@@ -443,93 +430,65 @@ func _build_ui() -> void:
 
 	_build_3d_mortar_stage()
 
-	_overflow_lbl = Label.new()
-	_overflow_lbl.text = "容器已满 · 溢出损失！"
-	_overflow_lbl.anchor_left = 0.0
-	_overflow_lbl.anchor_right = 1.0
-	_overflow_lbl.anchor_top = 0.0
-	_overflow_lbl.offset_top = 12
-	_overflow_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_overflow_lbl.add_theme_font_size_override("font_size", 26)
-	_overflow_lbl.add_theme_color_override("font_color", Color(1.0, 0.35, 0.30))
-	_overflow_lbl.visible = false
-	_overflow_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_stage_holder.add_child(_overflow_lbl)
+	# Keep pointer coordinates in stage pixels and let the main viewport own its tooltip.
+	_stage_input = Control.new()
+	_stage_input.mouse_filter = Control.MOUSE_FILTER_STOP
+	_stage_input.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_stage_input.gui_input.connect(_on_viewport_input)
+	_stage_holder.add_child(_stage_input)
+	_overflow_icon = Workshop.icon(_stage_holder, Icons.get_symbol("pour"), 32)
+	_overflow_icon.position = Vector2(12, 12)
+	_overflow_icon.visible = false
 
-	# Progress bar row
 	var prog_row := HBoxContainer.new()
-	prog_row.add_theme_constant_override("separation", 12)
+	prog_row.add_theme_constant_override("separation", 8)
 	right_v.add_child(prog_row)
-
-	var pl := Label.new()
-	pl.text = "捣药进度："
-	pl.add_theme_font_size_override("font_size", 21)
-	prog_row.add_child(pl)
-
 	_progress_bar = ProgressBar.new()
-	_progress_bar.min_value = 0.0
-	_progress_bar.max_value = 100.0
-	_progress_bar.custom_minimum_size = Vector2(0, 36)
+	_progress_bar.custom_minimum_size = Vector2(40, 22)
 	_progress_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_progress_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	prog_row.add_child(_progress_bar)
-
 	_start_btn = Button.new()
-	_start_btn.text = "投入原料 · 开始捣药"
-	_start_btn.custom_minimum_size = Vector2(246, 46)
-	_start_btn.add_theme_font_size_override("font_size", 21)
+	Workshop.action_button(_start_btn, "mortar", "开始捣药")
+	_UIPanelStyle.symbol_button(_start_btn)
 	_start_btn.pressed.connect(_on_start_grinding)
 	prog_row.add_child(_start_btn)
-
 	_stop_btn = Button.new()
-	_stop_btn.text = "停止并取出余料"
-	_stop_btn.custom_minimum_size = Vector2(180, 46)
-	_stop_btn.add_theme_font_size_override("font_size", 20)
-	_stop_btn.disabled = true
+	Workshop.action_button(_stop_btn, "unequip", "停止研磨并取回剩余原料")
 	_stop_btn.pressed.connect(func(): _stop_and_return_active_inputs(false))
 	prog_row.add_child(_stop_btn)
 
-	# Container storage row
+	right_v.add_child(HSeparator.new())
 	_store_box = HBoxContainer.new()
-	_store_box.add_theme_constant_override("separation", 10)
+	_store_box.add_theme_constant_override("separation", 8)
 	right_v.add_child(_store_box)
-
-	var sl := Label.new()
-	sl.text = "装入容器："
-	sl.add_theme_font_size_override("font_size", 20)
-	_store_box.add_child(sl)
-
+	Workshop.icon(_store_box, Icons.get_symbol("capacity"), 24, "碗内用量 / 容量")
+	_bowl_status_lbl = Workshop.label(_store_box, "", 17, _UIPanelStyle.MINT)
+	_store_box.add_spacer(false)
 	_container_opt = OptionButton.new()
-	_container_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_container_opt.custom_minimum_size = Vector2(220, 44)
-	_container_opt.add_theme_font_size_override("font_size", 20)
+	_container_opt.fit_to_longest_item = false
+	_container_opt.custom_minimum_size = Vector2(68, 40)
+	_container_opt.item_selected.connect(_update_recipient)
 	_store_box.add_child(_container_opt)
-
 	_store_btn = Button.new()
-	_store_btn.text = "倒入选中容器"
-	_store_btn.custom_minimum_size = Vector2(168, 44)
-	_store_btn.add_theme_font_size_override("font_size", 20)
+	Workshop.action_button(_store_btn, "pour", "分装到所选容器")
 	_store_btn.pressed.connect(_on_store_into_container)
 	_store_box.add_child(_store_btn)
-
-	_take_solid_btn = Button.new()
-	_take_solid_btn.text = "收起燃料"
-	_take_solid_btn.custom_minimum_size = Vector2(126, 44)
-	_take_solid_btn.add_theme_font_size_override("font_size", 20)
-	_take_solid_btn.pressed.connect(_on_take_solid_fuel)
-	_store_box.add_child(_take_solid_btn)
-
 	_empty_bowl_btn = Button.new()
-	_empty_bowl_btn.text = "倒空碗内"
-	_empty_bowl_btn.custom_minimum_size = Vector2(120, 44)
-	_empty_bowl_btn.add_theme_font_size_override("font_size", 20)
+	Workshop.action_button(_empty_bowl_btn, "empty", "倒空碗内产物")
 	_empty_bowl_btn.pressed.connect(_on_empty_bowl)
 	_store_box.add_child(_empty_bowl_btn)
 
-	_status_lbl = Label.new()
-	_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
-	_status_lbl.add_theme_font_size_override("font_size", 20)
-	_status_lbl.add_theme_color_override("font_color", Color(0.95, 0.88, 0.50))
-	right_v.add_child(_status_lbl)
+func _repair_station() -> void:
+	if persistent_base == null or inventory == null:
+		return
+	if repair_requested.has_connections():
+		repair_requested.emit()
+	else:
+		var result := persistent_base.repair_device("alchemy_station", inventory)
+		status_message.emit("炼药台已修理。" if result.ok else String(result.reason))
+	_rebuild_recipe_list()
+	_refresh_ui()
 
 func _build_3d_mortar_stage() -> void:
 	_scene_root = Node3D.new()
@@ -845,7 +804,7 @@ func _on_grid_item_dropped_at(info: Dictionary, global_pos: Vector2) -> void:
 	if _mode == "station" and persistent_base != null and persistent_base.is_device_broken("alchemy_station"):
 		status_message.emit("炼药台已损坏，请先修理后再投入原料。")
 		return
-	if _mode == "portable" and (_mortar_tool == null or _mortar_tool.durability <= 0.001 or inventory.stacks.find(_mortar_tool) < 0):
+	if _mode == "portable" and (_mortar_tool == null or _mortar_tool.durability <= 0.001 or not inventory.owns_instance(_mortar_tool)):
 		status_message.emit("当前捣药工具已损坏，无法投入原料。")
 		return
 
@@ -854,7 +813,7 @@ func _on_grid_item_dropped_at(info: Dictionary, global_pos: Vector2) -> void:
 		return
 	var stack_inst := inventory.stacks[stack_idx]
 	var def := stack_inst.get_def()
-	if def == null or def.is_container or def.is_mortar_tool or def.category == "station":
+	if def == null or def.is_container or def.is_mortar_tool or def.category == "station" or not stack_inst.contents.is_empty() or not stack_inst.surface_channels.is_empty():
 		status_message.emit("该物品不能作为原料投入捣药碗")
 		return
 
@@ -868,7 +827,6 @@ func _on_grid_item_dropped_at(info: Dictionary, global_pos: Vector2) -> void:
 	if was_empty:
 		_progress = 0.0
 		_produced_this_batch = 0.0
-		_overflow_this_batch = 0.0
 	_evaluate_active_inputs_recipe()
 	_rebuild_recipe_list()
 	_refresh_ui()
@@ -911,203 +869,241 @@ func _evaluate_active_inputs_recipe() -> void:
 	_active_recipe = {}
 	_active_recipe_is_locked = false
 
+func _hint(node: Control, message: String) -> void:
+	node.mouse_filter = Control.MOUSE_FILTER_STOP
+	node.tooltip_text = message
+	node.accessibility_name = message
+
+func _action_state(button: Button, action: String, reason: String = "") -> void:
+	button.disabled = not reason.is_empty()
+	_hint(button, action if reason.is_empty() else action + "。 " + reason)
+
+func _clear_row(row: Container) -> void:
+	for child in row.get_children():
+		row.remove_child(child)
+		child.queue_free()
+
 func _rebuild_recipe_list() -> void:
-	for c in _recipe_list.get_children():
-		c.queue_free()
-	for r in RecipeUnlockManager.get_unlocked_mortar_recipes():
-		var btn := Button.new()
-		var can: bool = inventory != null and inventory.has_ingredients(r["inputs"])
-		var selected: bool = (not _mystery_mode) and (not _selected_recipe.is_empty() and String(_selected_recipe.get("id", "")) == String(r["id"]))
-		var prefix := "▶ " if selected else "  "
-		btn.text = "%s%s %s" % [prefix, r["name"], "[可捣]" if can else "[缺料]"]
-		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn.custom_minimum_size = Vector2(0, 46)
-		btn.add_theme_font_size_override("font_size", 21)
-		btn.disabled = _is_grinding or not _active_inputs.is_empty()
-		btn.pressed.connect(func():
-			if _is_grinding or not _active_inputs.is_empty():
-				return
-			_selected_recipe = r
+	_clear_row(_recipe_list)
+	for recipe in RecipeUnlockManager.get_unlocked_mortar_recipes():
+		var selected: bool = not _mystery_mode and String(_selected_recipe.get("id", "")) == String(recipe.id)
+		var product := ItemDatabase.get_item(String(recipe.output_id))
+		var title := product.display_name if product != null else String(recipe.name)
+		var button := Workshop.recipe_button(_recipe_list, String(recipe.output_id), title, selected)
+		var hint := title + "。 " + String(recipe.get("description", ""))
+		if inventory != null and not inventory.has_ingredients(recipe.inputs):
+			hint += "\n背包中可直接使用的原料不足，可选择配方查看数量。"
+		_action_state(button, hint, "先取回碗内余料，再更换配方。" if not _active_inputs.is_empty() else "")
+		button.pressed.connect(func():
+			_selected_recipe = recipe
 			_rebuild_recipe_list()
 			_refresh_ui()
 		)
-		_recipe_list.add_child(btn)
 
 	if _mystery_mode:
-		var mbtn := Button.new()
-		mbtn.text = "▶ ？？？"
-		mbtn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		mbtn.custom_minimum_size = Vector2(0, 46)
-		mbtn.add_theme_font_size_override("font_size", 21)
-		mbtn.add_theme_color_override("font_color", Color(0.88, 0.62, 1.0))
-		mbtn.disabled = true
-		_recipe_list.add_child(mbtn)
+		var mystery := Button.new()
+		Workshop.action_button(mystery, "mystery", "未知配方。研磨已投入的原料，探索它们的反应。")
+		_UIPanelStyle.symbol_button(mystery)
+		mystery.disabled = true
+		_recipe_list.add_child(mystery)
 
-	for c in _alchemy_box.get_children():
-		c.queue_free()
-	if _mode == "station":
-		var at := Label.new()
-		at.text = "炼药台进阶精炼"
-		at.add_theme_font_size_override("font_size", 23)
-		at.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
-		_alchemy_box.add_child(at)
-		for ar in ItemDatabase.get_alchemy_recipes():
-			var gel_have := inventory.get_total_container_content("gel_paste") if inventory != null else 0.0
-			var fuel_have := persistent_base.core_fuel_units if persistent_base != null else 0.0
-			var st_broken: bool = persistent_base != null and persistent_base.is_device_broken("alchemy_station")
-			var can_ref := (not _is_grinding) and (not st_broken) and gel_have + 0.0001 >= float(ar["requires_gel_units"]) and fuel_have + 0.0001 >= float(ar["core_fuel_cost"])
-			var b := Button.new()
-			b.text = "%s\n需:容器凝胶%.1f + 核心燃料%.1f" % [ar["name"], float(ar["requires_gel_units"]), float(ar["core_fuel_cost"])]
-			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			b.custom_minimum_size = Vector2(0, 62)
-			b.add_theme_font_size_override("font_size", 19)
-			b.disabled = not can_ref
-			b.pressed.connect(func(): _on_alchemy_refine(ar))
-			_alchemy_box.add_child(b)
-	else:
-		var tip := Label.new()
-		tip.autowrap_mode = TextServer.AUTOWRAP_WORD
-		tip.add_theme_font_size_override("font_size", 18)
-		tip.add_theme_color_override("font_color", Color(0.85, 0.78, 0.56))
-		tip.text = "便携捣药提示：\n• 木碗兼具容器，碗内原有液体会与新产物永久混合\n• 超出容量的部分将溢出损失\n• 捣药持续消耗耐久，精炼需返回飞船炼药台"
-		_alchemy_box.add_child(tip)
+	_clear_row(_alchemy_box)
+	_alchemy_box.visible = _mode == "station"
+	if not _alchemy_box.visible:
+		return
+	_alchemy_box.add_child(HSeparator.new())
+	Workshop.icon(_alchemy_box, Icons.get_symbol("station"), 28, "炼药台精炼。使用容器中的凝胶与核心燃料炼制药剂。")
+	for recipe in ItemDatabase.get_alchemy_recipes():
+		if not RecipeUnlockManager.is_unlocked(recipe.id):
+			continue
+		var gel_have := inventory.get_total_container_content("gel_paste") if inventory != null else 0.0
+		var fuel_have := persistent_base.core_fuel_units if persistent_base != null else 0.0
+		var product := ItemDatabase.get_item(String(recipe.output_id))
+		var title := product.display_name if product != null else String(recipe.name)
+		var button := Workshop.recipe_button(_alchemy_box, String(recipe.output_id), title, false)
+		var hint := "精炼%s。%s\n凝胶 %s / %s，核心燃料 %s / %s（持有 / 所需）" % [
+			title, String(recipe.get("description", "")), ItemInstance.format_units(gel_have),
+			ItemInstance.format_units(float(recipe.requires_gel_units)), ItemInstance.format_units(fuel_have),
+			ItemInstance.format_units(float(recipe.core_fuel_cost))]
+		var reason := ""
+		if _is_grinding: reason = "正在研磨，取回余料后可精炼。"
+		elif persistent_base == null: reason = "需要飞船炼药台。"
+		elif persistent_base.is_device_broken("alchemy_station"): reason = "炼药台已损坏，请先修理。"
+		elif gel_have < float(recipe.requires_gel_units): reason = "容器中的凝胶不足。"
+		elif fuel_have < float(recipe.core_fuel_cost): reason = "核心燃料不足。"
+		elif not _refine_batch_fits(_plan_refinement(recipe)): reason = "研钵空间不足，请先分装。"
+		_action_state(button, hint, reason)
+		button.pressed.connect(func(): _on_alchemy_refine(recipe))
+
+func _refresh_recipe_preview() -> void:
+	var known := not _mystery_mode and not _selected_recipe.is_empty()
+	var product := ItemDatabase.get_item(String(_selected_recipe.output_id)) if known else null
+	_product_icon.texture = Icons.get_icon(String(_selected_recipe.output_id)) if known else Icons.get_symbol("mystery")
+	var title := product.display_name if product != null else "未知配方"
+	var hint := title + "。 " + String(_selected_recipe.get("description", "")) if known else "未知配方。将背包中的原料拖入研钵，尝试不同的组合。"
+	_recipe_title_lbl.text = title if known else ""
+	_hint(_product_icon, hint)
+	_hint(_recipe_title_lbl, hint)
+
+	# Keep the hover targets stable as the pestle advances and refreshes the panel.
+	var amounts := {}
+	var needed := {}
+	if not _active_inputs.is_empty():
+		for ingredient in _active_inputs:
+			amounts[ingredient.item_id] = int(amounts.get(ingredient.item_id, 0)) + 1
+	elif known:
+		for ingredient in _selected_recipe.inputs:
+			var id := String(ingredient.item_id)
+			amounts[id] = 0
+			needed[id] = int(ingredient.count)
+		for stack in inventory.stacks:
+			if amounts.has(stack.item_id) and not stack.has_instance_data():
+				amounts[stack.item_id] += stack.count
+	var i := 0
+	for id: String in amounts:
+		var chip: HBoxContainer
+		if i < _input_row.get_child_count():
+			chip = _input_row.get_child(i)
+		else:
+			chip = HBoxContainer.new()
+			_input_row.add_child(chip)
+			Workshop.icon(chip, null, 28)
+			Workshop.label(chip, "", 16, _UIPanelStyle.MUTED)
+		var icon := chip.get_child(0) as TextureRect
+		var label := chip.get_child(1) as Label
+		icon.texture = Icons.get_icon(id)
+		var item := ItemDatabase.get_item(id)
+		var name_text := item.display_name if item != null else id
+		if needed.has(id):
+			label.text = "%d/%d" % [int(amounts[id]), int(needed[id])]
+			_hint(chip, "%s。背包可用 %d 份，配方需要 %d 份。" % [name_text, int(amounts[id]), int(needed[id])])
+		else:
+			label.text = "×%d" % int(amounts[id])
+			_hint(chip, "碗内原料。%s ×%d" % [name_text, int(amounts[id])])
+		i += 1
+	while _input_row.get_child_count() > i:
+		var unused := _input_row.get_child(i)
+		_input_row.remove_child(unused)
+		unused.queue_free()
 
 func _refresh_ui() -> void:
+	_inventory_dirty = false
 	if inventory == null:
 		return
-	var eff_pct := int(round(_get_active_efficiency() * 100.0))
-	if _mode == "station":
-		_title_lbl.text = "飞船炼药台 · 3D 捣药与精炼"
-		var dur := persistent_base.alchemy_durability if persistent_base != null else 100.0
-		var broken: bool = persistent_base != null and persistent_base.is_device_broken("alchemy_station")
-		_mode_info_lbl.text = "装置：飞船炼药台 | 耐久 %d%% %s | 捣药效率：%d%% | 独立石研钵（不损工具耐久）" % [
-			int(round(dur)), "[已损坏]" if broken else "", eff_pct
-		]
-		_repair_btn.visible = true
-		_repair_btn.disabled = (dur >= 99.9)
-	else:
-		var tdef := _mortar_tool.get_def() if _mortar_tool != null else null
-		var tname := tdef.display_name if tdef != null else "便携捣药碗"
-		var tdur := _mortar_tool.durability if _mortar_tool != null else 0.0
-		_title_lbl.text = "便携捣药（3D）：%s" % tname
-		_mode_info_lbl.text = "工具：%s | 当前耐久：%d%% | 捣药效率：%d%% | 捣药将持续消耗工具耐久" % [
-			tname, int(round(tdur)), eff_pct
-		]
-		_repair_btn.visible = false
-
-	if _mystery_mode:
-		_recipe_title_lbl.text = "当前配方：？？？"
-		var counts: Dictionary = {}
-		for inst in _active_inputs:
-			if inst != null:
-				counts[inst.item_id] = int(counts.get(inst.item_id, 0)) + 1
-		var mat_parts: Array[String] = []
-		for iid in counts.keys():
-			var idef := ItemDatabase.get_item(String(iid))
-			var iname := idef.display_name if idef != null else String(iid)
-			mat_parts.append("%s ×%d" % [iname, int(counts[iid])])
-		_recipe_desc_lbl.text = "碗内材料：%s\n说明：尝试拖动药杵下砸或推磨，观察是否能产生反应。" % (" + ".join(mat_parts))
-	elif not _selected_recipe.is_empty():
-		_recipe_title_lbl.text = "当前配方：%s" % _selected_recipe["name"]
-		var parts: Array[String] = []
-		for inp in _selected_recipe["inputs"]:
-			var idef := ItemDatabase.get_item(String(inp["item_id"]))
-			var iname := idef.display_name if idef != null else String(inp["item_id"])
-			var have: int = inventory.get_item_count(String(inp["item_id"]))
-			parts.append("%s ×%d (拥有 %d)" % [iname, int(inp["count"]), have])
-		_recipe_desc_lbl.text = "原料：%s\n说明：%s" % [" + ".join(parts), String(_selected_recipe["description"])]
-	else:
-		_recipe_title_lbl.text = "请选择左侧配方或拖入原料"
-		_recipe_desc_lbl.text = ""
-
-	var bowl_dict := _get_active_bowl_contents()
+	var station := _mode == "station"
+	var durability := 100.0
+	if station and persistent_base != null: durability = persistent_base.alchemy_durability
+	elif not station: durability = _mortar_tool.durability if _mortar_tool != null else 0.0
+	_mode_icon.texture = Icons.get_symbol("station" if station else "mortar")
+	var mode_hint := "飞船炼药台。可捣药或精炼，碗内产物留存在台上。"
+	if not station:
+		var tool_def := _mortar_tool.get_def() if _mortar_tool != null else null
+		mode_hint = "便携捣药 · %s。研磨消耗工具耐久，产物留在此工具中。" % (tool_def.display_name if tool_def != null else "研钵")
+	_hint(_mode_icon, mode_hint + "\n研磨效率 %d%%" % roundi(_get_active_efficiency() * 100.0))
+	_durability_meter.value = durability
+	var condition := "耐久 %d%%。耗尽后无法继续捣药。" % roundi(durability)
+	_hint(_durability_icon, condition)
+	_hint(_durability_meter, condition)
+	_repair_btn.visible = station
+	if station:
+		var repair_reason := ""
+		if persistent_base == null: repair_reason = "需要飞船炼药台。"
+		elif durability >= GameConfig.DEVICE_MAX_DURABILITY - 0.1: repair_reason = "耐久已满。"
+		elif not inventory.has_ingredients([{"item_id": "mat_crystal", "count": 1}, {"item_id": "mat_resin", "count": 1}]): repair_reason = "修理材料不足。"
+		_action_state(_repair_btn, "修理炼药台，恢复 %d 耐久。消耗辉能晶 ×1、导能树脂 ×1" % int(GameConfig.DEVICE_REPAIR_AMOUNT), repair_reason)
+	_refresh_recipe_preview()
+	var bowl := _get_active_bowl_contents()
 	var used := _get_bowl_total_units()
 	var cap := _get_active_bowl_capacity()
-	var summary := "空"
-	if used > 0.001:
-		var segs: Array[String] = []
-		for cid in bowl_dict.keys():
-			var amt := float(bowl_dict[cid])
-			if amt <= 0.001:
-				continue
-			var cid_str := String(cid)
-			var cdef := ItemDatabase.get_item(cid_str)
-			var cname := "未知药液" if not RecipeUnlockManager.is_product_known(cid_str) else (cdef.display_name if cdef != null else cid_str)
-			segs.append("%s %.2f" % [cname, amt])
-		var mix_tag := " [混合·不可分离]" if segs.size() > 1 else ""
-		summary = " + ".join(segs) + mix_tag
-	var bowl_owner := "木碗自身容器" if _is_dual_container_tool() else "研钵碗内"
-	_bowl_status_lbl.text = "%s (%.2f / %.1f)：%s" % [bowl_owner, used, cap, summary]
-
+	var fill := "<0.01" if used > 0.0 and used < 0.01 else String.num(used, 2)
+	_bowl_status_lbl.text = "%s / %s" % [fill, String.num(cap, 2)]
+	var parts: PackedStringArray = []
+	for id: String in bowl:
+		if float(bowl[id]) <= 0.0: continue
+		var item := ItemDatabase.get_item(id)
+		var known := RecipeUnlockManager.is_product_known(id) and item != null
+		parts.append("%s ×%s" % [item.display_name if known else "未知药液", ItemInstance.format_units(float(bowl[id]))])
+	_hint(_bowl_status_lbl, "碗内用量 / 容量。%s / %s\n%s" % [ItemInstance.format_units(used),
+		ItemInstance.format_units(cap), "空碗" if parts.is_empty() else "、".join(parts)])
 	_progress_bar.value = _progress
+	_hint(_progress_bar, "研磨进度 %d%%" % roundi(_progress))
 
-	var station_broken: bool = (_mode == "station" and persistent_base != null and persistent_base.is_device_broken("alchemy_station"))
-	var tool_broken: bool = (_mode == "portable" and (_mortar_tool == null or _mortar_tool.durability <= 0.001 or inventory.stacks.find(_mortar_tool) < 0))
-	var can_start: bool = (not _is_grinding) and _active_inputs.is_empty() and (not station_broken) and (not tool_broken) and (not _selected_recipe.is_empty()) and inventory.has_ingredients(_selected_recipe["inputs"])
-	_start_btn.disabled = not can_start
-	_start_btn.text = "捣药进行中 (%.0f%%)" % _progress if _is_grinding else "投入原料 · 开始捣药"
-	if _stop_btn != null:
-		_stop_btn.disabled = (not _is_grinding) and _active_inputs.is_empty()
+	var broken := durability <= 0.001 or (not station and not inventory.owns_instance(_mortar_tool))
+	var reason := ""
+	if broken: reason = "炼药台已损坏，请先修理。" if station else "便携工具已损坏或不在背包中。"
+	elif _is_grinding or not _active_inputs.is_empty(): reason = "碗中已有原料，拖动药杵继续研磨。"
+	elif _selected_recipe.is_empty(): reason = "请选择已知配方，或直接拖入原料。"
+	elif not inventory.has_ingredients(_selected_recipe.inputs): reason = "背包中缺少可直接用于该配方的原料。"
+	_action_state(_start_btn, "按配方投入原料并开始捣药", reason)
+	_action_state(_stop_btn, "停止研磨并取回剩余原料", "碗中没有待取回的原料。" if _active_inputs.is_empty() else "")
+	var stage_hint := "选择配方开始捣药，或从背包拖入原料。按住药杵向下敲击，或在碗底左右研磨。"
+	if broken: stage_hint = reason
+	elif _is_grinding and _active_recipe.is_empty(): stage_hint = "这组原料尚未产生反应。可以继续投入原料，或取回余料。"
+	elif used >= cap: stage_hint = "碗已满。先分装或倒空，再继续研磨。"
+	elif _is_grinding: stage_hint = "按住药杵向下敲击，或在碗底左右研磨。"
+	_hint(_stage_input, stage_hint)
 
-	_container_opt.clear()
-	_container_refs.clear()
-	for c in inventory.get_containers():
-		if _is_dual_container_tool() and c == _mortar_tool:
-			continue
-		var cdef := c.get_def()
-		var cname := cdef.display_name if cdef != null else c.item_id
-		_container_refs.append(c)
-		_container_opt.add_item("%s (%.1f/%.1f %s)" % [cname, c.get_contents_total_units(), c.get_container_capacity(), c.get_contents_summary()])
-
-	var has_contents := used > 0.001
-	var has_fuel := float(bowl_dict.get("fuel", 0.0)) >= 0.999
-	_store_btn.disabled = (not has_contents) or _container_refs.is_empty()
-	_take_solid_btn.visible = has_fuel
-	_take_solid_btn.disabled = not has_fuel
-	_empty_bowl_btn.disabled = not has_contents
-
-	if _is_grinding:
-		_status_lbl.text = "按住拖动 3D【药杵】：快速【向下砸】大块推进，在碗底【左右推磨】稳定推进，3D 原料随重力落底被捣碎！"
-	elif tool_broken:
-		_status_lbl.text = "当前捣药工具已损坏！请重新制作木碗或使用飞船炼药台。"
-	elif station_broken:
-		_status_lbl.text = "炼药台已损坏，请先点击右上角「修理炼药台」。"
-	elif has_contents and not _is_dual_container_tool():
-		_status_lbl.text = "成品正留在碗内！请选择下方容器装入（或收起固体燃料）；若无容器请按 C 制作木碗或晶石药瓶。"
-	elif _is_dual_container_tool() and has_contents:
-		_status_lbl.text = "产物已直接留在木碗内（可关闭后在背包直接饮用，或倒入其他容器；继续捣药将与现有内容物混合）。"
-	else:
-		_status_lbl.text = "选择左侧配方，点击「投入原料 · 开始捣药」，3D 原料将落入碗底，拖动药杵下砸或推磨。"
-
+	_refresh_recipients()
+	_action_state(_empty_bowl_btn, "倒空碗内所有产物", "碗内没有产物。" if used <= 0.0 else "")
 	_update_3d_bowl_visuals()
+
+func _refresh_recipients() -> void:
+	var choices := inventory.get_containers(true)
+	if _is_dual_container_tool():
+		choices.erase(_mortar_tool)
+	if choices != _container_refs:
+		var previous: ItemInstance
+		if _container_opt.selected >= 0 and _container_opt.selected < _container_refs.size():
+			previous = _container_refs[_container_opt.selected]
+		_container_opt.clear()
+		_container_refs.assign(choices)
+		for vessel in choices:
+			_container_opt.add_icon_item(Icons.get_icon(vessel.item_id), "")
+		if previous != null and choices.has(previous):
+			_container_opt.select(choices.find(previous))
+	for i in _container_refs.size():
+		var vessel := _container_refs[i]
+		var def := vessel.get_def()
+		var title := def.display_name if def != null else vessel.item_id
+		if vessel == inventory.main_hand_item:
+			title += "（主手）"
+		var caption := "%s · %s/%s · %s" % [title, ItemInstance.format_units(vessel.get_contents_total_units()),
+			ItemInstance.format_units(vessel.get_container_capacity()), vessel.get_contents_summary()]
+		if _container_opt.get_item_text(i) != caption:
+			_container_opt.set_item_text(i, caption)
+	_update_recipient(_container_opt.selected)
+
+func _update_recipient(index: int) -> void:
+	var target: ItemInstance = _container_refs[index] if index >= 0 and index < _container_refs.size() else null
+	var caption := "背包里没有可用于分装的容器。"
+	if target != null: caption = _container_opt.get_item_text(index)
+	_container_opt.text = ""
+	_container_opt.icon = Icons.get_symbol("container") if target == null else Icons.get_icon(target.item_id)
+	_action_state(_container_opt, "选择分装容器。 " + caption, "可制作木碗或药瓶。" if target == null else "")
+	var reason := ""
+	if _get_bowl_total_units() <= 0.0: reason = "碗内没有产物。"
+	elif target == null: reason = caption
+	elif target.get_contents_total_units() >= target.get_container_capacity(): reason = "所选容器已满，请更换容器。"
+	elif _mode == "station" and inventory.get_free_carry_mass() <= 0.0 and ItemInstance.substance_mass(_get_active_bowl_contents()) > 0.0: reason = "背包负重已满。"
+	_action_state(_store_btn, "将碗内产物分装到所选容器", reason)
 
 func _on_start_grinding() -> void:
 	if _is_grinding or not _active_inputs.is_empty() or _selected_recipe.is_empty() or inventory == null:
 		return
 	if _mode == "station" and persistent_base != null and persistent_base.is_device_broken("alchemy_station"):
 		return
-	if _mode == "portable" and (_mortar_tool == null or _mortar_tool.durability <= 0.001):
+	if _mode == "portable" and (_mortar_tool == null or _mortar_tool.durability <= 0.001 or not inventory.owns_instance(_mortar_tool)):
+		return
+	if not RecipeUnlockManager.is_unlocked(_selected_recipe.id):
 		return
 	var inputs: Array = _selected_recipe.get("inputs", [])
-	if not inventory.has_ingredients(inputs):
-		return
-
-	_active_inputs.clear()
-	for inp in inputs:
-		var iid := String(inp["item_id"])
-		var cnt := maxi(int(inp.get("count", 1)), 1)
-		for _c in range(cnt):
-			var taken := inventory.take_one_unit_for_brewing(iid)
-			if taken != null:
-				_active_inputs.append(taken)
-
+	_active_inputs = inventory.take_ingredients(inputs)
 	if _active_inputs.is_empty():
 		return
 
 	_is_grinding = true
 	_progress = 0.0
 	_produced_this_batch = 0.0
-	_overflow_this_batch = 0.0
 	_spawn_3d_ingredients_for_recipe(_selected_recipe)
 	_evaluate_active_inputs_recipe()
 	_rebuild_recipe_list()
@@ -1115,12 +1111,18 @@ func _on_start_grinding() -> void:
 
 func _return_surviving_active_inputs() -> int:
 	var returned := 0
-	if inventory != null:
-		for inst in _active_inputs:
-			if inst != null and inst.durability > 0.001:
-				inventory.add_item(inst.item_id, 1, inst.durability)
-				returned += 1
+	var displaced: Array[ItemInstance] = []
+	var inputs := _active_inputs.duplicate()
 	_active_inputs.clear()
+	for inst: ItemInstance in inputs:
+		if inst.durability > 0.001:
+			if inventory.add_instance(inst):
+				returned += 1
+			else:
+				displaced.append(inst)
+	if not displaced.is_empty():
+		inventory.items_auto_ejected.emit(displaced)
+		status_message.emit("负重已满，未能收回的原料已落在身旁。")
 	return returned
 
 func _stop_and_return_active_inputs(silent: bool = false) -> void:
@@ -1145,37 +1147,60 @@ func _stop_and_return_active_inputs(silent: bool = false) -> void:
 		_refresh_ui()
 
 func _on_alchemy_refine(ar: Dictionary) -> void:
-	if _is_grinding or inventory == null or persistent_base == null:
+	if _mode != "station" or _is_grinding or inventory == null or persistent_base == null:
 		return
 	if persistent_base.is_device_broken("alchemy_station"):
 		return
-	var need_gel := float(ar["requires_gel_units"])
-	var need_fuel := float(ar["core_fuel_cost"])
-	if persistent_base.core_fuel_units + 0.0001 < need_fuel:
+	if not RecipeUnlockManager.is_unlocked(ar.id):
 		return
-	if not inventory.consume_container_content("gel_paste", need_gel):
+	var fuel_cost := float(ar.core_fuel_cost)
+	if persistent_base.core_fuel_units < fuel_cost:
 		return
-	persistent_base.consume_core_fuel(need_fuel)
-	var out_id := String(ar["output_id"])
-	var out_units := float(ar["output_units"])
-	_add_to_station_bowl(out_id, out_units)
+	var batch := _plan_refinement(ar)
+	if batch.is_empty():
+		return
+	if not _refine_batch_fits(batch):
+		status_message.emit("研钵无法容纳整批精炼液，请先分装。")
+		return
+	for vessel: ItemInstance in batch.draws:
+		vessel.take_sample(float(batch.draws[vessel]))
+	Mix.add(_station_bowl_contents, batch.products, _get_active_bowl_capacity())
+	persistent_base.consume_core_fuel(fuel_cost)
+	inventory.inventory_changed.emit()
 	mortar_sfx.emit("complete")
 	_spawn_3d_fx(Vector3(0, 0.7, 0), Color(0.22, 1.0, 0.78), 14)
-	status_message.emit("炼药台精炼完成！+%.1f 精炼凝胶药剂已注入炼药碗，请装入容器。" % out_units)
+	status_message.emit("炼药台精炼完成！%.2f 份药剂已注入研钵。" % float(ar.output_units))
 	_rebuild_recipe_list()
 	_refresh_ui()
 
-func _add_to_station_bowl(content_id: String, amount: float) -> Dictionary:
-	var cap := 8.0
-	var used := 0.0
-	for v in _station_bowl_contents.values():
-		used += float(v)
-	var space := maxf(0.0, cap - used)
-	var added := minf(space, amount)
-	var overflow := maxf(0.0, amount - added)
-	if added > 0.0001:
-		_station_bowl_contents[content_id] = float(_station_bowl_contents.get(content_id, 0.0)) + added
-	return {"added": added, "overflow": overflow}
+func _plan_refinement(ar: Dictionary) -> Dictionary:
+	var need_gel := float(ar.requires_gel_units)
+	var draws := {}
+	var products := {}
+	for vessel in inventory.get_containers():
+		var gel := float(vessel.contents.get("gel_paste", 0.0))
+		if gel <= 0.0:
+			continue
+		var sample := Mix.sample(vessel.contents, minf(1.0, need_gel / gel) * vessel.get_contents_total_units())
+		draws[vessel] = Mix.total(sample)
+		need_gel -= float(sample.get("gel_paste", 0.0))
+		for id in sample:
+			if id != "gel_paste":
+				products[id] = float(products.get(id, 0.0)) + float(sample[id])
+		if need_gel <= 0.0:
+			break
+	if need_gel > 1e-12:
+		return {}
+	var out_id := String(ar["output_id"])
+	var output_units := float(ar["output_units"])
+	products[out_id] = float(products.get(out_id, 0.0)) + output_units
+	return {"draws": draws, "products": products}
+
+func _refine_batch_fits(batch: Dictionary) -> bool:
+	if batch.is_empty():
+		return false
+	var candidate := _station_bowl_contents.duplicate()
+	return Mix.add(candidate, batch.products, _get_active_bowl_capacity()) == batch.products
 
 func _advance_grinding(delta_progress: float, is_pound: bool, dir_x: float = 0.0) -> void:
 	if not _is_grinding or delta_progress <= 0.0:
@@ -1202,8 +1227,6 @@ func _advance_grinding(delta_progress: float, is_pound: bool, dir_x: float = 0.0
 			_grind_sfx_cd = 0.22
 			mortar_sfx.emit("grind")
 			_spawn_3d_fx(Vector3(_pestle_pos_3d.x, 0.38, 0.0), neutral_col, 3)
-		if _status_lbl != null:
-			_status_lbl.text = "碗内材料组合未形成有效反应，无法捣出产物（可点击「停止并取出余料」取回材料）。"
 		return
 
 	var eff := _get_active_efficiency()
@@ -1241,31 +1264,29 @@ func _advance_grinding(delta_progress: float, is_pound: bool, dir_x: float = 0.0
 	if effective_pct_gain <= 0.0001:
 		return
 
+	if _mode == "portable" and (_mortar_tool == null or not inventory.owns_instance(_mortar_tool)):
+		_stop_and_return_active_inputs()
+		return
+	var active_recipe_id := String(_active_recipe["id"])
+	var out_id := String(_active_recipe["output_id"])
+	var out_units := float(_active_recipe["output_units"])
+	if out_units <= 0.0:
+		return
+	var produced := out_units * (effective_pct_gain / 100.0)
+	var accepted := Mix.total(Mix.add(_get_active_bowl_contents(), {out_id: produced}, _get_active_bowl_capacity()))
+	if accepted < produced:
+		_overflow_flash = 1.0
+	if accepted <= 0.0:
+		_hint(_stage_input, "碗已满。先分装或倒空，再继续研磨。")
+		return
+	effective_pct_gain = minf(effective_pct_gain, 100.0 * accepted / out_units)
 	for inst in _active_inputs:
 		if inst != null:
 			var rate := float(req_map.get(inst.item_id, 1.0)) / maxf(1.0, float(actual_map.get(inst.item_id, 0.0)))
 			inst.durability = maxf(0.0, inst.durability - effective_pct_gain * rate)
 
 	_progress = minf(100.0, _progress + effective_pct_gain)
-	var active_recipe_id := String(_active_recipe["id"])
-	var out_id := String(_active_recipe["output_id"])
-	var out_units := float(_active_recipe["output_units"])
-	var produced_delta := out_units * (effective_pct_gain / 100.0)
-	_produced_this_batch += produced_delta
-
-	var ovf := 0.0
-	if _is_dual_container_tool():
-		var res := _mortar_tool.add_to_container(out_id, produced_delta)
-		ovf = float(res["overflow"])
-		inventory.inventory_changed.emit()
-	else:
-		var res2 := _add_to_station_bowl(out_id, produced_delta)
-		ovf = float(res2["overflow"])
-
-	if ovf > 0.0001:
-		_overflow_this_batch += ovf
-		_overflow_flash = 1.0
-		_spawn_3d_fx(Vector3(randf_range(-0.9, 0.9), 1.05, 0.4), Color(1.0, 0.35, 0.28), 8)
+	_produced_this_batch += accepted
 
 	var broke := false
 	if _mode == "portable" and _mortar_tool != null:
@@ -1285,13 +1306,15 @@ func _advance_grinding(delta_progress: float, is_pound: bool, dir_x: float = 0.0
 		_spawn_3d_fx(Vector3(_pestle_pos_3d.x, 0.38, 0.0), fx_col, 4)
 
 	if broke:
+		var lost := _mortar_tool.get_contents_total_units()
+		_mortar_tool.contents.clear()
 		_return_surviving_active_inputs()
 		_is_grinding = false
 		_pestle_grabbed = false
 		_mortar_tool = null
 		_clear_3d_ingredients()
 		_evaluate_active_inputs_recipe()
-		status_message.emit("木碗耐久耗尽碎裂了！捣药中断，剩余原料已退回背包。")
+		status_message.emit("捣药具碎裂，洒落 %.2f 份内容物。已取出剩余原料。" % lost)
 		_rebuild_recipe_list()
 		_refresh_ui()
 		return
@@ -1312,10 +1335,7 @@ func _advance_grinding(delta_progress: float, is_pound: bool, dir_x: float = 0.0
 		_clear_3d_ingredients()
 		_evaluate_active_inputs_recipe()
 		mortar_sfx.emit("complete")
-		if _overflow_this_batch > 0.01:
-			status_message.emit("捣药完成！产出 %s（容器已满，溢出损失 %.2f）" % [oname, _overflow_this_batch])
-		else:
-			status_message.emit("捣药完成！产出 %.2f 份 %s" % [_produced_this_batch, oname])
+		status_message.emit("捣药完成！产出 %.2f 份 %s" % [_produced_this_batch, oname])
 		craft_completed.emit(active_recipe_id, int(round(_produced_this_batch)), out_id)
 		_rebuild_recipe_list()
 	elif any_depleted:
@@ -1336,56 +1356,39 @@ func _on_store_into_container() -> void:
 	if sel < 0 or sel >= _container_refs.size():
 		return
 	var target := _container_refs[sel]
+	var limit := _transfer_limit(target)
+	_pour_dialog.choose(target, limit, func(units: float): _store_portion(target, units))
+
+func _transfer_limit(target: ItemInstance) -> float:
 	var src := _get_active_bowl_contents()
-	if src.is_empty():
+	var available := Mix.total(src)
+	if _mode == "station":
+		# Portable tools already count their contents towards the carried mass.
+		var mass := ItemInstance.substance_mass(src)
+		if mass > 0.0:
+			available *= clampf(inventory.get_free_carry_mass() / mass, 0.0, 1.0)
+	return minf(available, target.get_container_capacity() - target.get_contents_total_units())
+
+func _store_portion(target: ItemInstance, units: float) -> void:
+	if not inventory.owns_instance(target) or (_mode == "portable" and (target == _mortar_tool or not inventory.owns_instance(_mortar_tool))):
 		return
-
-	var total_added := 0.0
-	var total_ovf := 0.0
-	var keys := src.keys()
-	for cid in keys:
-		var amt := float(src[cid])
-		if amt <= 0.001:
-			continue
-		var res := target.add_to_container(String(cid), amt)
-		total_added += float(res["added"])
-		total_ovf += float(res["overflow"])
-		src.erase(cid)
-
-	inventory.inventory_changed.emit()
+	var src := _get_active_bowl_contents()
+	units = minf(units, _transfer_limit(target))
+	var moved := Mix.transfer(src, target.contents, units, target.get_container_capacity())
 	var tdef := target.get_def()
 	var tname := tdef.display_name if tdef != null else target.item_id
-	if total_ovf > 0.01:
-		status_message.emit("已装入 %s（%.2f 份，超出容量溢出 %.2f 份）" % [tname, total_added, total_ovf])
+	if moved.is_empty():
+		status_message.emit("未能装入 %s，请检查容器空间与负重。" % tname)
 	else:
-		status_message.emit("已将 %.2f 份产物装入 %s！" % [total_added, tname])
-	_rebuild_recipe_list()
-	_refresh_ui()
-
-func _on_take_solid_fuel() -> void:
-	var src := _get_active_bowl_contents()
-	var amt := float(src.get("fuel", 0.0))
-	var whole := int(floor(amt + 0.0001))
-	if whole <= 0:
-		return
-	var added := inventory.add_item("fuel", whole, 100.0)
-	if added <= 0:
-		status_message.emit("负重不足，无法收起跃迁燃料！")
-		return
-	var left := amt - float(added)
-	if left <= 0.001:
-		src.erase("fuel")
-	else:
-		src["fuel"] = left
-	inventory.inventory_changed.emit()
-	status_message.emit("已收起跃迁燃料 ×%d！" % added)
+		inventory.inventory_changed.emit()
+		status_message.emit("已装入 %s %.2f 份，研钵剩余 %.2f 份。" % [tname, Mix.total(moved), Mix.total(src)])
 	_rebuild_recipe_list()
 	_refresh_ui()
 
 func _on_empty_bowl() -> void:
 	var src := _get_active_bowl_contents()
 	src.clear()
-	if _is_dual_container_tool():
+	if _mode == "portable":
 		inventory.inventory_changed.emit()
 	status_message.emit("已倒空碗内所有内容物。")
 	_rebuild_recipe_list()
@@ -1448,7 +1451,7 @@ func _blend_bowl_color(dict: Dictionary) -> Color:
 	var b := 0.0
 	for cid in dict.keys():
 		var amt := float(dict[cid])
-		if amt <= 0.001:
+		if amt <= 0.0:
 			continue
 		var def := ItemDatabase.get_item(String(cid))
 		var col := def.color if def != null else Color.WHITE
@@ -1456,6 +1459,6 @@ func _blend_bowl_color(dict: Dictionary) -> Color:
 		g += col.g * amt
 		b += col.b * amt
 		total += amt
-	if total <= 0.0001:
+	if total <= 0.0:
 		return Color(0.25, 0.30, 0.36, 0.0)
 	return Color(r / total, g / total, b / total, 0.88)

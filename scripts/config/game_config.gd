@@ -31,8 +31,7 @@ const FALL_DAMAGE_PER_METER: float = 4.5 # kg per meter beyond threshold
 
 # --- Slime Stats (Merged Weight Limit: infinite volume, max carry mass scales with M) ---
 const SLIME_INITIAL_MASS: float = 100.0 # M0 kg
-const SLIME_MAX_MASS: float = 100.0 # recovery cap
-const SLIME_MAX_CARRY_RATIO: float = 0.60 # W_max = 0.60 * M (60 kg at 100 kg mass)
+const SLIME_MAX_CARRY_RATIO: float = 0.30 # W_max = 0.30 * M (30 kg at 100 kg mass)
 const SLIME_VOLUME_PER_MASS: float = 0.20 # legacy constant kept for compatibility
 const SLIME_MIN_MOBILITY: float = 0.15
 const SLIME_BASE_RADIUS: float = 0.42 # m at M0
@@ -48,7 +47,7 @@ const DEVICE_MAX_DURABILITY: float = 100.0
 const DEVICE_REPAIR_AMOUNT: float = 30.0
 
 # --- Collapse & Clock Presets ---
-# Fast playtest preset (default for MVP)
+# Optional accelerated playtest preset
 const FAST_STABLE_SEC: float = 180.0
 const FAST_COLLAPSE_SEC: float = 90.0
 # Author pacing preset (1h stable + 20m collapse)
@@ -58,7 +57,7 @@ const AUTHOR_COLLAPSE_SEC: float = 1200.0
 # --- Collapse Damage Rates ---
 const COLLAPSE_PLAYER_MASS_DPS: float = 1.0 # kg/s
 const COLLAPSE_PLAYER_MOBILITY_MULT: float = 0.8
-const COLLAPSE_DURABILITY_DPS: float = 5.0 # dur/s for world items, cargo, carried items, devices
+const COLLAPSE_DURABILITY_DPS: float = 5.0 # dur/s for loose items, cargo, equipped items and devices
 
 # --- Ship Interior Dimensions (centered at world origin) ---
 const SHIP_HALF_W: float = 2.5 # 5m x 5m interior
@@ -66,10 +65,27 @@ const SHIP_HALF_D: float = 2.5
 const SHIP_HEIGHT: float = 3.0
 const SHIP_FLOOR_Y: float = 0.0
 
-# --- Buffs ---
-const MOSS_RAW_DURATION: float = 15.0
-const MOSS_RAW_H_MULT: float = 1.10
-const MOSS_RAW_V_MULT: float = 1.05
-const JUMP_POTION_DURATION: float = 60.0
-const JUMP_POTION_H_MULT: float = 1.30
-const JUMP_POTION_V_MULT: float = 1.15
+# Point damage for one unit of instantaneous damage strength (100%).
+const DAMAGE_POINTS_PER_FULL_STRENGTH := 100.0
+
+# --- Actor status effects ---
+const AGILITY_DECAY_SECONDS := 300.0
+const WET_DECAY_SECONDS := 20.0
+const MOSS_AGILITY_STRENGTH := 0.125
+const JUMP_POTION_AGILITY_STRENGTH := 0.50
+const AGILITY_MOVE_MULT := 1.60
+const AGILITY_JUMP_H_MULT := 1.60
+const AGILITY_JUMP_V_MULT := 1.30
+
+# Resources roll their payout on the finishing hit, independently of their HP.
+const PERFECT_SEED_CHANCE := 0.33
+const PERFECT_BRANCH_CHANCE := 0.075
+const HARVEST_DROP_MIN := 1
+const HARVEST_DROP_MAX := 4
+
+static func roll_harvest_drops() -> int:
+	return randi_range(HARVEST_DROP_MIN, HARVEST_DROP_MAX)
+
+static func roll_rock_pebbles() -> int:
+	# Half the rocks upgrade their ordinary yield by one, within the normal cap.
+	return mini(roll_harvest_drops() + randi_range(0, 1), HARVEST_DROP_MAX)

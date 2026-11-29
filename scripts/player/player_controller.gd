@@ -1,7 +1,10 @@
 class_name PlayerController
 extends CharacterBody3D
 
+const WaterPhysics := preload("res://scripts/world/water_physics.gd")
+
 signal interact_target_reached(target: Node3D)
+signal interaction_depth_blocked
 signal jumped(charge_q: float)
 signal landed(fall_damage: float)
 signal position_reset()
@@ -11,6 +14,9 @@ enum MoveState { IDLE, MOVING, CHARGING, AIRBORNE }
 
 # Layer 7 contains only the inside faces of the shoreline, extended above the lip.
 const SUNKEN_BANK_LAYER := 7
+const SHORE_JUMP_AGILITY := 0.35
+const CARGO_PUSH_RESPONSE := 3.0
+const PondBlocks := preload("res://scripts/world/pond_blocks.gd")
 const BUN_HEIGHT_PER_RADIUS := 1.54
 const PATH_DOT_SPACING := 0.58
 const PATH_DOT_START_OFFSET := 0.42
@@ -50,6 +56,8 @@ var _path_dots: MultiMeshInstance3D
 var _world_controller: WorldController = null
 var _art_style_controller: ArtStyleController = null
 
+var _require_exact_goal := false
+var _requested_move_target := Vector3.ZERO
 var _move_target_pos: Vector3 = Vector3.ZERO
 var _nav_waypoints: PackedVector3Array = PackedVector3Array()
 var _nav_wp_idx: int = 0
@@ -77,18 +85,25 @@ var _move_marker_breath_time: float = 0.0
 
 var _water_density: float = SlimeStats.GEL_RELATIVE_DENSITY
 var _refresh_water_path: bool = false
+var _wet_drip_credit := 0.0
+var _wet_mesh: Mesh
+var _wet_vertices := PackedVector3Array()
 # Fraction of the buoyant gel body below the local waterline.
 var _immersion: float = 0.0
 var _surface_float: bool = false
 var _paddling_ashore: bool = false
+var _shore_jump := false
 var _stroke_speed := 0.0
 
 var input_locked_by_ui: bool = false
 
 func _ready() -> void:
 	add_to_group("player")
+	NavigationServer3D.map_changed.connect(_on_navigation_map_changed)
 	collision_layer = (1 << 2)
-	collision_mask = (1 << 0) | (1 << 1) | (1 << 3)
+	# Loose items collide with the Slime from their side, so they can be pushed without becoming footholds.
+	collision_mask = (1 << 0) | (1 << 1)
+	set_collision_mask_value(PhysicalItem.PUSHABLE_CARGO_LAYER, true)
 	floor_max_angle = deg_to_rad(46.0)
 	floor_snap_length = 0.25
 
@@ -293,18 +308,19 @@ func get_hover_info(detailed: bool) -> Dictionary:
 	if not detailed:
 		return {
 			"title": "Slime（主角）",
-			"body": "质量 %.1f / %.0f kg | 负重 %.1f / %.1f kg" % [
-				slime_stats.mass, slime_stats.max_mass, carry_w, wmax
+			"body": "质量 %.1f kg | 负重 %.1f / %.1f kg" % [
+				slime_stats.mass, carry_w, wmax
 			],
 			"accent": Color(0.28, 0.88, 0.62),
 		}
-	return {
-		"title": "Slime（主角状态详情）",
-		"body": "质量(生命)：%.1f / %.0f kg\n携带负重：%.2f / %.1f kg（体积无限）\n当前机动倍率：%.2f×" % [
-			slime_stats.mass, slime_stats.max_mass, carry_w, wmax, mob
-		],
-		"accent": Color(0.28, 0.88, 0.62),
-	}
+	var body := "质量（生命） %.1f kg\n携带负重：%.2f / %.1f kg（体积无限）\n当前机动倍率：%.2f×" % [
+		slime_stats.mass, carry_w, wmax, mob,
+	]
+	var status := slime_stats.effects.describe()
+	if not status.is_empty():
+		body += "\n" + status
+	return {"title": "Slime（主角状态详情）", "body": body, "accent": Color(0.28, 0.88, 0.62)}
+
 
 func reset_position(pos: Vector3 = Vector3(0, 0.15, 0.8)) -> void:
 	global_position = pos
@@ -336,9 +352,14 @@ func reset_position(pos: Vector3 = Vector3(0, 0.15, 0.8)) -> void:
 	_air_peak_y = pos.y
 	_apply_size_from_mass()
 
+func get_interaction_responses(context: Dictionary) -> Dictionary:
+	return slime_stats.get_interaction_responses(context) if slime_stats != null else {}
+
+func apply_interaction(result: Dictionary, context: Dictionary) -> Variant:
+	return slime_stats.apply_interaction(result, context)
+
 func receive_direct_damage(amount: float, source: String) -> void:
-	if slime_stats != null:
-		slime_stats.apply_damage(amount, true, source)
+	InteractionResolver.apply_damage_points(self, amount, {"direct": true, "source": source})
 
 func stop_movement() -> void:
 	_pending_interact_target = null
@@ -368,9 +389,12 @@ func _on_water_world_loaded(_world: WorldDefinition) -> void:
 	_reset_water_contact()
 
 func _reset_water_contact() -> void:
+	if slime_stats != null:
+		slime_stats.effects.set_wet_contact(false)
 	_immersion = 0.0
 	_surface_float = false
 	_paddling_ashore = false
+	_shore_jump = false
 	_stroke_speed = 0.0
 	set_collision_mask_value(SUNKEN_BANK_LAYER, false)
 
@@ -415,6 +439,11 @@ func _query_nav_waypoints(target_pos: Vector3) -> void:
 		var nav_map := nav_agent.get_navigation_map()
 		if nav_map.is_valid():
 			_resolve_world_refs()
+			if _pending_interact_target == null and _has_clear_level_walk(target_pos):
+				_move_target_pos = target_pos
+				_nav_waypoints = PackedVector3Array([global_position, target_pos])
+				_nav_wp_idx = 1
+				return
 			var start_pt := NavigationServer3D.map_get_closest_point(nav_map, _nav_ground_point(nav_map, global_position))
 			var end_pt := NavigationServer3D.map_get_closest_point(nav_map, _nav_ground_point(nav_map, target_pos))
 			if _pending_interact_target == null and _horiz_dist(end_pt, target_pos) <= 5.0:
@@ -422,6 +451,10 @@ func _query_nav_waypoints(target_pos: Vector3) -> void:
 			var queried := NavigationServer3D.map_get_path(nav_map, start_pt, end_pt, true)
 			if queried.size() >= 2:
 				_nav_waypoints = queried
+				# A deliberate interaction point can lie just inside an eroded mesh edge.
+				if _require_exact_goal and _horiz_dist(queried[-1], target_pos) <= 0.85:
+					_nav_waypoints.append(target_pos)
+					_move_target_pos = target_pos
 				_nav_wp_idx = 1
 				# Skip any initial waypoint already horizontally at our feet
 				while _nav_wp_idx < _nav_waypoints.size() - 1 and _horiz_dist(global_position, _nav_waypoints[_nav_wp_idx]) <= 0.30:
@@ -431,6 +464,31 @@ func _query_nav_waypoints(target_pos: Vector3) -> void:
 	_nav_waypoints.append(target_pos)
 	_nav_wp_idx = 1
 
+# A nearby level walk can be shorter than the route through baked polygon corners.
+# Check support along the segment and sweep the actual Slime collider for clearance.
+func _has_clear_level_walk(goal: Vector3) -> bool:
+	var start := global_position
+	var distance := _horiz_dist(start, goal)
+	if not is_instance_valid(_world_controller) or distance > 16.0 or absf(start.y - goal.y) > 0.16:
+		return false
+	var space := get_world_3d().direct_space_state
+	var steps := maxi(1, ceili(distance / 0.4))
+	for i in range(steps + 1):
+		var foot := start.lerp(goal, float(i) / steps)
+		if _world_controller.get_water_depth_at(foot) > 0.0:
+			return false
+		var ray := PhysicsRayQueryParameters3D.create(foot + Vector3.UP * 0.18, foot + Vector3.DOWN * 0.18, 1)
+		if space.intersect_ray(ray).is_empty():
+			return false
+	var sweep := PhysicsShapeQueryParameters3D.new()
+	sweep.shape = _col_shape.shape
+	sweep.transform = _col_shape.global_transform.translated(Vector3.UP * 0.05)
+	sweep.collision_mask = 3
+	if not space.intersect_shape(sweep, 1).is_empty():
+		return false
+	sweep.motion = goal - start
+	return space.cast_motion(sweep)[0] >= 1.0
+
 func _sample_ground_y(wx: float, wz: float, fallback_y: float) -> float:
 	if not is_inside_tree():
 		return fallback_y
@@ -438,7 +496,7 @@ func _sample_ground_y(wx: float, wz: float, fallback_y: float) -> float:
 	if space == null:
 		return fallback_y
 	var q := PhysicsRayQueryParameters3D.create(
-		Vector3(wx, fallback_y + 5.0, wz),
+		Vector3(wx, fallback_y + 0.40, wz),
 		Vector3(wx, fallback_y - 5.0, wz),
 		(1 << 0)
 	)
@@ -449,20 +507,33 @@ func _sample_ground_y(wx: float, wz: float, fallback_y: float) -> float:
 
 func _path_display_height(pos: Vector3) -> float:
 	_resolve_world_refs()
-	if can_float_in_water() and is_instance_valid(_world_controller) and _world_controller.get_water_depth_at(pos) > 0.0:
-		return WorldController.WATER_LEVEL
+	if is_instance_valid(_world_controller):
+		var depth := _world_controller.get_water_depth_at(pos)
+		if depth > 0.0:
+			return WorldController.WATER_LEVEL if can_float_in_water() else WorldController.WATER_LEVEL - depth
 	return _sample_ground_y(pos.x, pos.z, pos.y) + _get_visual_ground_y_offset_at(pos.x, pos.z)
 
 func _update_move_marker_position(pos: Vector3) -> void:
 	if _move_marker != null:
 		_move_marker.global_position = Vector3(pos.x, _path_display_height(pos) + 0.05, pos.z)
 
-func command_move_to(world_pos: Vector3) -> void:
+func _on_navigation_map_changed(map: RID) -> void:
+	if state != MoveState.MOVING or nav_agent == null or nav_agent.get_navigation_map() != map:
+		return
+	var goal := _get_interact_target_point(_pending_interact_target) if is_instance_valid(_pending_interact_target) else _requested_move_target
+	_move_target_pos = goal
+	_compute_nav_waypoints(goal)
+	_update_move_marker_position(_move_target_pos)
+	_rebuild_path_dots_from_waypoints()
+
+func command_move_to(world_pos: Vector3, require_exact_goal := false) -> void:
 	if slime_stats != null and slime_stats.is_dead:
 		return
 	if state == MoveState.CHARGING or state == MoveState.AIRBORNE:
 		return
 	_pending_interact_target = null
+	_require_exact_goal = require_exact_goal
+	_requested_move_target = world_pos
 	_move_target_pos = world_pos
 	_stuck_timer = 0.0
 	_last_progress_pos = global_position
@@ -475,7 +546,7 @@ func command_move_to(world_pos: Vector3) -> void:
 		_move_marker.visible = true
 	_rebuild_path_dots_from_waypoints()
 
-func _get_interact_reach(target: Node3D) -> float:
+func get_interact_reach(target: Node3D) -> float:
 	var bonus := 0.0
 	if target != null and is_instance_valid(target) and target.has_meta("interact_radius_bonus"):
 		bonus = float(target.get_meta("interact_radius_bonus", 0.0))
@@ -500,6 +571,19 @@ func _get_interact_target_point(target: Node3D) -> Vector3:
 		return Vector3(closest.x, fl.global_position.y, closest.y)
 	return target.global_position
 
+func can_reach_resource_depth(resource: ResourceNode) -> bool:
+	_resolve_world_refs()
+	if not is_instance_valid(_world_controller):
+		return true
+	var target := resource.global_position
+	var target_depth := minf(_world_controller.get_water_depth_at(target), WorldController.WATER_LEVEL - target.y)
+	if target_depth <= PondBlocks.STEP_HEIGHT + 0.0001:
+		return true
+	var actor_depth := 0.0
+	if not _surface_float and _world_controller.get_water_depth_at(global_position) > 0.0:
+		actor_depth = maxf(0.0, WorldController.WATER_LEVEL - global_position.y)
+	return target_depth - actor_depth <= PondBlocks.STEP_HEIGHT + 0.05
+
 func command_interact_with(target: Node3D) -> void:
 	if slime_stats != null and slime_stats.is_dead:
 		return
@@ -507,13 +591,19 @@ func command_interact_with(target: Node3D) -> void:
 		return
 	if target == null or not is_instance_valid(target):
 		return
+	if target is ResourceNode and not can_reach_resource_depth(target):
+		stop_movement()
+		interaction_depth_blocked.emit()
+		return
 	var tgt_p := _get_interact_target_point(target)
 	var dist := _horiz_dist(global_position, tgt_p)
-	if dist <= _get_interact_reach(target):
+	if dist <= get_interact_reach(target):
 		stop_movement()
 		interact_target_reached.emit(target)
 		return
 	_pending_interact_target = target
+	_require_exact_goal = false
+	_requested_move_target = tgt_p
 	_move_target_pos = tgt_p
 	_stuck_timer = 0.0
 	_last_progress_pos = global_position
@@ -564,16 +654,33 @@ func handle_space_released() -> void:
 	v_speed *= lerpf(1.0, 0.78, _immersion)
 	# A charged push from the bed can clear a one-block submerged step.
 	_stroke_speed = 0.0
-	if _immersion >= 0.98 and is_on_floor():
-		_stroke_speed = h_speed
-		v_speed = maxf(v_speed, lerpf(1.4, 4.4, q))
-	velocity = Vector3(_aim_dir.x * h_speed, v_speed, _aim_dir.z * h_speed)
+	if _immersion > 0.0 and is_on_floor():
+		var agility := slime_stats.effects.get_strength("agility")
+		var depth := _world_controller.get_water_depth_at(global_position)
+		_shore_jump = not can_float_in_water() and agility >= SHORE_JUMP_AGILITY and is_equal_approx(depth, PondBlocks.STEP_HEIGHT)
+		if _shore_jump:
+			set_collision_mask_value(SUNKEN_BANK_LAYER, false)
+		if _immersion >= 0.98 or _shore_jump:
+			_stroke_speed = h_speed
+			v_speed = maxf(v_speed, lerpf(1.4, 4.4 + 4.0 * agility, q))
+	_begin_airborne(Vector3(_aim_dir.x * h_speed, v_speed, _aim_dir.z * h_speed))
+	jumped.emit(q)
+
+func launch_from_trap(launch_velocity: Vector3) -> void:
+	if (slime_stats != null and slime_stats.is_dead) or launch_velocity.y <= 0.0:
+		return
+	stop_movement()
+	cancel_charge()
+	_stroke_speed = 0.0
+	_begin_airborne(launch_velocity)
+
+func _begin_airborne(initial_velocity: Vector3) -> void:
+	velocity = initial_velocity
 	state = MoveState.AIRBORNE
 	_ungrounded_time = UNGROUNDED_AIRBORNE_DELAY
 	_air_peak_y = global_position.y
 	_jelly_squash = -0.32
 	_anim_force_snap = true
-	jumped.emit(q)
 
 func update_charge_aim(aim_world_pos: Vector3) -> void:
 	if state == MoveState.CHARGING:
@@ -597,6 +704,7 @@ func _process(delta: float) -> void:
 
 func _physics_process(delta: float) -> void:
 	if slime_stats != null and slime_stats.is_dead:
+		slime_stats.effects.set_wet_contact(false)
 		if _charge_arrow != null:
 			_charge_arrow.visible = false
 		if _move_marker != null:
@@ -651,17 +759,12 @@ func _physics_process(delta: float) -> void:
 			_visual_root.rotation.y = atan2(velocity.x, velocity.z)
 
 	move_and_slide()
-
-	for i in range(get_slide_collision_count()):
-		var col := get_slide_collision(i)
-		var collider := col.get_collider()
-		if collider is PhysicalItem:
-			var push_dir := -col.get_normal()
-			push_dir.y = 0.0
-			if push_dir.length() > 0.01:
-				(collider as PhysicalItem).apply_central_impulse(push_dir.normalized() * 1.15)
+	if state == MoveState.MOVING and get_slide_collision_count() > 0:
+		_push_cargo(Vector3(hvel.x, 0.0, hvel.y), delta)
 
 	var now_on_floor := is_on_floor()
+	if now_on_floor or state != MoveState.AIRBORNE:
+		_shore_jump = false
 	if now_on_floor:
 		_ungrounded_time = 0.0
 		if state == MoveState.AIRBORNE:
@@ -669,12 +772,15 @@ func _physics_process(delta: float) -> void:
 			var fall_dmg := 0.0
 			if drop_h > GameConfig.FALL_DAMAGE_HEIGHT_THRESHOLD:
 				fall_dmg = (drop_h - GameConfig.FALL_DAMAGE_HEIGHT_THRESHOLD) * GameConfig.FALL_DAMAGE_PER_METER
-				slime_stats.apply_damage(fall_dmg, true, "高处坠落")
+				var impact := InteractionResolver.apply_damage_points(self, fall_dmg, {"direct": true, "source": "高处坠落"})
+				fall_dmg = float(impact.get(InteractionResolver.DAMAGE_STRENGTH, 0.0))
 			_jelly_squash = clampf(0.22 + drop_h * 0.08, 0.18, 0.42)
 			_anim_force_snap = true
 			state = MoveState.IDLE
 			velocity.x = 0.0
 			velocity.z = 0.0
+			if drop_h > 0.32 and _immersion < 0.1:
+				get_tree().call_group("world_particles", "dust", global_position, clampf(drop_h * 0.35, 0.15, 1.65))
 			landed.emit(fall_dmg)
 		if global_position.y > -1.0:
 			_last_safe_pos = global_position
@@ -685,9 +791,89 @@ func _physics_process(delta: float) -> void:
 		_handle_kill_plane()
 
 	if state == MoveState.MOVING:
-		_update_visible_path_dots()
+		# Local avoidance can move the body away from the previously sampled line.
+		if _path_dot_consumed_idx < _path_dot_positions.size() and _horiz_dist(global_position, _path_dot_positions[_path_dot_consumed_idx]) > PATH_DOT_SPACING * 2.0:
+			_rebuild_path_dots_from_waypoints()
+		else:
+			_update_visible_path_dots()
 
 	_update_jelly_animation(delta)
+	_update_wetness(delta)
+
+# A kinematic walker has no simulated mass. Limit its shove to a finite
+# impulse per physics step so a heavy platform takes more effort to move.
+func _push_cargo(walk_velocity: Vector3, delta: float) -> void:
+	for i in get_slide_collision_count():
+		var contact := get_slide_collision(i)
+		var cargo := contact.get_collider() as PhysicalItem
+		if cargo == null or cargo.freeze or absf(contact.get_normal().y) > 0.65:
+			continue
+		var normal := contact.get_normal()
+		var direction := Vector3(-normal.x, 0.0, -normal.z).normalized()
+		var closing_speed := (walk_velocity - cargo.linear_velocity).dot(direction)
+		if closing_speed > 0.0:
+			var body_mass := slime_stats.mass if slime_stats != null else GameConfig.SLIME_INITIAL_MASS
+			var impulse := minf(cargo.mass * closing_speed, body_mass * CARGO_PUSH_RESPONSE * closing_speed * delta)
+			cargo.apply_central_impulse(direction * impulse)
+			return
+
+func _update_wetness(delta: float) -> void:
+	if slime_stats == null:
+		return
+	var radius := GameConfig.SLIME_BASE_RADIUS * slime_stats.get_size_scale()
+	var contact := is_instance_valid(_world_controller) and _world_controller.is_touching_water(global_position, radius * 0.55)
+	slime_stats.effects.set_wet_contact(contact)
+	var strength := slime_stats.effects.get_strength("wet")
+	if strength <= 0.0:
+		_wet_drip_credit = 0.0
+		return
+	_wet_drip_credit += 14.0 * strength * delta
+	if _wet_drip_credit >= 1.0:
+		_wet_drip_credit -= 1.0
+		get_tree().call_group("world_particles", "wet_drip_from", self)
+
+# The support point of the deformed mesh gives a vertical drop column outside
+# the entire current silhouette, including charge squash and attack tilt.
+func wet_drip_origin(direction: Vector3, clearance: float) -> Vector3:
+	if _body_mesh == null or _body_mesh.mesh == null:
+		return Vector3.INF
+	if _wet_mesh != _body_mesh.mesh:
+		_wet_mesh = _body_mesh.mesh
+		_wet_vertices = _wet_mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var body := _body_mesh.global_transform
+	var axis := body.basis.transposed() * direction
+	var farthest := -INF
+	var side := Vector3.ZERO
+	for vertex in _wet_vertices:
+		var support := axis.dot(vertex)
+		if support > farthest:
+			farthest = support
+			side = vertex
+	var origin := body.origin + direction * (farthest + clearance)
+	origin.y = (body * side).y
+	return origin
+
+func blocks_wet_drip(point: Vector3, clearance: float) -> bool:
+	if _body_mesh == null:
+		return false
+	var transform := _body_mesh.global_transform
+	var hit := transform.affine_inverse() * point
+	var scale := transform.basis.get_scale().abs()
+	var side_gap := clearance / maxf(0.001, minf(scale.x, scale.z))
+	var height_gap := clearance / maxf(0.001, scale.y)
+	var height := GameConfig.SLIME_BASE_RADIUS * BUN_HEIGHT_PER_RADIUS
+	if hit.y < -height_gap or hit.y > height + height_gap:
+		return false
+	var belly := height * 0.28
+	var y := clampf(belly, hit.y - height_gap, hit.y + height_gap)
+	var cross_section := 0.0
+	if y < belly:
+		var n := pow(clampf(1.0 - y / belly, 0.0, 1.0), 3.4 / 2.0)
+		cross_section = pow(sqrt(1.0 - n * n), 2.0 / 3.4)
+	else:
+		var n := clampf((y - belly) / (height - belly), 0.0, 1.0)
+		cross_section = sqrt(1.0 - n * n) * (1.0 - 0.14 * n * n)
+	return Vector2(hit.x, hit.z).length() <= GameConfig.SLIME_BASE_RADIUS * 1.14 * cross_section + side_gap
 
 func _update_water_physics(delta: float) -> bool:
 	_resolve_world_refs()
@@ -700,19 +886,19 @@ func _update_water_physics(delta: float) -> bool:
 		return false
 
 	var draft := GameConfig.SLIME_BASE_RADIUS * slime_stats.get_size_scale()
-	_immersion = clampf((WorldController.WATER_LEVEL - global_position.y) / draft, 0.0, 1.0)
+	_immersion = WaterPhysics.submerged_fraction(WorldController.WATER_LEVEL, global_position.y, draft)
 	if _immersion <= 0.0:
 		return false
 	# Activate only after entering the water. Keep it on during rock landings
 	# and jumps, including the airborne part of a stroke near the bank.
-	if not can_float_in_water() and not get_collision_mask_value(SUNKEN_BANK_LAYER):
+	if not _shore_jump and not can_float_in_water() and not get_collision_mask_value(SUNKEN_BANK_LAYER):
 		set_collision_mask_value(SUNKEN_BANK_LAYER, true)
 		if state == MoveState.MOVING:
 			_end_path_at_bank()
 			_update_move_marker_position(_move_target_pos)
 			_rebuild_path_dots_from_waypoints()
 	# Net weight after displacement. Resistance opposes motion on both the rise and the descent.
-	var buoyant_accel := GameConfig.GRAVITY * (_immersion / _water_density - 1.0)
+	var buoyant_accel := WaterPhysics.buoyancy(GameConfig.GRAVITY, _immersion, _water_density) - GameConfig.GRAVITY
 	# Keep very small differences around neutral density perceptible in a short pond crossing.
 	if _water_density > 1.0:
 		buoyant_accel = minf(buoyant_accel, -0.9)
@@ -720,10 +906,7 @@ func _update_water_physics(delta: float) -> bool:
 		buoyant_accel = maxf(buoyant_accel, 0.9)
 	velocity.y += buoyant_accel * delta
 	# Stronger resistance on fast entry cushions plunges. Steady bottom travel stays responsive.
-	var vertical_drag := 2.35 + 3.5 * maxf(-velocity.y - 0.6, 0.0)
-	if state == MoveState.AIRBORNE and velocity.y > 0.0:
-		vertical_drag = 1.25
-	velocity.y *= exp(-vertical_drag * _immersion * delta)
+	velocity.y *= WaterPhysics.vertical_damping(velocity.y, _immersion, delta, state == MoveState.AIRBORNE and velocity.y > 0.0)
 	_surface_float = can_float_in_water() and depth > draft * _water_density and global_position.y >= WorldController.WATER_LEVEL - draft - 0.12
 	if state == MoveState.AIRBORNE:
 		if _stroke_speed > 0.0 and velocity.y > 0.0:
@@ -732,7 +915,7 @@ func _update_water_physics(delta: float) -> bool:
 			velocity.x = _aim_dir.x * _stroke_speed
 			velocity.z = _aim_dir.z * _stroke_speed
 		else:
-			var drag := exp(-1.65 * _immersion * delta)
+			var drag := WaterPhysics.horizontal_damping(_immersion, delta)
 			velocity.x *= drag
 			velocity.z *= drag
 		if velocity.y <= 0.0 and _immersion >= 0.6:
@@ -773,9 +956,13 @@ func _process_navigation(delta: float) -> void:
 		if not is_instance_valid(_pending_interact_target):
 			stop_movement()
 			return
+		if _pending_interact_target is ResourceNode and not can_reach_resource_depth(_pending_interact_target):
+			stop_movement()
+			interaction_depth_blocked.emit()
+			return
 		var tgt_pt := _get_interact_target_point(_pending_interact_target)
 		var dist_t := _horiz_dist(global_position, tgt_pt)
-		if dist_t <= _get_interact_reach(_pending_interact_target):
+		if dist_t <= get_interact_reach(_pending_interact_target):
 			var tgt := _pending_interact_target
 			stop_movement()
 			interact_target_reached.emit(tgt)
@@ -842,7 +1029,7 @@ func _apply_local_obstacle_avoidance(desired_dir: Vector3, dist_to_goal: float) 
 		return desired_dir
 
 	var origin := global_position + Vector3(0.0, 0.30, 0.0)
-	var mask := (1 << 1) | (1 << 3)
+	var mask := (1 << 1)
 	var exclude: Array[RID] = [get_rid()]
 	if _pending_interact_target is CollisionObject3D and is_instance_valid(_pending_interact_target):
 		exclude.append((_pending_interact_target as CollisionObject3D).get_rid())
@@ -945,7 +1132,7 @@ func _update_visible_path_dots() -> void:
 	var total := _path_dot_positions.size()
 	while _path_dot_consumed_idx < total:
 		var dot_p := _path_dot_positions[_path_dot_consumed_idx]
-		if _horiz_dist(global_position, dot_p) <= 0.50:
+		if _horiz_dist(global_position, dot_p) <= PATH_DOT_SPACING * 0.4:
 			_path_dot_consumed_idx += 1
 		elif _path_dot_consumed_idx + 1 < total:
 			var next_p := _path_dot_positions[_path_dot_consumed_idx + 1]
@@ -973,8 +1160,8 @@ func _update_visible_path_dots() -> void:
 func _handle_kill_plane() -> void:
 	if slime_stats == null or slime_stats.is_dead:
 		return
-	slime_stats.apply_damage(GameConfig.KILL_PLANE_MASS_PENALTY, true, "坠入深渊")
-	fell_to_kill_plane.emit(GameConfig.KILL_PLANE_MASS_PENALTY)
+	var impact := InteractionResolver.apply_damage_points(self, GameConfig.KILL_PLANE_MASS_PENALTY, {"direct": true, "source": "坠入深渊"})
+	fell_to_kill_plane.emit(float(impact.get(InteractionResolver.DAMAGE_STRENGTH, 0.0)))
 	if not slime_stats.is_dead:
 		global_position = _last_safe_pos + Vector3(0, 0.25, 0)
 		position_reset.emit()
@@ -1239,13 +1426,9 @@ func set_slime_base_color(col: Color) -> void:
 static func _create_slime_toon_material() -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/slime_toon.gdshader") as Shader
-	mat.set_shader_parameter("base_color", Color(0.28, 0.88, 0.62, 1.0))
-	mat.set_shader_parameter("shadow_tint", Color(0.14, 0.50, 0.58, 1.0))
 	mat.set_shader_parameter("shadow_hue_shift", 0.58)
 	mat.set_shader_parameter("terminator", 0.08)
 	mat.set_shader_parameter("softness", 0.032)
-	mat.set_shader_parameter("top_gradient_tint", Color(0.58, 1.0, 0.74, 1.0))
-	mat.set_shader_parameter("bottom_gradient_tint", Color(0.16, 0.68, 0.52, 1.0))
 	mat.set_shader_parameter("ground_bounce_color", Color(0.56, 0.86, 0.34, 1.0))
 	mat.set_shader_parameter("ground_bounce_strength", 0.36)
 	mat.set_shader_parameter("sky_tint", Color(0.76, 0.96, 1.0, 1.0))

@@ -97,5 +97,4 @@ func _physics_process(delta: float) -> void:
 		_cooldown = tick_interval
 
 func _apply_hit() -> void:
-	if _player_inside != null and _player_inside.has_method("receive_direct_damage"):
-		_player_inside.receive_direct_damage(damage_amount, zone_name)
+	InteractionResolver.apply_damage_points(_player_inside, damage_amount, {"direct": true, "source": zone_name})

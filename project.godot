@@ -24,6 +24,7 @@ _mcp_game_helper="*res://addons/godot_ai/runtime/game_helper.gd"
 window/size/viewport_width=1280
 window/size/viewport_height=720
 window/size/mode=3
+window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 
 [editor_plugins]
@@ -31,6 +32,8 @@ window/stretch/aspect="expand"
 enabled=PackedStringArray("res://addons/godot_ai/plugin.cfg")
 
 [gui]
+
+timers/tooltip_delay_sec=0.32
 
 theme/custom="res://assets/themes/pixel_ui_theme.tres"
 

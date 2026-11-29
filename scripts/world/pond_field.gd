@@ -28,19 +28,72 @@ var _cells := {}
 const CELL := 12.0
 
 func generate(world_seed: int, radius: float) -> void:
+	var target := PI * radius * radius * WorldDefinition.DEFAULT_POND_AREA_SHARE
+	begin(world_seed, radius, target)
+	fill_area(world_seed, radius, target, [])
+
+func begin(world_seed: int, radius: float, target: float) -> void:
 	basins.clear()
 	_cells.clear()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = world_seed ^ 0xC0A57
-	_add(Vector2(18, 9), Vector2(8.8, 6.3), 2.2, rng)
-	var offset := rng.randf_range(0.0, TAU)
-	for i in range(9):
-		var angle := offset + TAU * float(i) / 9.0 + rng.randf_range(-0.10, 0.10)
-		var distance := radius * (rng.randf_range(0.40, 0.53) if i % 2 == 0 else rng.randf_range(0.62, 0.78))
-		var axes := Vector2(rng.randf_range(6.8, 9.5), rng.randf_range(5.0, 6.8))
-		if (Vector2.from_angle(angle) * distance).distance_to(basins[0].center) < 24.0:
-			distance += 8.0
-		_add(Vector2.from_angle(angle) * distance, axes, rng.randf_range(1.5, 2.15), rng)
+	if radius >= 38.0 and target >= 90.0:
+		_add(Vector2(18, 9), Vector2(8.8, 6.3), 2.2, rng)
+
+func fill_area(world_seed: int, radius: float, target: float, courts: Array) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = world_seed ^ 0x3BB71
+	# Integrating 1/2 r² around the Fourier shoreline gives this area factor.
+	const CONTOUR_AREA := PI * (1.0 + (0.092**2 + 0.052**2 + 0.024**2) * 0.5)
+	var used := 0.0
+	for basin in basins:
+		used += basin.axes.x * basin.axes.y * CONTOUR_AREA
+	var misses := 0
+	for attempt in range(ceili(target / 100.0) * 80):
+		misses += 1
+		var roll := rng.randf()
+		var major := rng.randf_range(3.4, 4.9)
+		if roll >= 0.75:
+			major = rng.randf_range(13.0, 17.0)
+		elif roll >= 0.40:
+			major = rng.randf_range(8.1, 9.6)
+		var axes := Vector2(major, major * rng.randf_range(0.64, 0.80))
+		var area := CONTOUR_AREA * axes.x * axes.y
+		var remaining := target - used
+		if remaining < 22.0:
+			break
+		if area > remaining:
+			axes *= sqrt(remaining / area)
+			area = remaining
+		var shore := axes.x * 1.25 + 2.0
+		var farthest := radius - shore - 6.0
+		if farthest <= 0.0:
+			break
+		var p := Vector2.from_angle(rng.randf_range(-PI, PI)) * sqrt(rng.randf()) * farthest
+		if p.length() < 13.0 + shore:
+			continue
+		var blocked := false
+		for site in courts:
+			var delta: Vector2 = (site.inverse * p).abs() - site.RESERVE_HALF
+			if delta.max(Vector2.ZERO).length() < shore + 2.5:
+				blocked = true
+				break
+		if blocked:
+			continue
+		for basin in basins:
+			var separation := shore + basin.axes.x * 1.25 + 2.5
+			if misses > 64:
+				# In crowded gaps, use the bounding ellipse along the line of
+				# centres; the harmonic shoreline extends by at most 16.8%.
+				var axis := (p - basin.center).normalized().rotated(-basin.rotation)
+				separation = 1.168 * (axes.x + (basin.axes * axis).length()) + 1.5
+			if p.distance_squared_to(basin.center) < separation * separation:
+				blocked = true
+				break
+		if not blocked:
+			misses = 0
+			_add(p, axes, rng.randf_range(1.5, 2.15), rng)
+			used += area
 
 func _add(center: Vector2, axes: Vector2, depth: float, rng: RandomNumberGenerator) -> void:
 	var basin := Basin.new()
@@ -50,9 +103,12 @@ func _add(center: Vector2, axes: Vector2, depth: float, rng: RandomNumberGenerat
 	basin.phase = rng.randf_range(0.0, TAU)
 	basin.depth = depth
 	basins.append(basin)
-	var margin := Vector2.ONE * axes.x * 1.9
-	var lo := Vector2i(((center - margin) / CELL).floor())
-	var hi := Vector2i(((center + margin) / CELL).floor())
+	_index_basin(basin)
+
+func _index_basin(basin: Basin) -> void:
+	var margin := Vector2.ONE * basin.axes.x * 1.9
+	var lo := Vector2i(((basin.center - margin) / CELL).floor())
+	var hi := Vector2i(((basin.center + margin) / CELL).floor())
 	for z in range(lo.y, hi.y + 1):
 		for x in range(lo.x, hi.x + 1):
 			var key := Vector2i(x, z)
