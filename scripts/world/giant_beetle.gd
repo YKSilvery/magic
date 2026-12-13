@@ -52,6 +52,7 @@ const DAMAGE_RESPONSES := {
 
 var effects := StatusEffects.new()
 var mode := Mode.DORMANT
+var _body_size := Vector3(BODY_HALF_X * 2.0, BODY_HEIGHT, BODY_HALF_Z * 2.0)
 var _max_hp := MAX_HP
 var hp := _max_hp
 var decay := 0.0
@@ -138,12 +139,12 @@ func setup() -> void:
 
 	var col := CollisionShape3D.new()
 	var box := BoxShape3D.new()
-	box.size = Vector3(BODY_HALF_X * 2.0, BODY_HEIGHT, BODY_HALF_Z * 2.0)
+	box.size = _body_size
 	col.shape = box
-	col.position.y = BODY_HEIGHT * 0.5
+	col.position.y = _body_size.y * 0.5
 	add_child(col)
-	var clear_width := maxf(BODY_HALF_X, BODY_HALF_Z) * 2.0 + 0.08
-	_clearance.size = Vector3(clear_width, maxf(0.24, BODY_HEIGHT - 0.14), clear_width)
+	var clear_width := maxf(_body_size.x, _body_size.z) + 0.08
+	_clearance.size = Vector3(clear_width, maxf(0.24, _body_size.y - 0.14), clear_width)
 
 	_build_visuals()
 	_build_back_bottle()
@@ -695,7 +696,7 @@ func _sweep_clear(a: Vector3, b: Vector3) -> bool:
 	query.collision_mask = 2
 	query.exclude = [get_rid()]
 	var space := get_world_3d().direct_space_state
-	var start := Transform3D(Basis.IDENTITY, a + Vector3.UP * (BODY_HEIGHT * 0.5 + 0.08))
+	var start := Transform3D(Basis.IDENTITY, a + Vector3.UP * (_body_size.y * 0.5 + 0.08))
 	var motion := b - a
 	query.transform = start
 	query.motion = motion
@@ -952,6 +953,17 @@ func blocks_wet_drip(point: Vector3, clearance: float) -> bool:
 
 # Specializations can take over their own attack phases after shared status,
 # knockback, networking and paralysis handling.
+func _can_wind_up(distance: float) -> bool:
+	return distance <= ATTACK_RANGE
+
+func _chase_velocity(dir: Vector3, toward: Vector3, delta: float, agility: float) -> Vector3:
+	var facing := toward if dir.is_zero_approx() else dir
+	rotation.y = lerp_angle(rotation.y, _yaw_from_dir(facing), minf(1.0, delta * 9.0))
+	return dir * CHASE_SPEED * agility
+
+func _armor_multiplier(_context: Dictionary) -> float:
+	return 1.0
+
 func _step_special_attack(_delta: float, _agility: float) -> bool:
 	return false
 
@@ -1163,7 +1175,7 @@ func _physics_process(delta: float) -> void:
 			if _should_flee():
 				_enter(Mode.FLEE)
 				return
-			if p_dist <= ATTACK_RANGE:
+			if _can_wind_up(p_dist):
 				_enter(Mode.WINDUP)
 				return
 
@@ -1183,15 +1195,10 @@ func _physics_process(delta: float) -> void:
 				if desired_dir.length_squared() <= 0.0001:
 					desired_dir = toward.normalized()
 				var dir := _steer_avoid_water(desired_dir, 1.4)
-				if dir.length_squared() > 0.0001:
-					move_speed = CHASE_SPEED * agility
-					velocity.x = dir.x * move_speed
-					velocity.z = dir.z * move_speed
-					rotation.y = lerp_angle(rotation.y, _yaw_from_dir(dir), minf(1.0, delta * 9.0))
-				else:
-					velocity.x = 0.0
-					velocity.z = 0.0
-					rotation.y = lerp_angle(rotation.y, _yaw_from_dir(toward.normalized()), minf(1.0, delta * 9.0))
+				var motion := _chase_velocity(dir, toward, delta, agility)
+				move_speed = motion.length()
+				velocity.x = motion.x
+				velocity.z = motion.z
 			else:
 				velocity.x = 0.0
 				velocity.z = 0.0
@@ -1435,7 +1442,7 @@ func apply_interaction(accepted: Dictionary, context: Dictionary) -> Dictionary:
 				return {"damaged": true, "tool_wear": 2.0}
 		return {}
 	var result := effects.apply_properties(accepted)
-	var dmg_mult := effects.get_damage_taken_multiplier()
+	var dmg_mult := effects.get_damage_taken_multiplier() * _armor_multiplier(context)
 	var loss := 0.0
 	var pending_recovery := {}
 	for channel in InteractionResolver.SIGNED_RESTORATION:

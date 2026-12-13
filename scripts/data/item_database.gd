@@ -5,6 +5,10 @@ const _WandModuleCatalog := preload("res://scripts/systems/wand_module_catalog.g
 
 # Stable enemy keys are shared by saves, combat and co-op.
 const FIRST_WINS := {
+	"giant_flame_flower": {"enemy": "巨型火焰花", "tech": "花芯加工",
+		"recipes": ["craft_mod_flame_burst"]},
+	"rhino_beetle": {"enemy": "重型独角仙", "tech": "重角加工",
+		"recipes": ["craft_mod_rhino_pressure"]},
 	"tiger_beetle": {"enemy": "巨型虎甲虫", "tech": "鞘翅加工",
 		"recipes": ["craft_mod_tiger_accel"]},
 	"giant_spore_flower": {"enemy": "巨型孢子花", "tech": "生物加工",
@@ -195,6 +199,12 @@ static func ensure_init() -> void:
 	_register({"id": "mat_reef_shell", "display_name": "礁甲珊瑚", "category": "material", "layer": 2,
 		"mass_kg": 0.55, "volume_units": 0.45, "max_stack": 20, "color": Color("#5c8599"), "shape_type": "box",
 		"description": "群岛海岸岩礁间层叠钙化的坚硬珊瑚甲片，可捣成石甲药液，或在炼药台精炼为坚甲药剂。获取：在群岛岸边使用镐开采礁甲珊瑚簇获得。"})
+	_register({"id": "mat_blaze_core", "display_name": "炽焰花芯", "category": "material", "layer": 1,
+		"mass_kg": 0.2, "volume_units": 0.4, "max_stack": 20, "color": Color("#ff8125"), "shape_type": "box",
+		"description": "击败第一层草地与林间的巨型火焰花可获得 2 个，用于制作连发腔。"})
+	_register({"id": "mat_rhino_horn", "display_name": "重甲叉角", "category": "material", "layer": 1,
+		"mass_kg": 0.8, "volume_units": 0.4, "max_stack": 20, "color": Color("#6874b8"), "shape_type": "box",
+		"description": "击败第一层草地与林间的重型独角仙可获得 1 个，用于制作增压腔。"})
 	_register({"id": "mat_tiger_elytron", "display_name": "虎纹鞘翅", "category": "material", "layer": 1,
 		"mass_kg": 0.35, "volume_units": 0.4, "max_stack": 20, "color": Color("#16948d"), "shape_type": "box",
 		"description": "带有金色斜纹的坚韧翅鞘。击败第一层草地与林间的巨型虎甲虫可获得一对，用于制作加速腔。"})
@@ -982,6 +992,30 @@ static func ensure_init() -> void:
 		"layer": 1,
 		"grade": "normal",
 		"description": "辉能晶×1 + 魔法棘藤×1 + 碎石×2 → 构件「双芯封装腔」×1（1×1 封装腔，主弹幕命中时释放上口内封药液）",
+	})
+	_register_recipe(_craft_recipes, "craft", {
+		"id": "craft_mod_flame_burst",
+		"name": "构件「连发腔」",
+		"inputs": [
+			{"item_id": "mat_blaze_core", "count": 2},
+			{"item_id": "mat_resin", "count": 2},
+			{"item_id": "mat_crystal", "count": 1},
+		],
+		"output_id": "mod_flame_burst", "output_count": 1,
+		"requires_workbench": true, "station_tier": 1, "layer": 1, "grade": "normal",
+		"description": "炽焰花芯×2 + 导能树脂×2 + 辉能晶×1 → 构件「连发腔」。每隔 0.16 秒发射一股，共三股，每股剂量 60%，总耗液量为原来的 1.8 倍。",
+	})
+	_register_recipe(_craft_recipes, "craft", {
+		"id": "craft_mod_rhino_pressure",
+		"name": "构件「增压腔」",
+		"inputs": [
+			{"item_id": "mat_rhino_horn", "count": 1},
+			{"item_id": "mat_resin", "count": 2},
+			{"item_id": "mat_crystal", "count": 1},
+		],
+		"output_id": "mod_rhino_pressure", "output_count": 1,
+		"requires_workbench": true, "station_tier": 1, "layer": 1, "grade": "normal",
+		"description": "重甲叉角×1 + 导能树脂×2 + 辉能晶×1 → 构件「增压腔」。单次释放量增加 75%，冷却时间延长 45%。",
 	})
 	_register_recipe(_craft_recipes, "craft", {
 		"id": "craft_mod_tiger_accel",

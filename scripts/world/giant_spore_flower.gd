@@ -1444,7 +1444,11 @@ func _physics_process(delta: float) -> void:
 		_animate_flower(delta * 0.15)
 		return
 
-	var rate := maxf(0.05, 1.0 - decay)
+	_step_attack_cycle(delta, maxf(0.05, 1.0 - decay))
+	_animate_flower(delta)
+
+
+func _step_attack_cycle(delta: float, rate: float) -> void:
 	var spd := _attack_speed_multiplier()
 	_volley_cooldown = maxf(0.0, _volley_cooldown - delta * rate * spd)
 	_slam_cooldown = maxf(0.0, _slam_cooldown - delta * rate * spd)
@@ -1525,8 +1529,6 @@ func _physics_process(delta: float) -> void:
 					_mode_timer -= delta * rate
 					if _mode_timer <= 0.0:
 						_enter(Mode.TRACKING)
-
-	_animate_flower(delta)
 
 
 func _hit_by_loose_item(body: Node3D) -> void:
@@ -1691,6 +1693,10 @@ func _spawn_death_drops() -> void:
 					drop.linear_velocity = dir * 1.8 + Vector3.UP * 3.5
 
 
+func _tick_damage(dt: float) -> float:
+	return effects.tick(dt)
+
+
 func tick_status_effects(dt: float) -> void:
 	_flame_interval = maxf(0.0, _flame_interval - dt)
 	var burning := effects.get_strength(StatusEffects.BURNING)
@@ -1704,7 +1710,7 @@ func tick_status_effects(dt: float) -> void:
 			if healed > 0.0 and hp < MAX_HP:
 				hp = minf(MAX_HP, hp + healed)
 				_update_hp_bar_visual()
-		var status_dmg := effects.tick(dt)
+		var status_dmg := _tick_damage(dt)
 		if burning > 0.0 and status_dmg > 0.0:
 			status_dmg *= float(DAMAGE_RESPONSES.get("burning", 1.35))
 		InteractionResolver.apply_damage_points(self, status_dmg, {"source": "燃烧", "direct": false})

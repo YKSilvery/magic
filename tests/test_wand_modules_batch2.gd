@@ -127,6 +127,7 @@ func _test_mod_alternator() -> void:
 	var cast_res := inv.take_wand_cast()
 	_check(bool(cast_res.get("ok", false)), "alternator: take_wand_cast should succeed")
 	_check(WandAssembly.get_cast_counter(wand) == before_counter + 1, "alternator: take_wand_cast should advance cast_counter")
+	inv.free()
 
 
 func _test_mod_accumulator() -> void:
@@ -178,6 +179,7 @@ func _test_mod_accumulator() -> void:
 	var eval_next := WandAssembly.evaluate_circuit(wand)
 	_check(bool(eval_next.get("is_ready", false)) and (eval_next.get("streams", []) as Array).is_empty(), "accumulator: cast 3 should skip again")
 
+	inv.free()
 	container.queue_free()
 
 
@@ -200,7 +202,7 @@ func _test_mod_pulse_burst() -> void:
 		_check(_approx(float(streams[1].get("delay_s", -1.0)), 0.12), "pulse_burst: stream 1 delay should be 0.12")
 		_check(_approx(float(streams[2].get("delay_s", -1.0)), 0.24), "pulse_burst: stream 2 delay should be 0.24")
 		_check(_approx(float(streams[0].get("dose_units", 0.0)), 0.045), "pulse_burst: stream 0 dose should be 0.045, got %f" % float(streams[0].get("dose_units", 0.0)))
-		_check(float(streams[0].get("self_damage", 0.0)) > 0.1, "pulse_burst: stream 0 should keep self_damage")
+		_check(_approx(float(streams[0].get("self_damage", 0.0)), 0.022, 0.0001), "pulse_burst: stream 0 should keep self_damage")
 		_check(_approx(float(streams[1].get("self_damage", -1.0)), 0.0), "pulse_burst: stream 1 self_damage should be 0")
 		_check(_approx(float(streams[2].get("self_damage", -1.0)), 0.0), "pulse_burst: stream 2 self_damage should be 0")
 

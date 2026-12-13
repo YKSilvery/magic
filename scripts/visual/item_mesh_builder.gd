@@ -110,6 +110,32 @@ static func build_item_visual(item_id: String, scale_factor: float = 1.0) -> Nod
 			_add_mesh(root, tie_band, Vector3(0, 0.28, 0), Vector3.ZERO, make_toon_material(Color("#366b78"), Color.BLACK, 0.0, 0.18, 0.12))
 			var stem_tip := CylinderMesh.new(); stem_tip.top_radius = 0.014; stem_tip.bottom_radius = 0.026; stem_tip.height = 0.065
 			_add_mesh(root, stem_tip, Vector3(0.015, 0.335, 0), Vector3(0.0, 0.0, -0.32), stem_mat)
+		"mat_blaze_core":
+			var ember := SphereMesh.new()
+			ember.radius = 0.095
+			ember.height = 0.25
+			_add_mesh(root, ember, Vector3.UP * 0.15, Vector3.ZERO, make_toon_material(Color("#fff295"), col, 1.1))
+			var lobe := CylinderMesh.new()
+			lobe.bottom_radius = 0.065
+			lobe.top_radius = 0.003
+			lobe.height = 0.24
+			var petal_mat := make_toon_material(Color("#ea4917"), col, 0.3)
+			for i in 5:
+				var angle := TAU * i / 5.0
+				_add_mesh(root, lobe, Vector3(0, 0.12, 0.09).rotated(Vector3.UP, angle), Vector3(0.35, angle, 0), petal_mat)
+		"mat_rhino_horn":
+			var base := CylinderMesh.new()
+			base.bottom_radius = 0.095
+			base.top_radius = 0.06
+			base.height = 0.15
+			_add_mesh(root, base, Vector3.UP * 0.075, Vector3.ZERO, make_toon_material(col))
+			var prong := CylinderMesh.new()
+			prong.bottom_radius = 0.045
+			prong.top_radius = 0.005
+			prong.height = 0.22
+			var ivory := make_toon_material(Color("#f5dfaa"))
+			for side in [-1, 1]:
+				_add_mesh(root, prong, Vector3(side * 0.065, 0.23, 0), Vector3(0, 0, -side * 0.42), ivory)
 		"mat_tiger_elytron":
 			var wing := SphereMesh.new()
 			wing.radius = 0.115

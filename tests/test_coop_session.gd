@@ -42,7 +42,17 @@ func setup_hunt(game: GameRoot, host: bool) -> Array:
 	parent.add_child(tiger)
 	tiger.setup()
 	tiger.set_physics_process(false)
-	return [pillar, frog, tiger]
+	var fire := preload("res://scripts/world/giant_flame_flower.gd").new()
+	fire.position = Vector3(6, 1, -4)
+	parent.add_child(fire)
+	fire.setup()
+	fire.set_physics_process(false)
+	var rhino := preload("res://scripts/world/rhino_beetle.gd").new()
+	rhino.position = Vector3(6, 1, -6)
+	parent.add_child(rhino)
+	rhino.setup()
+	rhino.set_physics_process(false)
+	return [pillar, frog, tiger, fire, rhino]
 
 func count_items(id: String) -> int:
 	var total := 0
@@ -105,9 +115,9 @@ func run_host(game: GameRoot, session: Node) -> void:
 	check(await wait_for(func(): return client.held_item.item_id.is_empty(), 12.0), "Host sees the client return to empty hand")
 	check(client is CollisionObject3D and client.is_in_group("network_players"), "Remote player is a collidable world actor")
 	check(await wait_for(func(): return absf(client.body_mass - 60.0) < 0.01, 20.0), "Host sees the injured client before healing")
-	check(await wait_for(func(): return spy.drops.has("mat_night_frost_fruit") and spy.drops.has("mat_moss") and spy.drops.has("mat_parts") and spy.drops.has("mat_tiger_elytron"), 15.0), "Host resolves all four client kills")
+	check(await wait_for(func(): return spy.drops.has("mat_night_frost_fruit") and spy.drops.has("mat_moss") and spy.drops.has("mat_parts") and spy.drops.has("mat_tiger_elytron") and spy.drops.has("mat_blaze_core") and spy.drops.has("mat_rhino_horn"), 15.0), "Host resolves all six client kills")
 	print("Host drops ", spy.drops)
-	for id in ["mat_parts", "mat_crystal", "mat_moss", "mat_bubble_fruit", "mat_night_frost_fruit", "mat_tiger_elytron"]:
+	for id in ["mat_parts", "mat_crystal", "mat_moss", "mat_bubble_fruit", "mat_night_frost_fruit", "mat_tiger_elytron", "mat_blaze_core", "mat_rhino_horn"]:
 		check(count_items(id) == int(spy.drops.get(id, -1)), "Host physical count matches one payout for " + id)
 	var applied := InteractionResolver.apply_sample(client, {"mat_gel": 1.0}, 1.0, {"source": "法杖飞弹"})
 	check(is_equal_approx(float(applied.get("heal_fraction", 0)), 0.04), "Host submits a 4 kg healing dose")
@@ -137,7 +147,7 @@ func run_client(game: GameRoot, session: Node) -> void:
 	for target in targets:
 		for i in 2:
 			InteractionResolver.apply_damage_points(target, 500, {"source": "法杖飞弹"})
-	check(await wait_for(func(): return targets.all(func(n): return not is_instance_valid(n)), 10.0), "Client removes all four defeated targets")
+	check(await wait_for(func(): return targets.all(func(n): return not is_instance_valid(n)), 10.0), "Client removes all six defeated targets")
 	game.slime_stats.set_mass_direct(60.0)
 	# Recovery takes two game seconds. World damage can arrive between ticks,
 	# so measure the dose and actual positive deltas independently of losses.
@@ -156,8 +166,10 @@ func run_client(game: GameRoot, session: Node) -> void:
 	print("Client recovery ", changes)
 	check(is_equal_approx(stats.mass, 64.0 - changes.lost), "Final mass accounts for healing and world damage")
 	check(spy.drops.is_empty(), "Replica emits no local enemy drops")
-	for id in ["mat_parts", "mat_crystal", "mat_moss", "mat_bubble_fruit", "mat_night_frost_fruit", "mat_tiger_elytron"]:
+	for id in ["mat_parts", "mat_crystal", "mat_moss", "mat_bubble_fruit", "mat_night_frost_fruit", "mat_tiger_elytron", "mat_blaze_core", "mat_rhino_horn"]:
 		print("Client ", id, " ", count_items(id))
+	check(count_items("mat_blaze_core") == 2 and RecipeUnlockManager.is_unlocked("craft_mod_flame_burst"), "Shared flower drops and burst recipe")
+	check(count_items("mat_rhino_horn") == 1 and RecipeUnlockManager.is_unlocked("craft_mod_rhino_pressure"), "Shared horn and pressure recipe")
 	check(count_items("mat_tiger_elytron") == 2 and RecipeUnlockManager.is_unlocked("craft_mod_tiger_accel"), "Client receives two wing cases and the shared first-win recipe")
 	var table := Loot.CONTROL if expect_control else Loot.TRIAL
 	for kind in table:

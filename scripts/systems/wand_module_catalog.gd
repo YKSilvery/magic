@@ -691,6 +691,30 @@ static func _build_catalog() -> void:
 		"description": "全效果倍率 ×1.6，但每次施法会按流量比例向自身泄漏微量同款药液（可受护甲与节流减免）。",
 	})
 	_reg({
+		"id": "mod_flame_burst",
+		"display_name": "构件「连发腔」",
+		"rarity": RARITY_UNCOMMON,
+		"loot_eligible": false,
+		"layer": 1,
+		"icon_group": "flame_burst",
+		"emblem": "3X",
+		"color": Color("#ff8125"),
+		"burst": {"count": 3, "interval_s": 0.16, "dose_mult": 0.60},
+		"description": "炽焰花芯制成的连发腔。每隔 0.16 秒发射一股，共三股，每股剂量 60%，总耗液量为原来的 1.8 倍。",
+	})
+	_reg({
+		"id": "mod_rhino_pressure",
+		"display_name": "构件「增压腔」",
+		"rarity": RARITY_UNCOMMON,
+		"loot_eligible": false,
+		"layer": 1,
+		"icon_group": "rhino_pressure",
+		"emblem": "P+",
+		"color": Color("#6874b8"),
+		"modifiers": {"dose_mult": 1.75, "cooldown_mult": 1.45},
+		"description": "重甲叉角制成的增压腔。单次释放量增加 75%，冷却时间延长 45%。",
+	})
+	_reg({
 		"id": "mod_tiger_accel",
 		"display_name": "构件「加速腔」",
 		"rarity": RARITY_UNCOMMON,

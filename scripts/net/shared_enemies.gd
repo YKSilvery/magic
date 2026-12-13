@@ -6,6 +6,7 @@ const MeleeSweep := preload("res://scripts/interaction/melee_sweep.gd")
 const Combustion := preload("res://scripts/interaction/combustion.gd")
 const GiantBeetleScript := preload("res://scripts/world/giant_beetle.gd")
 const BubbleFlowerScript := preload("res://scripts/world/bubble_flower.gd")
+const FireFlower := preload("res://scripts/world/giant_flame_flower.gd")
 const GiantSporeFlowerScript := preload("res://scripts/world/giant_spore_flower.gd")
 const FloatstoneBoltScript := preload("res://scripts/world/floatstone_bolt.gd")
 const ThrownVialScript := preload("res://scripts/world/thrown_vial.gd")
@@ -287,7 +288,7 @@ func _request_hit(key: String, id: String, effects: Dictionary, projectile: bool
 			return
 	recent[id] = now
 	_latest_attack_at[peer] = recent
-	enemy.apply_interaction(effects, {"source": "联机打击", "direct": true, "melee_attack": not projectile})
+	enemy.apply_interaction(effects, {"source": "联机打击", "direct": true, "melee_attack": not projectile, "hit_from": avatar.global_position})
 
 
 func publish_vial_fx(event: Dictionary) -> void:
@@ -476,7 +477,7 @@ func _spawn_projectile_visual(kind: String, params: Dictionary) -> void:
 				var vial := ThrownVialScript.new()
 				parent.add_child(vial)
 				vial.launch_visual(item_id, start, velocity, world)
-		"spore_pellet":
+		"spore_pellet", "fire_pellet":
 			var start: Variant = params.get("start")
 			var velocity: Variant = params.get("velocity")
 			var landing: Variant = params.get("landing", Vector3.INF)
@@ -484,7 +485,7 @@ func _spawn_projectile_visual(kind: String, params: Dictionary) -> void:
 			var splash_radius := float(params.get("splash_radius", GiantSporeFlowerScript.PELLET_SPLASH_RADIUS))
 			if start is Vector3 and velocity is Vector3 and start.is_finite() and velocity.is_finite():
 				var safe_landing: Vector3 = landing if (landing is Vector3 and landing.is_finite()) else Vector3.INF
-				var pellet := GiantSporeFlowerScript.SporePellet.new()
+				var pellet := FireFlower.FirePellet.new() if kind == "fire_pellet" else GiantSporeFlowerScript.SporePellet.new()
 				parent.add_child(pellet)
 				pellet.launch_visual(start, velocity, safe_landing, flight_time, splash_radius)
 		"spore_flower_volley":

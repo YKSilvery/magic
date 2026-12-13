@@ -745,6 +745,20 @@ static func _build_procedural_icon(id: String) -> Texture2D:
 			"................",
 			"................",
 		], {"D": Color("#1a1026"), "K": Color("#0e0814"), "P": Color("#3c2259"), "V": Color("#633a8a"), "L": Color("#b28be0")})
+	if id == "mat_blaze_core":
+		return _draw_grid([
+			"................", ".......DD.......", "......DYYD......", "...DD.DYWD.DD...",
+			"..DYYDYWWYDRYD..", "..DRYRYWWYRYRD..", "..DRRYWWWWYRRD..", "...DRYWWWWYRD...",
+			"...DRRYWWYRRD...", "....DRRYYRRD....", "..DDDDRYYRDDDD..", "..DGGGDRRDGGGD..",
+			"...DDGGGGGGDD...", ".....DDGGDD.....", ".......DD.......", "................",
+		], {"D": Color("#4c1a29"), "Y": Color("#ffac1c"), "W": Color("#fff99b"), "R": Color("#ed411a"), "G": Color("#587533")})
+	if id == "mat_rhino_horn":
+		return _draw_grid([
+			"................", "............DD..", "...........DHD..", "....DD....DHGD..",
+			"....DHD..DHGD...", "....DGHDGHGSD...", "....DGHHGGSD....", "....DGHGGSD.....",
+			"....DHGGSD......", "...DHGGSD.......", "..DHLBSD........", "..DLHLBSD.......",
+			"..DBLLBBD.......", "...DBBBD........", "....DDD.........", "................",
+		], {"D": Color("#201936"), "G": Color("#dfbc7e"), "H": Color("#ffefbe"), "S": Color("#996749"), "B": Color("#474079"), "L": Color("#838fcd")})
 	if id == "mat_tiger_elytron":
 		return _draw_grid([
 			"................", ".........DDDD...", ".......DDTTTGD..", "......DHLTTGGD..",
@@ -1219,6 +1233,20 @@ static func _wand_module_grid_for(icon_group: String, port_count: int) -> Array[
 				"................",
 				"................",
 				"................",
+			]
+		"flame_burst":
+			return [
+				"................", "....DDDDDDDD....", "...DbBBBBBBbD...", "..DDMMMMMMMMDD..",
+				"..DMMMMMMMMMMD..", "..DMbfMbfMbfMD..", "DDDMGLMGLMGLMDDD", "GssMGLMGLMGLMMss",
+				"GssMGLMGLMGLMMss", "DDDMGLMGLMGLMDDD", "..DMbfMbfMbfMD..", "..DMMMMMMMMMMD..",
+				"..DDMMMMMMMMDD..", "...DBBBBBBBBD...", "....DDDDDDDD....", "................",
+			]
+		"rhino_pressure":
+			return [
+				"................", "....DDDDDDDD....", "...DbBBBBBBbD...", "..DDMMMMMMMMDD..",
+				"..DMbMMMMMMbMD..", "..DMLbMMMMbLMD..", "DDDMMLbGGbLMMDDD", "GssMMMLffLMMMMss",
+				"GssMMMLffLMMMMss", "DDDMMLbGGbLMMDDD", "..DMLbMMMMbLMD..", "..DMbMMMMMMbMD..",
+				"..DDMMMMMMMMDD..", "...DBBBBBBBBD...", "....DDDDDDDD....", "................",
 			]
 		"tiger_accel":
 			return [

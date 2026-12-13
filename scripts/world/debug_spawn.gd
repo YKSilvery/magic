@@ -4,6 +4,8 @@ const Portal := preload("res://scenes/world/portal_ruin.tscn")
 const Chest := preload("res://scenes/world/treasure_chest.tscn")
 const Altar := preload("res://scripts/world/cognition_altar.gd")
 const Patroller := preload("res://scripts/world/ancient_patroller.gd")
+const RhinoScript := preload("res://scripts/world/rhino_beetle.gd")
+const FireFlowerScript := preload("res://scripts/world/giant_flame_flower.gd")
 const TigerBeetleScript := preload("res://scripts/world/tiger_beetle.gd")
 const GiantBeetleScript := preload("res://scripts/world/giant_beetle.gd")
 const CrystalFloatstoneScript := preload("res://scripts/world/crystal_floatstone.gd")
@@ -24,6 +26,7 @@ const Hazard := preload("res://scenes/world/hazard_zone.tscn")
 const SPAWN_TYPES := {
 	"portal": "传送门遗迹", "chest": "宝箱", "thorn_chest": "干枯荆棘宝箱", "waystone": "指路石灯", "lantern": "指路石灯", "altar": "认知祭坛",
 	"patroller": "古代巡逻者", "beetle": "巨型甲虫", "tiger_beetle": "巨型虎甲虫", "floatstone": "晶能浮石", "bubble_flower": "水泡花",
+	"fire_flower": "巨型火焰花", "giant_flame_flower": "巨型火焰花", "rhino_beetle": "重型独角仙",
 	"spore_flower": "巨型孢子花", "giant_spore_flower": "巨型孢子花",
 	"guide_bug": "寻宝小虫（小群）", "giant_frog": "大青蛙", "frog": "大青蛙",
 	"frost_bat": "寒霜蝙蝠", "bat": "寒霜蝙蝠", "night_bat": "暗夜蝙蝠", "shadow_bat": "暗夜蝙蝠", "laser_pillar": "古代机关石柱", "pillar": "古代机关石柱",
@@ -152,6 +155,13 @@ static func create(game: GameRoot, kind: String, position: Vector3) -> bool:
 				var patroller := Patroller.new()
 				patrol_area.add_child(patroller)
 				patroller.setup()
+				return true
+			"fire_flower", "giant_flame_flower", "rhino_beetle":
+				var elite: Node3D = RhinoScript.new() if kind == "rhino_beetle" else FireFlowerScript.new()
+				elite.name = "DebugRhinoBeetle" if kind == "rhino_beetle" else "DebugFireFlower"
+				elite.position = local
+				parent.add_child(elite, true)
+				elite.setup()
 				return true
 			"tiger_beetle":
 				var tiger := TigerBeetleScript.new()

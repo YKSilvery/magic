@@ -95,8 +95,8 @@ func _test_catalog_and_database_integrity() -> void:
 		starter_ids.append(String(k))
 
 	_check(starter_ids.size() == 8, "8 starter modules in WandAssembly.MODULE_SPECS (got %d)" % starter_ids.size())
-	_check(catalog_specs.size() == 46, "46 catalog modules in WandModuleCatalog.get_module_specs() (got %d)" % catalog_specs.size())
-	_check(catalog_items.size() == 46, "46 catalog items in WandModuleCatalog.get_item_entries() (got %d)" % catalog_items.size())
+	_check(catalog_specs.size() == 48, "48 catalog modules in WandModuleCatalog.get_module_specs() (got %d)" % catalog_specs.size())
+	_check(catalog_items.size() == 48, "48 catalog items in WandModuleCatalog.get_item_entries() (got %d)" % catalog_items.size())
 
 	var all_module_ids: Array[String] = []
 	var seen_ids: Dictionary = {}
@@ -109,7 +109,7 @@ func _test_catalog_and_database_integrity() -> void:
 		seen_ids[id] = true
 		all_module_ids.append(id)
 
-	_check(all_module_ids.size() == 54, "total unique wand modules == 54 (got %d)" % all_module_ids.size())
+	_check(all_module_ids.size() == 56, "total unique wand modules == 56 (got %d)" % all_module_ids.size())
 
 	var rarity_counts := {
 		_WandModuleCatalog.RARITY_CRAFTABLE: 0,
@@ -137,7 +137,7 @@ func _test_catalog_and_database_integrity() -> void:
 
 	_check(int(rarity_counts[_WandModuleCatalog.RARITY_CRAFTABLE]) == 5, "5 craftable modules (got %d)" % int(rarity_counts[_WandModuleCatalog.RARITY_CRAFTABLE]))
 	_check(int(rarity_counts[_WandModuleCatalog.RARITY_COMMON]) == 18, "18 common modules (got %d)" % int(rarity_counts[_WandModuleCatalog.RARITY_COMMON]))
-	_check(int(rarity_counts[_WandModuleCatalog.RARITY_UNCOMMON]) == 18, "18 uncommon modules (got %d)" % int(rarity_counts[_WandModuleCatalog.RARITY_UNCOMMON]))
+	_check(int(rarity_counts[_WandModuleCatalog.RARITY_UNCOMMON]) == 20, "20 uncommon modules (got %d)" % int(rarity_counts[_WandModuleCatalog.RARITY_UNCOMMON]))
 	_check(int(rarity_counts[_WandModuleCatalog.RARITY_RARE]) == 13, "13 rare modules (got %d)" % int(rarity_counts[_WandModuleCatalog.RARITY_RARE]))
 
 	for cid in ["pipe_straight", "pipe_elbow", "pipe_tee", "pipe_cross", "coupler_dual"]:
@@ -532,6 +532,15 @@ func _test_batch1_assembly_and_consumption() -> void:
 				"coupler_splash forces inner payload form to nova (overriding nozzle_lob)")
 
 	# --- Speed modules & Extend modules ---
+	var reference := WandAssembly.evaluate_circuit(_make_single_inlet_wand(["pipe_straight"]))
+	var standard: float = reference.cast_plan.deliveries[0].dose_units
+	var salvo := WandAssembly.evaluate_circuit(_make_single_inlet_wand(["mod_flame_burst"]))
+	_check(salvo.cast_plan.deliveries.size() == 3, "Flame chamber produces three shots")
+	for i in salvo.cast_plan.deliveries.size():
+		var shot: Dictionary = salvo.cast_plan.deliveries[i]
+		_check(_approx(shot.delay_s, i * 0.16) and _approx(shot.consume_dose_units, standard * 0.60), "Staggered shots consume 60% each")
+	var pressure := WandAssembly.evaluate_circuit(_make_single_inlet_wand(["mod_rhino_pressure"]))
+	_check(_approx(pressure.cast_plan.deliveries[0].dose_units, standard * 1.75) and _approx(pressure.cast_plan.cooldown_mult, 1.45), "Pressure chamber increases flow and cooldown")
 	var tiger := WandAssembly.evaluate_circuit(_make_single_inlet_wand(["mod_tiger_accel"]))
 	_check(_approx(tiger.cast_plan.deliveries[0].kinematics.speed_mult, 2.0), "Tiger chamber doubles bolt speed")
 	_check(_approx(tiger.cast_plan.cooldown_mult, 1.30), "Tiger chamber increases cooldown by 30%")

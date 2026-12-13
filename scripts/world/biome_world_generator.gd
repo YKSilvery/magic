@@ -16,6 +16,8 @@ const AncientCourtyard = preload("res://scripts/world/ancient_courtyard.gd")
 const RuinRelief = preload("res://scripts/world/ruin_relief.gd")
 const PondReeds = preload("res://scripts/world/pond_reeds.gd")
 const TreasureChest = preload("res://scripts/world/treasure_chest.gd")
+const RhinoScript := preload("res://scripts/world/rhino_beetle.gd")
+const FireFlowerScript := preload("res://scripts/world/giant_flame_flower.gd")
 const TigerBeetleScript = preload("res://scripts/world/tiger_beetle.gd")
 const GiantBeetleScript = preload("res://scripts/world/giant_beetle.gd")
 const BubbleFlowerScript = preload("res://scripts/world/bubble_flower.gd")
@@ -833,17 +835,20 @@ func _populate_biomes(root: Node3D) -> void:
 	stats["giant_spore_flowers"] = _spawn_giant_spore_flowers(props_grp)
 	stats["ancient_laser_pillars"] = _spawn_ancient_laser_pillars(props_grp)
 	stats["thorn_caged_chests"] = _wrap_dry_thorn_chests(root)
-	stats["tiger_beetles"] = _spawn_tiger_beetles(props_grp)
+	var elite_positions: Array[Vector3] = []
+	stats["tiger_beetles"] = _spawn_grassland_elites(props_grp, TigerBeetleScript, "TigerBeetle", 0x54494752, elite_positions)
+	stats["giant_flame_flowers"] = _spawn_grassland_elites(props_grp, FireFlowerScript, "GiantFlameFlower", 0x46495245, elite_positions)
+	stats["rhino_beetles"] = _spawn_grassland_elites(props_grp, RhinoScript, "RhinoBeetle", 0x5248494e, elite_positions)
 	stats["resources"] = res_idx
 	stats["props"] = prop_idx + site_props
 	stats["hazards"] = hazards
 
-func _spawn_tiger_beetles(parent: Node3D) -> int:
+func _spawn_grassland_elites(parent: Node3D, actor: Script, prefix: String, salt: int, occupied: Array[Vector3]) -> int:
 	if not is_world_a:
 		return 0
 	# Place after the other encounters. Use a separate stream to preserve existing seeds.
 	var rng := RandomNumberGenerator.new()
-	rng.seed = world_seed ^ 0x54494752
+	rng.seed = world_seed ^ salt
 	var spots: Array[Vector3] = []
 	var target := clampi(roundi(_field_area / 44000.0), 4, 9)
 	for attempt in 256:
@@ -856,12 +861,15 @@ func _spawn_tiger_beetles(parent: Node3D) -> int:
 			continue
 		if spots.any(func(other: Vector3): return pos.distance_to(other) < 34.0):
 			continue
-		var beetle := TigerBeetleScript.new()
-		beetle.name = "TigerBeetle_%d" % (spots.size() + 1)
-		beetle.position = pos
-		beetle.rotation.y = rng.randf_range(0.0, TAU)
-		parent.add_child(beetle)
-		beetle.setup()
+		if occupied.any(func(other: Vector3): return pos.distance_to(other) < 22.0):
+			continue
+		var elite: Node3D = actor.new()
+		elite.name = "%s_%d" % [prefix, spots.size() + 1]
+		elite.position = pos
+		elite.rotation.y = rng.randf_range(0.0, TAU)
+		parent.add_child(elite)
+		elite.setup()
+		occupied.append(pos)
 		spots.append(pos)
 		_record_placed(pos.x, pos.z, 2.5)
 	return spots.size()
