@@ -1,6 +1,8 @@
 shader_type spatial;
 render_mode unshaded, cull_disabled, shadows_disabled;
 
+global uniform vec4 world_env_tint : source_color;
+
 // Billboard a small cluster of soft lobes, quantized in particle space so
 // the silhouette stays attached to each mote as the camera turns.
 varying flat float age;
@@ -20,5 +22,5 @@ void fragment() {
 		min(length(p + vec2(0.25, -0.14)) - 0.59, length(p + vec2(0.03, 0.29)) - 0.55));
 	float grain = fract(sin(dot(floor(UV * 16.0), vec2(17.17, 71.13)) + seed) * 4113.7);
 	if (edge > 0.0 || grain < smoothstep(0.43, 1.0, age) * (edge > -0.16 ? 1.0 : 0.75)) { discard; }
-	ALBEDO = COLOR.rgb * (p.y > 0.24 ? 0.86 : 1.0);
+	ALBEDO = COLOR.rgb * (p.y > 0.24 ? 0.86 : 1.0) * world_env_tint.rgb;
 }

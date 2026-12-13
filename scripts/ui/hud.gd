@@ -1,14 +1,19 @@
 class_name GameHUD
 extends Control
 
-const _UIPanelStyle = preload("res://scripts/ui/ui_panel_style.gd")
+const _UIPanelStyle = preload("res://scripts/ui/hud_legacy_style.gd")
 const _SlimeMassBarHUD = preload("res://scripts/ui/slime_mass_bar_hud.gd")
 const _CompassHUD = preload("res://scripts/ui/compass_hud.gd")
+const _CollapseBarHUD = preload("res://scripts/ui/collapse_bar_hud.gd")
+const _BlindVignetteOverlay = preload("res://scripts/ui/blind_vignette_overlay.gd")
 
 signal toggle_inventory_pressed()
 signal open_crafting_pressed()
 signal open_mortar_pressed()
 signal restart_pressed()
+signal leave_room_pressed()
+signal spectate_prev_pressed()
+signal spectate_next_pressed()
 signal quick_use_item(item_id: String)
 
 var slime_stats: SlimeStats
@@ -32,10 +37,18 @@ var _toast_lbl: Label
 var _hotbar_gel_btn: Button
 var _hotbar_potion_btn: Button
 var _death_overlay: PanelContainer
+var _death_is_client_wipe: bool = false
+var _spectator_banner: PanelContainer = null
+var _spectator_title_lbl: Label = null
+var _spectator_hint_lbl: Label = null
+var _spectator_prev_btn: Button = null
+var _spectator_next_btn: Button = null
 var _toast_timer: float = 0.0
 
 var mass_bar_hud: _SlimeMassBarHUD = null
 var compass_hud: _CompassHUD = null
+var collapse_bar_hud: _CollapseBarHUD = null
+var blind_vignette: _BlindVignetteOverlay = null
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -83,6 +96,7 @@ func _bind_existing_ui() -> void:
 		drst.pressed.connect(_on_rst_btn)
 	_hide_top_and_bottom_hud()
 	_style_death_overlay()
+	_ensure_spectator_banner()
 
 func _hide_top_and_bottom_hud() -> void:
 	for node_name: String in ["TopLeftPanel", "TopCenterBox", "TopRightPanel", "BottomCenterBox"]:
@@ -118,7 +132,10 @@ func _on_mortar_btn() -> void:
 	open_mortar_pressed.emit()
 
 func _on_rst_btn() -> void:
-	restart_pressed.emit()
+	if _death_is_client_wipe:
+		leave_room_pressed.emit()
+	else:
+		restart_pressed.emit()
 
 func _on_gel_btn() -> void:
 	quick_use_item.emit("mat_gel")
@@ -153,6 +170,8 @@ func setup(
 		mass_bar_hud.setup(slime_stats, inventory)
 	if compass_hud != null and camera_rig != null:
 		compass_hud.setup(camera_rig)
+	if collapse_bar_hud != null:
+		collapse_bar_hud.setup(collapse_controller, slime_stats)
 
 	if slime_stats != null and not slime_stats.died.is_connected(_on_player_died):
 		slime_stats.died.connect(_on_player_died)
@@ -172,8 +191,18 @@ func set_gameplay_hud_visible(show_hud: bool) -> void:
 		mass_bar_hud.visible = show_hud
 	if compass_hud != null:
 		compass_hud.visible = show_hud
+	if collapse_bar_hud != null:
+		collapse_bar_hud.set_hud_allowed(show_hud)
 
 func _ensure_gameplay_hud() -> void:
+	if blind_vignette == null:
+		blind_vignette = get_node_or_null("BlindVignetteOverlay") as _BlindVignetteOverlay
+		if blind_vignette == null:
+			blind_vignette = _BlindVignetteOverlay.new()
+			blind_vignette.name = "BlindVignetteOverlay"
+			add_child(blind_vignette)
+			move_child(blind_vignette, 0)
+
 	if mass_bar_hud == null:
 		mass_bar_hud = get_node_or_null("SlimeMassBarHUD") as _SlimeMassBarHUD
 		if mass_bar_hud == null:
@@ -209,6 +238,25 @@ func _ensure_gameplay_hud() -> void:
 			if _death_overlay != null and _death_overlay.get_parent() == self:
 				move_child(compass_hud, _death_overlay.get_index())
 
+	if collapse_bar_hud == null:
+		collapse_bar_hud = get_node_or_null("CollapseBarHUD") as _CollapseBarHUD
+		if collapse_bar_hud == null:
+			collapse_bar_hud = _CollapseBarHUD.new()
+			collapse_bar_hud.name = "CollapseBarHUD"
+			var bar_w := float((_CollapseBarHUD.BAR_WIDTH_UNITS + _CollapseBarHUD.PAD_X_UNITS * 2) * _CollapseBarHUD.PX)
+			var bar_h := float((_CollapseBarHUD.BAR_HEIGHT_UNITS + _CollapseBarHUD.PAD_TOP_UNITS + _CollapseBarHUD.PAD_BOTTOM_UNITS) * _CollapseBarHUD.PX)
+			collapse_bar_hud.anchor_left = 0.5
+			collapse_bar_hud.anchor_top = 0.0
+			collapse_bar_hud.anchor_right = 0.5
+			collapse_bar_hud.anchor_bottom = 0.0
+			collapse_bar_hud.offset_left = -bar_w * 0.5
+			collapse_bar_hud.offset_right = bar_w * 0.5
+			collapse_bar_hud.offset_top = 18.0
+			collapse_bar_hud.offset_bottom = 18.0 + bar_h
+			add_child(collapse_bar_hud)
+			if _death_overlay != null and _death_overlay.get_parent() == self:
+				move_child(collapse_bar_hud, _death_overlay.get_index())
+
 func show_toast(_msg: String, _duration: float = 3.2) -> void:
 	# Top/bottom HUD is intentionally hidden to keep the main world view unobstructed.
 	_toast_timer = 0.0
@@ -222,26 +270,136 @@ func show_milestone(_msg: String = "") -> void:
 func update_hud() -> void:
 	_hide_top_and_bottom_hud()
 
-func set_dead(dead: bool) -> void:
+func _ensure_spectator_banner() -> void:
+	if _spectator_banner != null and is_instance_valid(_spectator_banner):
+		return
+	_spectator_banner = PanelContainer.new()
+	_spectator_banner.name = "SpectatorBanner"
+	_spectator_banner.anchor_left = 0.5
+	_spectator_banner.anchor_right = 0.5
+	_spectator_banner.anchor_top = 0.0
+	_spectator_banner.anchor_bottom = 0.0
+	_spectator_banner.offset_left = -260.0
+	_spectator_banner.offset_right = 260.0
+	_spectator_banner.offset_top = 18.0
+	_spectator_banner.offset_bottom = 92.0
+	_spectator_banner.visible = false
+	_spectator_banner.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(_spectator_banner)
+
+	var hbox := HBoxContainer.new()
+	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	hbox.add_theme_constant_override("separation", 12)
+	_spectator_banner.add_child(hbox)
+
+	_spectator_prev_btn = Button.new()
+	_spectator_prev_btn.text = "◀"
+	_spectator_prev_btn.custom_minimum_size = Vector2(36, 36)
+	_spectator_prev_btn.focus_mode = Control.FOCUS_NONE
+	_spectator_prev_btn.pressed.connect(func(): spectate_prev_pressed.emit())
+	hbox.add_child(_spectator_prev_btn)
+
+	var vbox := VBoxContainer.new()
+	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vbox.add_theme_constant_override("separation", 3)
+	hbox.add_child(vbox)
+
+	_spectator_title_lbl = Label.new()
+	_spectator_title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_spectator_title_lbl.add_theme_font_size_override("font_size", 16)
+	_spectator_title_lbl.add_theme_color_override("font_color", Color("#8be9d4"))
+	_spectator_title_lbl.text = "旁观模式"
+	vbox.add_child(_spectator_title_lbl)
+
+	_spectator_hint_lbl = Label.new()
+	_spectator_hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_spectator_hint_lbl.add_theme_font_size_override("font_size", 12)
+	_spectator_hint_lbl.add_theme_color_override("font_color", Color(0.82, 0.86, 0.90, 0.92))
+	_spectator_hint_lbl.text = "旁观中"
+	vbox.add_child(_spectator_hint_lbl)
+
+	_spectator_next_btn = Button.new()
+	_spectator_next_btn.text = "▶"
+	_spectator_next_btn.custom_minimum_size = Vector2(36, 36)
+	_spectator_next_btn.focus_mode = Control.FOCUS_NONE
+	_spectator_next_btn.pressed.connect(func(): spectate_next_pressed.emit())
+	hbox.add_child(_spectator_next_btn)
+
+	_UIPanelStyle.apply_chamfer_panel(_spectator_banner, 4, 3, Color(0.07, 0.11, 0.15, 0.92), Color(0.55, 0.90, 0.82, 0.95), 16.0, 10.0)
+
+
+func set_spectating(active: bool, target_name: String = "", can_switch: bool = false) -> void:
+	_ensure_spectator_banner()
+	if _spectator_banner != null:
+		_spectator_banner.visible = active
+	if active:
+		if _death_overlay != null:
+			_death_overlay.visible = false
+		if _spectator_title_lbl != null:
+			var label_name := target_name if not target_name.is_empty() else "队友"
+			_spectator_title_lbl.text = "旁观模式 — 正在观看 %s" % label_name
+		if _spectator_hint_lbl != null:
+			if can_switch:
+				_spectator_hint_lbl.text = "A/D 切视角 · Q/E 旋转"
+			else:
+				_spectator_hint_lbl.text = "旁观中 · Q/E 旋转"
+		if _spectator_prev_btn != null:
+			_spectator_prev_btn.visible = can_switch
+		if _spectator_next_btn != null:
+			_spectator_next_btn.visible = can_switch
+
+
+func set_dead(dead: bool, is_multiplayer_wipe: bool = false, is_client: bool = false) -> void:
+	_death_is_client_wipe = dead and is_multiplayer_wipe and is_client
 	if _death_overlay != null:
 		_death_overlay.visible = dead
+		if dead:
+			if _spectator_banner != null:
+				_spectator_banner.visible = false
+			var vbox := _death_overlay.get_node_or_null("VBox")
+			if vbox != null:
+				for c in vbox.get_children():
+					if c is Label:
+						(c as Label).text = "所有玩家均已阵亡 — 探索失败" if is_multiplayer_wipe else "Slime 质量归零 — 探索失败"
+						break
+				var btn := vbox.get_node_or_null("RestartButton") as Button
+				if btn != null:
+					if _death_is_client_wipe:
+						btn.text = "返回准备实验室 (离开房间)"
+					else:
+						btn.text = "重新开始 (返回世界 A)"
 
 func reset_overlays() -> void:
 	set_dead(false)
+	set_spectating(false)
 	_hide_top_and_bottom_hud()
+	if collapse_bar_hud != null:
+		collapse_bar_hud.reset_state()
+	if blind_vignette != null:
+		blind_vignette.set_blind_strength(0.0, 0.0)
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	# Main world top/bottom HUD panels stay hidden; DeathOverlay is driven by set_dead().
-	pass
+	if blind_vignette != null:
+		var blind_strength := slime_stats.effects.get_strength("blind") if slime_stats != null and not slime_stats.is_dead else 0.0
+		blind_vignette.set_blind_strength(blind_strength, delta)
 
 func _on_collapse_started() -> void:
 	pass
 
 func _on_warp_completed(_new_world_id: String) -> void:
-	pass
+	if collapse_bar_hud != null:
+		collapse_bar_hud.reset_state()
 
 func _on_player_died() -> void:
-	set_dead(true)
+	var coop := get_tree().get_first_node_in_group("coop_session")
+	if coop == null and get_tree().current_scene != null:
+		coop = get_tree().current_scene.get_node_or_null("CoopSession")
+	if coop != null and coop.has_method("active") and bool(coop.call("active")):
+		# GameRoot handles spectating; the host decides when the team returns to the prep lab.
+		return
+	set_dead(true, false, false)
 
 func _fmt_time(sec: float) -> String:
 	var s := int(ceil(maxf(sec, 0.0)))
@@ -343,7 +501,7 @@ func _build_ui() -> void:
 	tr_v.add_theme_constant_override("separation", 6)
 	tr_panel.add_child(tr_v)
 	var help_lbl := Label.new()
-	help_lbl.text = "左键移动/交互 | 悬停查看(Shift详情) | 空格蓄力跳\nI储物 | C制作装备 | G便携捣药 | Q/E旋转 | Esc菜单"
+	help_lbl.text = "左键移动/交互 | 右键施法/投掷 | 悬停查看(Shift详情) | 空格蓄力跳\nI储物 | C制作装备 | G便携捣药 | Q/E旋转 | Esc菜单"
 	help_lbl.add_theme_font_size_override("font_size", 14)
 	tr_v.add_child(help_lbl)
 	var tr_btns := HBoxContainer.new()
@@ -451,3 +609,4 @@ func _build_ui() -> void:
 
 	_hide_top_and_bottom_hud()
 	_style_death_overlay()
+	_ensure_spectator_banner()

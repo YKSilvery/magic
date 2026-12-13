@@ -21,9 +21,18 @@ var _world_root_id := 0
 var _world_history := {}
 var _local_plants := {}
 var _ready_sent := {}
+var _was_active := false
+var _watched_cages := {}
+var _burning_cages := {}
+var _disturbed_cages := {}
 
 func _ready() -> void:
 	add_to_group("shared_fixtures")
+
+func clear_run_history() -> void:
+	_world_history.clear()
+	_ready_sent.clear()
+	_debug_spawn_count = 0
 
 func _process(_dt: float) -> void:
 	var session := get_parent()
@@ -31,8 +40,22 @@ func _process(_dt: float) -> void:
 		_pending.clear()
 		_locks.clear()
 		_ready_sent.clear()
+		if _was_active:
+			_world_history.clear()
+			_local_plants.clear()
+			_watched_cages.clear()
+			_burning_cages.clear()
+			_disturbed_cages.clear()
+			_loaded_key = ""
+			_world_root_id = 0
+			_debug_spawn_count = 0
+		_was_active = false
+		return
+	_was_active = true
+	if session.game.prep_lab_return_pending:
 		return
 	_refresh_world()
+	_poll_thorn_cages()
 	if not multiplayer.is_server():
 		return
 	for lock in _locks.keys():
@@ -47,7 +70,7 @@ func _process(_dt: float) -> void:
 			_send_snapshot(peer)
 
 func is_replica() -> bool:
-	return multiplayer.has_multiplayer_peer() and not multiplayer.multiplayer_peer is OfflineMultiplayerPeer and not multiplayer.is_server()
+	return get_parent().active() and not multiplayer.is_server()
 
 func on_mechanism_changed(mechanism: Node3D) -> void:
 	if not get_parent().active() or not multiplayer.is_server():
@@ -131,7 +154,8 @@ func _request(world_key: String, sequence: int, action: String, point: Vector3, 
 	var peer := multiplayer.get_remote_sender_id()
 	_refresh_world()
 	var actor := _avatar(peer)
-	var accepted: bool = world_key == _loaded_key and get_parent().ready_peers.has(peer) and actor != null and point.is_finite() and not _locks.has(action)
+	var lock_key := "plant:%d" % peer if action == "plant" else action
+	var accepted: bool = world_key == _loaded_key and get_parent().ready_peers.has(peer) and actor != null and point.is_finite() and not _locks.has(lock_key)
 	if accepted and action == "plant":
 		var game = get_parent().game
 		var mask := PhysicsRayQueryParameters3D.create(point + Vector3.UP * 0.35, point + Vector3.DOWN * 0.35, 1)
@@ -143,7 +167,7 @@ func _request(world_key: String, sequence: int, action: String, point: Vector3, 
 		var gate := _get_portal(action)
 		accepted = gate != null and gate.can_repair_from(actor.global_position)
 	if accepted:
-		_locks[action] = {"peer": peer, "sequence": sequence, "point": point, "world": world_key, "seed_id": seed_id}
+		_locks[lock_key] = {"peer": peer, "sequence": sequence, "point": point, "world": world_key, "seed_id": seed_id}
 	_authorized.rpc_id(peer, world_key, sequence, accepted)
 
 @rpc("authority", "call_remote", "reliable")
@@ -169,12 +193,14 @@ func _authorized(world_key: String, sequence: int, accepted: bool) -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func _finish(sequence: int, action: String, spent: bool) -> void:
-	if not multiplayer.is_server() or not _locks.has(action):
+	var peer := multiplayer.get_remote_sender_id()
+	var lock_key := "plant:%d" % peer if action == "plant" else action
+	if not multiplayer.is_server() or not _locks.has(lock_key):
 		return
-	var reservation: Dictionary = _locks[action]
-	if reservation.peer != multiplayer.get_remote_sender_id() or reservation.sequence != sequence:
+	var reservation: Dictionary = _locks[lock_key]
+	if reservation.peer != peer or reservation.sequence != sequence:
 		return
-	_locks.erase(action)
+	_locks.erase(lock_key)
 	if spent and reservation.world == _loaded_key:
 		if action == "plant":
 			_commit_plant(reservation.point, reservation.seed_id)
@@ -212,6 +238,14 @@ func on_tree_matured(sapling: StaticBody3D, tree: Node3D) -> void:
 	_local_plants[id] = tree
 	_publish()
 
+func on_planted_tree_harvested(id: String) -> void:
+	if not get_parent().active() or not multiplayer.is_server() or id.is_empty():
+		return
+	_refresh_world()
+	var plants: Dictionary = _records().plants
+	if plants.has(id):
+		plants[id]["harvested"] = true
+
 func _publish() -> void:
 	for raw_peer in get_parent().ready_peers:
 		_send_snapshot(int(raw_peer))
@@ -230,6 +264,12 @@ func _send_snapshot(peer: int) -> void:
 		var current: int = mechanism.fixture_state()
 		if current != 0:
 			state.mechanisms[_mechanism_key(mechanism)] = current
+	var lanterns: Dictionary = state.get("lanterns", {})
+	state["lanterns"] = lanterns
+	for lantern in get_tree().get_nodes_in_group("waystone_lanterns"):
+		if is_instance_valid(lantern) and not lantern.is_queued_for_deletion():
+			if (lantern.has_method("is_lit") and bool(lantern.call("is_lit"))) or bool(lantern.get_meta("waystone_was_lit", false)):
+				lanterns[_position_key(lantern.global_position)] = true
 	_receive_snapshot.rpc_id(peer, _loaded_key, state)
 	_ready_sent[peer] = _loaded_key
 
@@ -251,7 +291,7 @@ func spawn_debug(kind: String, point: Vector3) -> bool:
 		return _commit_plant(point, "thorn_seed" if kind == "thorn_sapling" else "perfect_seed")
 	if not DebugSpawn.create(get_parent().game, kind, point):
 		return false
-	if kind in ["simple_workbench", "advanced_platform", "alchemy_workbench"]:
+	if kind in ["simple_workbench", "advanced_platform", "alchemy_workbench", "distiller"]:
 		return true
 	var entries: Array = _records().debug_spawns
 	entries.append([kind, point])
@@ -277,13 +317,28 @@ func _restore(state: Dictionary) -> void:
 		_debug_spawn_count += 1
 	for id in state.mechanisms:
 		_restore_mechanism(id, state.mechanisms[id], false)
+	var thorn_cages: Dictionary = state.get("thorn_cages", {})
+	for id in thorn_cages:
+		var entry: Dictionary = thorn_cages[id]
+		_apply_thorn_cage_state(String(id), String(entry.get("state", "cleared")), bool(entry.get("by_fire", false)), true)
 	for id in state.portals:
 		var gate := _get_portal(id)
 		if gate != null:
 			gate.apply_repaired(false)
+	var lanterns: Dictionary = state.get("lanterns", {})
+	for id in lanterns:
+		if not bool(lanterns[id]):
+			continue
+		var lantern := _find_lantern(String(id))
+		if lantern != null:
+			lantern.set_meta("waystone_was_lit", true)
+			if lantern.has_method("set_lit_state_silent"):
+				lantern.call("set_lit_state_silent", true)
 	var world := _world()
 	for id in state.plants:
 		var record: Dictionary = state.plants[id]
+		if bool(record.get("harvested", false)):
+			continue
 		var fixture: Node3D = _local_plants.get(id)
 		if not is_instance_valid(fixture):
 			if _local_plants.has(id):
@@ -314,6 +369,9 @@ func _refresh_world() -> void:
 		_world_root_id = root_id
 		_debug_spawn_count = 0
 		_local_plants.clear()
+		_watched_cages.clear()
+		_burning_cages.clear()
+		_disturbed_cages.clear()
 		_locks.clear()
 		_ready_sent.clear()
 		if multiplayer.is_server() and _world_history.has(_loaded_key):
@@ -321,8 +379,206 @@ func _refresh_world() -> void:
 
 func _records() -> Dictionary:
 	if not _world_history.has(_loaded_key):
-		_world_history[_loaded_key] = {"portals": {}, "plants": {}, "mechanisms": {}, "debug_spawns": []}
+		_world_history[_loaded_key] = {"portals": {}, "plants": {}, "mechanisms": {}, "thorn_cages": {}, "lanterns": {}, "debug_spawns": []}
 	return _world_history[_loaded_key]
+
+func request_light_lantern(lantern: Node3D) -> bool:
+	if not get_parent().active():
+		return false
+	if lantern == null or not is_instance_valid(lantern) or lantern.is_queued_for_deletion():
+		return true
+	_refresh_world()
+	var key := _position_key(lantern.global_position)
+	if multiplayer.is_server():
+		_server_handle_light_lantern(1, _loaded_key, key)
+	else:
+		_rpc_request_light_lantern.rpc_id(1, _loaded_key, key)
+	return true
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_request_light_lantern(world_key: String, key: String) -> void:
+	var peer := multiplayer.get_remote_sender_id()
+	if not multiplayer.is_server() or not get_parent().active() or not get_parent().ready_peers.has(peer):
+		return
+	_server_handle_light_lantern(peer, world_key, key)
+
+func _server_handle_light_lantern(actor_peer: int, world_key: String, key: String) -> void:
+	_refresh_world()
+	if world_key != _loaded_key:
+		return
+	var lantern := _find_lantern(key)
+	if lantern == null:
+		return
+	if lantern.has_method("is_collapsed") and bool(lantern.call("is_collapsed")):
+		return
+	var actor_node: Node3D = null
+	if actor_peer == 1:
+		actor_node = get_parent().game.player
+	else:
+		actor_node = _avatar(actor_peer)
+		if actor_node == null:
+			return
+		var reach := GameConfig.INTERACT_DISTANCE + float(lantern.get_meta("interact_radius_bonus", 0.0)) + 4.5
+		var offset := actor_node.global_position - lantern.global_position
+		if Vector2(offset.x, offset.z).length() > reach:
+			return
+	var records := _records()
+	var lanterns: Dictionary = records.get("lanterns", {})
+	records["lanterns"] = lanterns
+	var already_lit: bool = bool(lanterns.get(key, false)) or (lantern.has_method("is_lit") and bool(lantern.call("is_lit")))
+	var first_time := not already_lit
+	lanterns[key] = true
+	lantern.set_meta("waystone_was_lit", true)
+	var result: Dictionary = {}
+	if lantern.has_method("light_lantern"):
+		result = lantern.call("light_lantern", actor_node, true, 1 if first_time else 0)
+	var variant := String(result.get("variant", lantern.get("lantern_variant")))
+	for raw_peer in get_parent().ready_peers:
+		var peer := int(raw_peer)
+		_rpc_receive_light_lantern.rpc_id(peer, _loaded_key, key, actor_peer, first_time, variant)
+	var game = get_parent().game
+	if game != null and game.has_method("on_waystone_lantern_lit_synced"):
+		game.call("on_waystone_lantern_lit_synced", lantern, first_time, variant, actor_peer == 1, true)
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_receive_light_lantern(world_key: String, key: String, actor_peer: int, first_time: bool, variant: String) -> void:
+	if not get_parent().active() or multiplayer.is_server():
+		return
+	_refresh_world()
+	if world_key != _loaded_key:
+		return
+	var lantern := _find_lantern(key)
+	if lantern == null:
+		return
+	var is_actor := (actor_peer == multiplayer.get_unique_id())
+	var actor_node: Node3D = get_parent().game.player if is_actor else _avatar(actor_peer)
+	lantern.set_meta("waystone_was_lit", true)
+	if lantern.has_method("light_lantern"):
+		lantern.call("light_lantern", actor_node, true, 1 if first_time else 0)
+	var game = get_parent().game
+	if game != null and game.has_method("on_waystone_lantern_lit_synced"):
+		game.call("on_waystone_lantern_lit_synced", lantern, first_time, variant, is_actor, false)
+
+func _find_lantern(key: String) -> Node3D:
+	for lantern in get_tree().get_nodes_in_group("waystone_lanterns"):
+		if is_instance_valid(lantern) and not lantern.is_queued_for_deletion() and _position_key(lantern.global_position) == key:
+			return lantern
+	return null
+
+func _poll_thorn_cages() -> void:
+	for cage in get_tree().get_nodes_in_group("dry_thorn_cages"):
+		if not is_instance_valid(cage) or cage.is_queued_for_deletion():
+			continue
+		var iid := cage.get_instance_id()
+		if not _watched_cages.has(iid):
+			var key := _position_key(cage.global_position)
+			_watched_cages[iid] = key
+			if cage.has_signal("cleared") and not cage.cleared.is_connected(_on_thorn_cage_cleared):
+				cage.cleared.connect(_on_thorn_cage_cleared.bind(key))
+		# First hit/ignition on a pillar-guarded cage wakes the linked pillar on every peer.
+		if bool(cage.get("was_disturbed")) and not _disturbed_cages.has(iid):
+			_disturbed_cages[iid] = true
+			if not bool(cage.get_meta("network_disturbed", false)) and not bool(cage.get_meta("network_clearing", false)):
+				var dkey: String = _watched_cages[iid]
+				if multiplayer.is_server():
+					_commit_thorn_cage(dkey, "disturbed", false, 1)
+				else:
+					_request_thorn_cage.rpc_id(1, _loaded_key, dkey, "disturbed", false)
+		if bool(cage.get("is_burning")) and not _burning_cages.has(iid) and not bool(cage.get_meta("network_clearing", false)):
+			_burning_cages[iid] = true
+			var key: String = _watched_cages[iid]
+			if multiplayer.is_server():
+				_commit_thorn_cage(key, "burning", true, 1)
+			else:
+				_request_thorn_cage.rpc_id(1, _loaded_key, key, "burning", true)
+
+func _on_thorn_cage_cleared(cage: Node3D, by_fire: bool, key: String) -> void:
+	if not get_parent().active():
+		return
+	var iid := cage.get_instance_id()
+	_watched_cages.erase(iid)
+	_burning_cages.erase(iid)
+	_disturbed_cages.erase(iid)
+	_refresh_world()
+	if multiplayer.is_server():
+		if bool(cage.get_meta("network_clearing", false)):
+			_records().thorn_cages[key] = {"state": "cleared", "by_fire": by_fire}
+			return
+		_commit_thorn_cage(key, "cleared", by_fire, 1)
+	elif not bool(cage.get_meta("network_clearing", false)) and not by_fire:
+		_request_thorn_cage.rpc_id(1, _loaded_key, key, "cleared", false)
+
+func _commit_thorn_cage(key: String, state: String, by_fire: bool, origin_peer: int) -> void:
+	var cages: Dictionary = _records().thorn_cages
+	var prev: Dictionary = cages.get(key, {})
+	if prev.get("state") == "cleared":
+		return
+	# "disturbed" never overrides a later burning/cleared record (restore treats those as cleared).
+	if state == "disturbed" and not prev.is_empty():
+		return
+	cages[key] = {"state": state, "by_fire": by_fire}
+	for raw_peer in get_parent().ready_peers:
+		var peer := int(raw_peer)
+		if peer == origin_peer:
+			continue
+		_receive_thorn_cage.rpc_id(peer, _loaded_key, key, state, by_fire)
+
+@rpc("any_peer", "call_remote", "reliable")
+func _request_thorn_cage(world_key: String, key: String, state: String, by_fire: bool) -> void:
+	var peer := multiplayer.get_remote_sender_id()
+	if not multiplayer.is_server() or not get_parent().active() or not get_parent().ready_peers.has(peer):
+		return
+	if state != "burning" and state != "cleared" and state != "disturbed":
+		return
+	_refresh_world()
+	if world_key != _loaded_key:
+		return
+	var actor := _avatar(peer)
+	if actor == null:
+		return
+	var cage := _find_thorn_cage(key)
+	if cage == null:
+		return
+	var dist: float = actor.global_position.distance_to(cage.global_position)
+	if actor.has_method("get_payload_position"):
+		var payload_pos: Vector3 = actor.get_payload_position()
+		dist = minf(dist, payload_pos.distance_to(cage.global_position))
+	if dist > 48.0:
+		return
+	_apply_thorn_cage_state(key, state, by_fire, false)
+	_commit_thorn_cage(key, state, by_fire, peer)
+
+@rpc("authority", "call_remote", "reliable")
+func _receive_thorn_cage(world_key: String, key: String, state: String, by_fire: bool) -> void:
+	if not get_parent().active() or multiplayer.is_server():
+		return
+	_refresh_world()
+	if world_key == _loaded_key:
+		_apply_thorn_cage_state(key, state, by_fire, false)
+
+func _apply_thorn_cage_state(key: String, state: String, by_fire: bool, silent: bool) -> void:
+	var cage := _find_thorn_cage(key)
+	if cage == null:
+		return
+	if state == "disturbed":
+		# Only a live replica wakes the pillar; history restore leaves the cage untouched.
+		if not silent and cage.has_method("notify_disturbed"):
+			cage.set_meta("network_disturbed", true)
+			cage.notify_disturbed()
+		return
+	cage.set_meta("network_clearing", true)
+	if state == "burning" and not silent:
+		if cage.has_method("ignite_burn"):
+			cage.ignite_burn()
+	else:
+		if cage.has_method("_finish_cleared"):
+			cage._finish_cleared(by_fire or silent)
+
+func _find_thorn_cage(key: String) -> Node3D:
+	for cage in get_tree().get_nodes_in_group("dry_thorn_cages"):
+		if is_instance_valid(cage) and not cage.is_queued_for_deletion() and _position_key(cage.global_position) == key:
+			return cage
+	return null
 
 func _get_portal(id: String) -> Portal:
 	for portal in get_tree().get_nodes_in_group("portal_ruins"):

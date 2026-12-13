@@ -25,6 +25,8 @@ static func label(parent: Control, caption: String, font_size: int, color: Color
 	return node
 
 static func icon(parent: Control, texture: Texture2D, side: int = 32, hint: String = "") -> TextureRect:
+	# Icon tiles are 32 px on a 16-cell grid; only multiples of 16 keep every cell the same size.
+	side = maxi(16, roundi(side / 16.0) * 16)
 	var node := TextureRect.new()
 	node.texture = texture
 	node.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -52,8 +54,28 @@ static func recipe_button(parent: Control, id: String, caption: String, selected
 	b.custom_minimum_size = Vector2(54, 54)
 	b.tooltip_text = caption
 	b.accessibility_name = caption
+	var empty := StyleBoxEmpty.new()
+	empty.content_margin_left = 6
+	empty.content_margin_right = 6
+	empty.content_margin_top = 6
+	empty.content_margin_bottom = 6
+	var focus := StyleBoxEmpty.new()
+	b.add_theme_stylebox_override("focus", focus)
 	if selected:
-		PanelStyle.accent_button(b)
+		var sel := PanelStyle.make_chamfer_panel(2, 2, PanelStyle.MINT, PanelStyle.MINT, 6, 6)
+		var sel_hover := PanelStyle.make_chamfer_panel(2, 2, Color("#a9eed3"), Color("#a9eed3"), 6, 6)
+		var sel_pressed := PanelStyle.make_chamfer_panel(2, 2, Color("#6fd6b0"), Color("#6fd6b0"), 6, 6)
+		b.add_theme_stylebox_override("normal", sel)
+		b.add_theme_stylebox_override("hover", sel_hover)
+		b.add_theme_stylebox_override("pressed", sel_pressed)
+		b.add_theme_stylebox_override("disabled", sel)
+	else:
+		var hov := PanelStyle.make_chamfer_panel(2, 2, PanelStyle.PAPER_WELL_HOT, PanelStyle.PAPER_WELL_HOT, 6, 6)
+		var prs := PanelStyle.make_chamfer_panel(2, 2, PanelStyle.MINT, PanelStyle.MINT, 6, 6)
+		b.add_theme_stylebox_override("normal", empty)
+		b.add_theme_stylebox_override("hover", hov)
+		b.add_theme_stylebox_override("pressed", prs)
+		b.add_theme_stylebox_override("disabled", empty)
 	parent.add_child(b)
 	return b
 

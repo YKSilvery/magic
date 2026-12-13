@@ -99,7 +99,7 @@ func check_richness() -> void:
 		check(absf(water - def.pond_area_share) < 0.003, "Configured water share ignored")
 		check(not world.has_node("GroundPickups/StarterPebble0"), "Base still has guaranteed pebbles")
 		var ground := world.get_node("GroundPickups").get_child_count()
-		check(ground == def.field_count(gen.stats.field_area_m2, 3.75 * 1.333), "Loose pebbles use the updated density per field hectare")
+		check(ground == def.field_count(gen.stats.field_area_m2, WorldDefinition.LOOSE_PEBBLES_PER_HA), "Loose pebbles use the updated density per field hectare")
 		if richness == 0.0:
 			check(gen.stats.bubble_fruit == 0, "Aquatic plants must obey zero richness")
 			check(gen._forest_districts.is_empty() and not world.get_node("Props").find_child("PondStone_*", false, false), "Natural resources generated at zero richness")

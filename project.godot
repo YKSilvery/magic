@@ -34,7 +34,6 @@ enabled=PackedStringArray("res://addons/godot_ai/plugin.cfg")
 [gui]
 
 timers/tooltip_delay_sec=0.32
-
 theme/custom="res://assets/themes/pixel_ui_theme.tres"
 
 [physics]
@@ -44,6 +43,8 @@ theme/custom="res://assets/themes/pixel_ui_theme.tres"
 [rendering]
 
 rendering_device/driver.windows="d3d12"
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality=3
+limits/global_shader_variables/buffer_size=262144
 
 [shader_globals]
 
@@ -78,4 +79,16 @@ world_shadow_dark={
 world_shadow_light={
 "type": "color",
 "value": Color(0.5, 0.78, 0.94, 1)
+}
+world_env_tint={
+"type": "color",
+"value": Color(1, 1, 1, 1)
+}
+world_daylight={
+"type": "float",
+"value": 1.0
+}
+world_sun_dir={
+"type": "vec3",
+"value": Vector3(-0.48, 0.56, 0.67)
 }

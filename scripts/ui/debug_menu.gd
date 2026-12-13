@@ -25,7 +25,14 @@ func _ready() -> void:
 	visible = false
 	custom_minimum_size = Vector2(540, 520)
 	_UIPanelStyle.apply_pixel_theme_overrides(self)
-	_UIPanelStyle.apply_chamfer_panel(self, 4, 4, Color(0.08, 0.10, 0.14, 0.94), Color(1.0, 1.0, 1.0, 0.96), 20.0, 16.0)
+	_UIPanelStyle.frame(self)
+	# One paper sheet; roomier padding than the shared frame's default.
+	var sheet := get_theme_stylebox("panel").duplicate() as StyleBox
+	sheet.content_margin_left = 20
+	sheet.content_margin_right = 20
+	sheet.content_margin_top = 16
+	sheet.content_margin_bottom = 16
+	add_theme_stylebox_override("panel", sheet)
 	_build_ui()
 
 func setup(
@@ -56,18 +63,19 @@ func _process(_delta: float) -> void:
 
 func _build_ui() -> void:
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 6)
+	vbox.add_theme_constant_override("separation", 8)
 	add_child(vbox)
 
 	var title := Label.new()
 	title.text = "开发调试菜单 (F3) — 仅测试用途"
 	title.add_theme_font_size_override("font_size", 24)
-	title.add_theme_color_override("font_color", Color(1.0, 0.85, 0.35))
+	title.add_theme_color_override("font_color", _UIPanelStyle.GOLD)
 	vbox.add_child(title)
 
 	_info_lbl = Label.new()
 	_info_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
-	_info_lbl.add_theme_font_size_override("font_size", 19)
+	_info_lbl.add_theme_font_size_override("font_size", 16)
+	_info_lbl.add_theme_color_override("font_color", _UIPanelStyle.MUTED)
 	vbox.add_child(_info_lbl)
 
 	# Row 1: Mass & Damage
@@ -141,7 +149,7 @@ func _add_btn(parent: HBoxContainer, text: String, cb: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.custom_minimum_size = Vector2(0, 38)
-	b.add_theme_font_size_override("font_size", 19)
+	b.add_theme_font_size_override("font_size", 18)
 	b.pressed.connect(cb)
 	parent.add_child(b)
 	return b

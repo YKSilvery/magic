@@ -3,6 +3,7 @@ class_name CameraRig
 extends Node3D
 
 const OVERSCAN_PX: int = 2
+const CLUSTER_TILE_PX: int = 32
 const OCCLUDER_FADE_ALPHA: float = 0.28
 const OCCLUDER_FADE_DURATION: float = 0.28
 const FOLLOW_DISTANCE := 28.0
@@ -21,7 +22,7 @@ var pitch_deg: float = GameConfig.CAMERA_PITCH_DEG
 var base_ortho_size: float = GameConfig.CAMERA_ORTHO_SIZE
 var rotate_speed_mult: float = 1.0
 var pixel_snap_enabled: bool = true
-var current_overscan_px: int = OVERSCAN_PX
+var current_overscan_px: Vector2 = compute_overscan_px(true)
 var subpixel_offset: Vector2 = Vector2.ZERO
 var display_material: ShaderMaterial
 var _bound_viewport: SubViewport
@@ -57,6 +58,17 @@ func shake_impact_at(source: Vector3, strength: float) -> void:
 func set_continuous_camera_shake(channel: String, intensity: float, frequency: float = 22.0) -> void:
 	_ensure_shake_fx().call("set_continuous", channel, intensity, frequency)
 
+func set_continuous_shake_at(channel: String, source: Vector3, intensity: float, frequency: float = 22.0, reach: float = 34.0) -> void:
+	if intensity <= 0.0001 or not is_instance_valid(target):
+		set_continuous_camera_shake(channel, 0.0, frequency)
+		return
+	var distance := target.global_position.distance_to(source)
+	var weight := 1.0 - smoothstep(2.0, maxf(reach, 4.0), distance)
+	if weight > 0.001:
+		set_continuous_camera_shake(channel, intensity * weight * weight, frequency)
+	else:
+		set_continuous_camera_shake(channel, 0.0, frequency)
+
 func clear_camera_shakes() -> void:
 	if _shake_fx != null:
 		_shake_fx.call("clear_all")
@@ -72,16 +84,33 @@ func set_base_ortho_size(p_size: float) -> void:
 	_sync_viewport_and_ortho_size()
 	_apply_camera_transform()
 
+static func compute_overscan_px(with_overscan: bool = true) -> Vector2:
+	# Godot 4 Forward+ divides the viewport into 32x32 light-cluster tiles.
+	# With an orthographic camera, a non-multiple-of-32 SubViewport produces
+	# misaligned partial edge tiles where OmniLight3D lights abruptly clip
+	# and flicker in rectangular blocks near the viewport edges.
+	# Padding 480x270 -> 512x288 (overscan 16x9) keeps exact 16:9 square
+	# texels while aligning both dimensions cleanly to 32px cluster tiles.
+	if not with_overscan:
+		return Vector2.ZERO
+	var min_pad := OVERSCAN_PX * 2
+	var target_w := int(ceili(float(GameConfig.RENDER_WIDTH + min_pad) / float(CLUSTER_TILE_PX))) * CLUSTER_TILE_PX
+	var target_h := int(ceili(float(GameConfig.RENDER_HEIGHT + min_pad) / float(CLUSTER_TILE_PX))) * CLUSTER_TILE_PX
+	return Vector2(
+		float(target_w - GameConfig.RENDER_WIDTH) * 0.5,
+		float(target_h - GameConfig.RENDER_HEIGHT) * 0.5
+	)
+
 func set_pixel_snap_enabled(enabled: bool) -> void:
 	pixel_snap_enabled = enabled
-	current_overscan_px = OVERSCAN_PX if (pixel_snap_enabled and not Engine.is_editor_hint()) else 0
+	current_overscan_px = compute_overscan_px(not Engine.is_editor_hint())
 	_sync_viewport_and_ortho_size()
 	_apply_camera_transform()
 
 func bind_display(p_viewport: SubViewport, p_display_mat: ShaderMaterial) -> void:
 	_bound_viewport = p_viewport
 	display_material = p_display_mat
-	current_overscan_px = OVERSCAN_PX if (pixel_snap_enabled and not Engine.is_editor_hint()) else 0
+	current_overscan_px = compute_overscan_px(not Engine.is_editor_hint())
 	_sync_viewport_and_ortho_size()
 	_apply_camera_transform()
 
@@ -115,15 +144,15 @@ func sync_outline_mask_camera() -> void:
 
 func get_effective_viewport_size() -> Vector2i:
 	return Vector2i(
-		GameConfig.RENDER_WIDTH + current_overscan_px * 2,
-		GameConfig.RENDER_HEIGHT + current_overscan_px * 2
+		GameConfig.RENDER_WIDTH + int(roundf(current_overscan_px.x)) * 2,
+		GameConfig.RENDER_HEIGHT + int(roundf(current_overscan_px.y)) * 2
 	)
 
 func get_texel_world_size() -> float:
 	return base_ortho_size / float(GameConfig.RENDER_HEIGHT)
 
 func get_effective_ortho_size() -> float:
-	return base_ortho_size * float(GameConfig.RENDER_HEIGHT + current_overscan_px * 2) / float(GameConfig.RENDER_HEIGHT)
+	return base_ortho_size * float(GameConfig.RENDER_HEIGHT + int(roundf(current_overscan_px.y)) * 2) / float(GameConfig.RENDER_HEIGHT)
 
 static func compute_snapped_camera_state(unsnapped_pos: Vector3, cam_basis: Basis, texel_size: float) -> Dictionary:
 	if texel_size <= 0.000001:
@@ -156,7 +185,7 @@ func _sync_viewport_and_ortho_size() -> void:
 		camera.size = get_effective_ortho_size()
 	if display_material != null:
 		display_material.set_shader_parameter("visible_size", Vector2(float(GameConfig.RENDER_WIDTH), float(GameConfig.RENDER_HEIGHT)))
-		display_material.set_shader_parameter("overscan_px", float(current_overscan_px))
+		display_material.set_shader_parameter("overscan_px", current_overscan_px)
 		display_material.set_shader_parameter("subpixel_offset", subpixel_offset)
 	sync_outline_mask_camera()
 
@@ -173,7 +202,7 @@ func _ready() -> void:
 		add_child(camera)
 	base_ortho_size = camera.size if camera.size > 0.0 else GameConfig.CAMERA_ORTHO_SIZE
 	camera.current = true
-	current_overscan_px = OVERSCAN_PX if (pixel_snap_enabled and not Engine.is_editor_hint()) else 0
+	current_overscan_px = compute_overscan_px(not Engine.is_editor_hint())
 	_sync_viewport_and_ortho_size()
 	_apply_camera_transform()
 
@@ -187,11 +216,18 @@ func setup(p_target: Node3D, p_base: PersistentBase, p_tracker: CargoTracker) ->
 
 var developer_console_open := false
 
+func _is_text_input_focused() -> bool:
+	var vp := get_viewport()
+	if vp == null:
+		return false
+	var focus := vp.gui_get_focus_owner()
+	return focus is LineEdit or focus is TextEdit
+
 func _process(delta: float) -> void:
 	if Engine.is_editor_hint():
 		return
 	var rot_input := 0.0
-	if not developer_console_open:
+	if not developer_console_open and not _is_text_input_focused():
 		if Input.is_key_pressed(KEY_Q):
 			rot_input -= 1.0
 		if Input.is_key_pressed(KEY_E):
@@ -412,7 +448,19 @@ func raycast_from_viewport_pos(vp_pos: Vector2, collision_mask: int, include_are
 	var query := PhysicsRayQueryParameters3D.create(origin, origin + dir * (camera.far - camera.near), collision_mask)
 	query.collide_with_areas = include_areas
 	query.collide_with_bodies = true
-	return space.intersect_ray(query)
+	var exclude: Array[RID] = []
+	for _attempt in range(4):
+		if not exclude.is_empty():
+			query.exclude = exclude
+		var hit := space.intersect_ray(query)
+		if hit.is_empty():
+			return hit
+		var col: Variant = hit.get("collider")
+		if col is CollisionObject3D and (col.is_in_group("world_air_wall") or col.name == "CircularBoundary"):
+			exclude.append((col as CollisionObject3D).get_rid())
+			continue
+		return hit
+	return {}
 
 # Clicks and tooltips select the same nearest interactable along the mouse ray.
 func raycast_interactable(vp_pos: Vector2) -> Dictionary:

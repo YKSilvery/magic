@@ -1,7 +1,7 @@
 class_name CompassHUD
 extends Control
 
-const Style = preload("res://scripts/ui/ui_panel_style.gd")
+const Style = preload("res://scripts/ui/hud_legacy_style.gd")
 const PX: int = 2
 const GRID_SIZE: int = 37
 const CENTER_G: int = 18
@@ -19,8 +19,13 @@ const CARDINAL_GLYPHS := [
 ]
 
 var camera_rig: CameraRig = null
+var player: Node3D = null
 var _current_yaw_rad: float = 0.0
 var _last_drawn_yaw_rad: float = -9999.0
+var _waypoint_active: bool = false
+var _waypoint_xz: Vector2 = Vector2.ZERO
+var _waypoint_color: Color = Color("#78e692")
+var _last_drawn_wp_angle: float = -9999.0
 
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -40,6 +45,26 @@ func setup(p_camera_rig: CameraRig) -> void:
 		_current_yaw_rad = camera_rig.yaw_angle
 	_last_drawn_yaw_rad = -9999.0
 	queue_redraw()
+
+func set_player(p_player: Node3D) -> void:
+	player = p_player
+	_last_drawn_wp_angle = -9999.0
+	queue_redraw()
+
+func set_waypoint(active: bool, world_xz: Vector2 = Vector2.ZERO, color: Color = Color("#78e692")) -> void:
+	_waypoint_active = active
+	_waypoint_xz = world_xz
+	_waypoint_color = color
+	_last_drawn_wp_angle = -9999.0
+	queue_redraw()
+
+func get_waypoint_screen_angle_rad() -> float:
+	if player == null or not is_instance_valid(player):
+		return get_north_angle_rad()
+	var p_pos := player.global_position if player.is_inside_tree() else player.position
+	var dx := _waypoint_xz.x - p_pos.x
+	var dz := _waypoint_xz.y - p_pos.z
+	return get_north_angle_rad() + atan2(dx, -dz)
 
 func set_yaw_angle(yaw_rad: float) -> void:
 	_current_yaw_rad = yaw_rad
@@ -74,6 +99,13 @@ func _process(_delta: float) -> void:
 		_current_yaw_rad = camera_rig.yaw_angle
 	if absf(_current_yaw_rad - _last_drawn_yaw_rad) > 0.002:
 		queue_redraw()
+	if _waypoint_active and player != null and is_instance_valid(player):
+		var col_val: Variant = player.get("slime_color")
+		if col_val is Color and (col_val as Color) != _waypoint_color:
+			_waypoint_color = col_val as Color
+			queue_redraw()
+		if absf(get_waypoint_screen_angle_rad() - _last_drawn_wp_angle) > 0.01:
+			queue_redraw()
 
 func _put_px(gx: int, gy: int, col: Color) -> void:
 	if gx < 0 or gy < 0 or gx >= GRID_SIZE or gy >= GRID_SIZE:
@@ -150,3 +182,25 @@ func _draw() -> void:
 			for x in rows[y].length():
 				if rows[y][x] == "1":
 					_put_px(start.x + x, start.y + y, Color.WHITE)
+
+	# 3. Outer-ring waypoint direction pip
+	if _waypoint_active and player != null and is_instance_valid(player):
+		var wp_ang := get_waypoint_screen_angle_rad()
+		_last_drawn_wp_angle = wp_ang
+		var dir := Vector2(sin(wp_ang), -cos(wp_ang))
+		var pos := Vector2(CENTER_G, CENTER_G) + dir * (RING_RADIUS + 0.3)
+		var cx := clampi(int(round(pos.x)), 1, GRID_SIZE - 2)
+		var cy := clampi(int(round(pos.y)), 1, GRID_SIZE - 2)
+		var pip_col := _waypoint_color
+		if pip_col.get_luminance() < 0.25:
+			pip_col = pip_col.lightened(0.38)
+		# Dark ink 1-pixel border around a 3x3 colored diamond/cross
+		for oy in range(-2, 3):
+			for ox in range(-2, 3):
+				if absi(ox) + absi(oy) == 2:
+					_put_px(cx + ox, cy + oy, Style.INK)
+		_put_px(cx - 1, cy, pip_col)
+		_put_px(cx + 1, cy, pip_col)
+		_put_px(cx, cy - 1, pip_col)
+		_put_px(cx, cy + 1, pip_col)
+		_put_px(cx, cy, Color.WHITE)

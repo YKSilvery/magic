@@ -24,6 +24,7 @@ func _ready() -> void:
 	theme = Style.get_pixel_theme()
 	var frame := PanelContainer.new()
 	add_child(frame)
+	Style.add_backdrop_bands(self, frame)
 	Style.frame(frame)
 	Workshop.fit_frame(self, frame, Vector2(410, 238))
 	var column := VBoxContainer.new()
@@ -38,17 +39,27 @@ func _ready() -> void:
 	header.add_child(close)
 	Workshop.action_button(close, "close", "关闭")
 	close.pressed.connect(close_panel)
+	Style.pin_close(close, frame)
+	# Samples sit in one flat well; tone alone separates them from the sheet.
+	var shelf := PanelContainer.new()
+	shelf.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	Style.inset(shelf)
+	column.add_child(shelf)
 	_samples = GridContainer.new()
 	_samples.columns = 6
-	column.add_child(_samples)
+	_samples.add_theme_constant_override("h_separation", 6)
+	_samples.add_theme_constant_override("v_separation", 6)
+	shelf.add_child(_samples)
 	var footer := HBoxContainer.new()
 	column.add_child(footer)
-	_message = Workshop.label(footer, "", 15, Style.MINT)
+	footer.add_theme_constant_override("separation", 10)
+	_message = Workshop.label(footer, "", 16, Style.GOLD)
 	_message.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_submit = Button.new()
 	footer.add_child(_submit)
 	Workshop.action_button(_submit, "use", "投入认知水晶及选中的样本")
+	Style.accent_button(_submit)
 	_submit.pressed.connect(_research)
 
 func open_for(altar: Node3D, inventory: Inventory, player: Node3D) -> void:

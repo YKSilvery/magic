@@ -246,7 +246,7 @@ func _advance_scorch(delta: float) -> void:
 		var batch: MultiMesh = entry.batch
 		var tuft: Transform3D = entry.tuft
 		var grass_position := to_global(tuft.origin)
-		get_tree().call_group("world_particles", "actor_flames", grass_position, 0.18, 0.6)
+		get_tree().call_group("world_particles", "actor_flames", grass_position, 0.18, 0.6, false)
 		tuft.basis = tuft.basis.scaled(Vector3(0.7, 0.15, 0.7))
 		batch.set_instance_transform(entry.index, tuft)
 		batch.set_instance_color(entry.index, Color("#493325"))
@@ -294,7 +294,7 @@ func build_for_world(gen: BiomeWorldGenerator, is_world_a: bool, p_seed: int, tu
 					continue
 				if not gen.turf_map.rim.contains(Vector2(gx, gz)):
 					continue
-				if gen.is_under_ruin_or_chest(Vector2(gx, gz)):
+				if gen.is_under_ruin_or_chest(Vector2(gx, gz)) or gen.is_on_energy_trench(Vector2(gx, gz)):
 					continue
 				var cover := gen.get_turf_at(Vector3(gx, 0.0, gz))
 				var grassy_joint := cover == TurfMap.TurfType.STONE and gen.turf_map.stone_sample(Vector2(gx, gz)).b > 0.65

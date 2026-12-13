@@ -1,18 +1,29 @@
 extends Node
 
 const MIXTURE := preload("res://scripts/data/mixture.gd")
-const UPDATE_SECONDS := 0.12
+const UPDATE_SECONDS := 0.05
+# Keep moving loot bursts below the ENet MTU. Each pose carries a transform and velocity.
+const POSES_PER_PACKET := 9
 const INTEREST_ENTER_RADIUS := 48.0
 const INTEREST_EXIT_RADIUS := 56.0
 const INTEREST_CELL_SIZE := 24.0
 const POSITION_CHANGE_SQUARED := 0.0004
 const DURABILITY_CHANGE := 0.05
+# Timed states (e.g. a cracked vial's countdown) tick every frame on the host;
+# resend them only once the countdown has moved by this many seconds.
+const STATE_TIME_CHANGE := 1.0
+const INTERP_SPEED := 18.0
+const SNAP_DISTANCE_SQUARED := 16.0
+const SETTLE_DISTANCE_SQUARED := 0.000004
+const SETTLE_ANGLE_RADIANS := 0.005
 const CHEST_FLOAT := preload("res://scripts/world/chest_loot_float.gd")
 
 var _sequence := 0
 var _items := {}
 var _sent_states := {}
 var _pending_frames: Array[Dictionary] = []
+var _replica_targets: Dictionary = {}
+var _settled_replicas: Dictionary = {}
 var _claims := {}
 var _brewing_users := {}
 var _brewing_requests := {}
@@ -52,6 +63,7 @@ func _process(delta: float) -> void:
 			_update_host()
 	else:
 		_flush_replica_frames()
+		_interpolate_replicas(delta)
 		_push_elapsed += delta
 		if _push_elapsed >= UPDATE_SECONDS:
 			_push_elapsed = 0.0
@@ -64,9 +76,15 @@ func _process(delta: float) -> void:
 			for reference: WeakRef in drops:
 				_submit_drop(reference.get_ref())
 
+func notify_spawn_burst() -> void:
+	if is_online() and multiplayer.is_server():
+		_elapsed = UPDATE_SECONDS
+
 func _clear_network() -> void:
 	for id in _refinement_requests.keys():
 		_refinement_result(id, false)
+	for id in _brewing_requests.keys():
+		_brewing_station_opened(id, {}, 0.0, 0.0)
 	_last_refinement_request.clear()
 	for id in _items:
 		var body := _body(int(id))
@@ -85,6 +103,8 @@ func _clear_network() -> void:
 	_pickup_pending.clear()
 	_pending_pushes.clear()
 	_pending_frames.clear()
+	_replica_targets.clear()
+	_settled_replicas.clear()
 	_early_drops.clear()
 	_replicated_key = ""
 
@@ -104,6 +124,10 @@ func _update_host() -> void:
 			var drop := _body(id)
 			if is_instance_valid(drop):
 				drop.is_claimed = false
+	for id in _brewing_users.keys():
+		var lease_peer := int(_brewing_users[id].get("peer", 0))
+		if lease_peer != 1 and not session.ready_peers.has(lease_peer):
+			_brewing_users.erase(id)
 	for id in _items.keys():
 		var existing := _body(id)
 		if not is_instance_valid(existing) or existing.is_queued_for_deletion():
@@ -123,8 +147,17 @@ func _update_host() -> void:
 		var full: bool = cache.get("key") != key
 		var prior: Dictionary = cache.get("items", {}) if not full else {}
 		var delta := _items_delta(interest, avatar.global_position, prior, encoded)
-		if full or not delta.changes.is_empty() or not delta.removed.is_empty():
-			_receive_items.rpc_id(int(peer), key, full, delta.changes, delta.removed)
+		if full or not delta.reliable_changes.is_empty() or not delta.removed.is_empty():
+			_receive_items.rpc_id(int(peer), key, full, delta.reliable_changes, delta.removed)
+		if not full and not delta.poses.is_empty():
+			var batch := {}
+			for id in delta.poses:
+				batch[id] = delta.poses[id]
+				if batch.size() == POSES_PER_PACKET:
+					_receive_item_poses.rpc_id(int(peer), key, batch)
+					batch = {}
+			if not batch.is_empty():
+				_receive_item_poses.rpc_id(int(peer), key, batch)
 		_sent_states[peer] = {"key": key, "items": delta.visible}
 
 func _index_ground_items() -> Dictionary:
@@ -170,36 +203,72 @@ func _items_delta(interest: Dictionary, at: Vector3, prior: Dictionary, encoded:
 					nearby[id] = body
 	var visible := {}
 	var changes := {}
+	var reliable_changes := {}
+	var poses := {}
 	var removed: Array[int] = []
 	for id in nearby:
 		var body: PhysicalItem = nearby[id]
 		var previous: Dictionary = prior.get(id, {})
-		if _matches_last_sent(body, previous):
-			visible[id] = previous
+		if _matches_metadata(body, previous):
+			if _matches_transform(body, previous):
+				visible[id] = previous
+				continue
+			var updated := previous.duplicate()
+			updated["transform"] = body.global_transform
+			visible[id] = updated
+			changes[id] = updated
+			poses[id] = {"t": body.global_transform, "v": body.linear_velocity}
 			continue
 		if not encoded.has(id):
 			encoded[id] = _encode(body)
 		visible[id] = encoded[id]
 		changes[id] = encoded[id]
+		reliable_changes[id] = encoded[id]
 	for id in prior:
 		if not nearby.has(id):
 			removed.append(int(id))
-	return {"visible": visible, "changes": changes, "removed": removed}
+	return {"visible": visible, "changes": changes, "reliable_changes": reliable_changes, "poses": poses, "removed": removed}
 
-func _matches_last_sent(body: PhysicalItem, previous: Dictionary) -> bool:
+func _matches_metadata(body: PhysicalItem, previous: Dictionary) -> bool:
 	if previous.is_empty() or previous.count != body.count or previous.owner != body.loot_owner_peer:
 		return false
 	if previous.cargo != (body.get_parent() == get_parent().game.persistent_cargo):
 		return false
 	if absf(float(previous.dur) - body.durability) > DURABILITY_CHANGE or (body.durability == 100.0 and previous.dur != 100.0):
 		return false
+	return float(previous.get("brew_wear", 0.0)) == body.brewing_wear_applied \
+			and previous.contents == body.contents and _states_match(previous.states, body.states) \
+			and previous.surface == body.surface_channels
+
+static func _states_match(sent: Dictionary, current: Dictionary) -> bool:
+	if sent == current:
+		return true
+	if sent.size() != current.size():
+		return false
+	for key in current:
+		if not sent.has(key):
+			return false
+		var a: Variant = sent[key]
+		var b: Variant = current[key]
+		if a is Dictionary and b is Dictionary and a.has("remaining") and b.has("remaining"):
+			var a_rest: Dictionary = a.duplicate()
+			var b_rest: Dictionary = b.duplicate()
+			a_rest.erase("remaining")
+			b_rest.erase("remaining")
+			if a_rest != b_rest or absf(float(a.remaining) - float(b.remaining)) >= STATE_TIME_CHANGE:
+				return false
+		elif a != b:
+			return false
+	return true
+
+func _matches_transform(body: PhysicalItem, previous: Dictionary) -> bool:
 	var last_transform: Transform3D = previous.transform
 	var transform := body.global_transform
 	return last_transform.origin.distance_squared_to(transform.origin) < POSITION_CHANGE_SQUARED \
-			and last_transform.basis.is_equal_approx(transform.basis) \
-			and float(previous.get("brew_wear", 0.0)) == body.brewing_wear_applied \
-			and previous.contents == body.contents and previous.states == body.states \
-			and previous.surface == body.surface_channels
+			and last_transform.basis.is_equal_approx(transform.basis)
+
+func _matches_last_sent(body: PhysicalItem, previous: Dictionary) -> bool:
+	return _matches_metadata(body, previous) and _matches_transform(body, previous)
 
 func _register_host_item(body: PhysicalItem) -> void:
 	_sequence += 1
@@ -220,6 +289,27 @@ func _encode(body: PhysicalItem) -> Dictionary:
 @rpc("authority", "call_remote", "reliable")
 func _receive_items(key: String, full: bool, changes: Dictionary, removed: Array[int]) -> void:
 	_pending_frames.append({"key": key, "full": full, "changes": changes, "removed": removed})
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func _receive_item_poses(key: String, poses: Dictionary) -> void:
+	if key != _world_key() or key != _replicated_key:
+		return
+	var now_ms := Time.get_ticks_msec()
+	for id in poses:
+		var item_id := int(id)
+		var body := _body(item_id)
+		if not is_instance_valid(body) or body.is_queued_for_deletion():
+			continue
+		var pose: Variant = poses[id]
+		if not pose is Dictionary:
+			continue
+		var xf: Variant = pose.get("t")
+		if not xf is Transform3D or not xf.is_finite():
+			continue
+		var vel_v: Variant = pose.get("v", Vector3.ZERO)
+		var vel: Vector3 = vel_v if vel_v is Vector3 and vel_v.is_finite() else Vector3.ZERO
+		_replica_targets[item_id] = {"transform": xf, "vel": vel, "time_ms": now_ms}
+		_settled_replicas.erase(item_id)
 
 func _flush_replica_frames() -> void:
 	var key := _world_key()
@@ -248,9 +338,45 @@ func _discard_frames_for(key: String) -> void:
 func _remove_replica(id: int) -> void:
 	var body := _body(id)
 	_items.erase(id)
+	_replica_targets.erase(id)
+	_settled_replicas.erase(id)
 	if is_instance_valid(body):
+		if body.has_method("notify_replica_removed"):
+			body.notify_replica_removed()
 		body.is_claimed = true
 		body.queue_free()
+
+func _interpolate_replicas(delta: float) -> void:
+	if _replica_targets.is_empty():
+		return
+	var weight := clampf(delta * INTERP_SPEED, 0.0, 1.0)
+	var stale: Array[int] = []
+	for id in _replica_targets:
+		var item_id := int(id)
+		if _settled_replicas.has(item_id):
+			continue
+		var body := _body(item_id)
+		if not is_instance_valid(body) or body.is_queued_for_deletion():
+			stale.append(item_id)
+			continue
+		var entry: Dictionary = _replica_targets[id]
+		var target: Transform3D = entry.transform
+		var dist_sq := body.global_position.distance_squared_to(target.origin)
+		if dist_sq > SNAP_DISTANCE_SQUARED:
+			body.global_transform = target
+			_settled_replicas[item_id] = true
+			continue
+		var q_cur := body.global_basis.get_rotation_quaternion()
+		var q_tgt := target.basis.get_rotation_quaternion()
+		if dist_sq <= SETTLE_DISTANCE_SQUARED and q_cur.angle_to(q_tgt) < SETTLE_ANGLE_RADIANS:
+			body.global_transform = target
+			_settled_replicas[item_id] = true
+			continue
+		body.global_position = body.global_position.lerp(target.origin, weight)
+		body.global_basis = Basis(q_cur.slerp(q_tgt, weight))
+	for item_id in stale:
+		_replica_targets.erase(item_id)
+		_settled_replicas.erase(item_id)
 
 func _apply_replica(id: int, data: Dictionary) -> void:
 	var game = get_parent().game
@@ -258,7 +384,8 @@ func _apply_replica(id: int, data: Dictionary) -> void:
 	if not is_instance_valid(parent):
 		return
 	var body := _body(id)
-	if not is_instance_valid(body) or body.is_queued_for_deletion():
+	var is_new := not is_instance_valid(body) or body.is_queued_for_deletion()
+	if is_new:
 		body = PhysicalItem.new()
 		body.network_item_id = id
 		parent.add_child(body)
@@ -284,7 +411,14 @@ func _apply_replica(id: int, data: Dictionary) -> void:
 	body.brewing_wear_applied = float(data.get("brew_wear", 0.0))
 	body.freeze = true
 	body.loot_owner_peer = int(data.owner)
-	body.global_transform = data.transform
+	var target_xf: Transform3D = data.transform
+	var now_ms := Time.get_ticks_msec()
+	_replica_targets[id] = {"transform": target_xf, "vel": Vector3.ZERO, "time_ms": now_ms}
+	if is_new:
+		body.global_transform = target_xf
+		_settled_replicas[id] = true
+	else:
+		_settled_replicas.erase(id)
 
 func _decode(data: Dictionary) -> ItemInstance:
 	return ItemInstance.new(data.item, int(data.count), float(data.dur), data.contents, data.states, data.surface)
@@ -311,7 +445,7 @@ func _spawn_drop(key: String, data: Dictionary, velocity: Vector3, spin: Vector3
 	var xf: Variant = data.get("transform")
 	if definition == null or definition.requires_container or not xf is Transform3D:
 		return
-	if not xf.is_finite() or absf(xf.basis.determinant()) < 0.00001 or xf.origin.distance_to(_actor(peer).global_position) > 14.0:
+	if not xf.is_finite() or absf(xf.basis.determinant()) < 0.00001 or _actor_distance(_actor(peer), xf.origin) > 14.0:
 		return
 	var amount: Variant = data.get("count")
 	var durability: Variant = data.get("dur")
@@ -334,6 +468,7 @@ func _spawn_drop(key: String, data: Dictionary, velocity: Vector3, spin: Vector3
 	body.linear_velocity = velocity.limit_length(14.0)
 	body.angular_velocity = spin.limit_length(12.0)
 	_register_host_item(body)
+	notify_spawn_burst()
 
 func _valid_drop_contents(instance: ItemInstance, data: Dictionary) -> bool:
 	if not _valid_mixture(data.contents, instance.get_channel_capacity()):
@@ -363,7 +498,7 @@ func _valid_drop_contents(instance: ItemInstance, data: Dictionary) -> bool:
 func _valid_mixture(parts: Dictionary, capacity: float) -> bool:
 	for id in parts:
 		var amount: Variant = parts[id]
-		if not id is String or ItemDatabase.get_item(id) == null or not _finite_number(amount) or float(amount) <= 0.0:
+		if not id is String or MIXTURE.substance(id) == null or not _finite_number(amount) or float(amount) <= 0.0:
 			return false
 	return MIXTURE.fits(MIXTURE.total(parts), capacity)
 
@@ -378,6 +513,9 @@ func request_pickup(body: PhysicalItem) -> bool:
 		_register_host_item(body)
 		id = body.network_item_id
 	if id <= 0 or _pickup_pending.has(id):
+		return true
+	if body.loot_owner_peer != 0 and body.loot_owner_peer != multiplayer.get_unique_id():
+		get_parent().game.hud.show_toast("这是开启宝箱的队友的战利品。")
 		return true
 	if multiplayer.is_server():
 		_grant_pickup(id, 1)
@@ -397,7 +535,7 @@ func _grant_pickup(id: int, peer: int) -> bool:
 	var actor := _actor(peer)
 	if not is_instance_valid(body) or body.is_claimed or not is_instance_valid(actor):
 		return false
-	if actor.global_position.distance_to(body.global_position) > 3.0:
+	if _actor_distance(actor, body.global_position) > 3.0:
 		return false
 	if body.loot_owner_peer != 0 and body.loot_owner_peer != peer:
 		if peer == 1:
@@ -429,7 +567,7 @@ func _store_pickup(data: Dictionary) -> int:
 	var item := _decode(data)
 	var def := item.get_def()
 	var taken := 0
-	if item.has_instance_data() or def.is_container or def.is_mortar_tool or def.max_stack <= 1:
+	if item.has_instance_data() or def.is_mortar_tool or def.max_stack <= 1:
 		if inventory.add_instance(item):
 			taken = item.count
 	else:
@@ -463,7 +601,7 @@ func _push_item(key: String, id: int, impulse: Vector3) -> void:
 	if not _accept(peer, key) or not impulse.is_finite():
 		return
 	var body := _body(id)
-	if is_instance_valid(body) and not body.is_claimed and not body.freeze and body.global_position.distance_to(_actor(peer).global_position) <= 2.7:
+	if is_instance_valid(body) and not body.is_claimed and not body.freeze and _actor_distance(_actor(peer), body.global_position) <= 2.7:
 		var flat := Vector3(impulse.x, 0.0, impulse.z)
 		body.apply_central_impulse(flat.limit_length(body.mass * 1.8))
 
@@ -493,7 +631,7 @@ func _grant_brewing_station(peer: int, body: PhysicalItem, reply: Callable) -> v
 func _open_brewing_station(key: String, id: int, request_id: int) -> void:
 	var peer := multiplayer.get_remote_sender_id()
 	var body := _body(id)
-	if not _accept(peer, key) or not is_instance_valid(body) or body.global_position.distance_to(_actor(peer).global_position) > 5.0:
+	if not _accept(peer, key) or not is_instance_valid(body) or _actor_distance(_actor(peer), body.global_position) > 5.0:
 		_brewing_station_opened.rpc_id(peer, request_id, {}, 0.0, 0.0)
 		return
 	_grant_brewing_station(peer, body, func(contents: Dictionary, durability: float, applied_wear: float):
@@ -536,7 +674,7 @@ func _refine_at_station(key: String, id: int, request_id: int, previous: Diction
 	if request_id > int(_last_refinement_request.get(peer, 0)):
 		_last_refinement_request[peer] = request_id
 		var body := _body(id)
-		if _accept(peer, key) and is_instance_valid(body) and body.global_position.distance_to(_actor(peer).global_position) <= 5.0:
+		if _accept(peer, key) and is_instance_valid(body) and _actor_distance(_actor(peer), body.global_position) <= 5.0:
 			if body.contents == previous:
 				committed = _apply_brewing_update(peer, body, contents, BrewingMinigame.REFINEMENT_WEAR, true)
 	_refinement_result.rpc_id(peer, request_id, committed)
@@ -588,7 +726,7 @@ func _station_wear(key: String, id: int) -> void:
 	if not _accept(peer, key):
 		return
 	var body := _body(id)
-	if is_instance_valid(body) and body.get_def().station_tier > 0 and body.global_position.distance_to(_actor(peer).global_position) <= 5.0:
+	if is_instance_valid(body) and body.get_def().station_tier > 0 and _actor_distance(_actor(peer), body.global_position) <= 5.0:
 		body.consume_craft_durability(CraftingMinigame.WORKBENCH_CRAFT_WEAR)
 
 func _accept(peer: int, key: String) -> bool:
@@ -602,6 +740,13 @@ func _actor(peer: int) -> Node3D:
 		if int(avatar.peer_id) == peer:
 			return avatar
 	return null
+
+func _actor_distance(actor: Node3D, point: Vector3) -> float:
+	var dist := actor.global_position.distance_to(point)
+	if actor.has_method("get_payload_position"):
+		var payload_pos: Vector3 = actor.get_payload_position()
+		dist = minf(dist, payload_pos.distance_to(point))
+	return dist
 
 func _world_key() -> String:
 	var wc: WorldController = get_parent().game.world_controller

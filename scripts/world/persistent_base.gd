@@ -15,29 +15,64 @@ var _roof_detail_materials: Array[Material] = []
 var _fan_rotor: Node3D
 const ENTRY_HOLD_SECONDS := 0.65
 const ENTRY_SLIDE_SECONDS := 1.35
+const WARP_CLOSE_SECONDS := 0.55
 const DOOR_LEAF_TRAVEL := 1.04
+const DOOR_THRESHOLD_HALF_W := 1.25
+const DOOR_SAFE_INNER_Z := GameConfig.SHIP_HALF_D - 0.35
+const DOOR_SAFE_OUTER_Z := GameConfig.SHIP_HALF_D + 0.30
 var _entry_leaves: Array[CollisionShape3D] = []
 var _entry_opening: Tween
+var _entry_closing: Tween
 var _entry_fraction := 0.0
 var _warp_door_locked := false
 var door_barrier_body: StaticBody3D
 var door_barrier_mesh: MeshInstance3D
 var warp_core: StaticBody3D
+const WARP_CORE_CRYSTAL_BASE_Y := 0.12
+var _warp_core_crystal_pivot: Node3D
+var _warp_core_ring_outer: Node3D
+var _warp_core_ring_inner: Node3D
+const SAFE_ZONE_RADIUS := 9.5 # m from base center: invisible electromagnetic interference zone that deters hostile creatures
+
+var _warp_core_crystal_mat: StandardMaterial3D
+var _warp_core_ring_mat: StandardMaterial3D
+var _warp_core_glow_mat: StandardMaterial3D
+var _warp_core_console_mat: StandardMaterial3D
+var _warp_core_anim_time: float = 0.0
+var _warp_core_charge_smooth: float = 0.35
 var _roof_is_transparent: bool = false
 var _roof_alpha: float = 1.0
+var _warp_fx_active: bool = false
+var _warp_fx_progress: float = 0.0
+var _warp_fx_time: float = 0.0
+var _warp_dust_timer: float = 0.0
+var _warp_burst_timer: float = 0.0
+var _warp_fx_rng := RandomNumberGenerator.new()
+var _roof_details_base_pos: Vector3 = Vector3.ZERO
 
 func _ready() -> void:
+	_warp_fx_rng.randomize()
+	add_to_group("persistent_base")
 	if get_node_or_null("ShipFloor") != null:
 		_bind_existing_scene_nodes()
 	else:
 		_build_ship()
 	_build_outpost_details()
+	if roof_details_root != null and is_instance_valid(roof_details_root):
+		_roof_details_base_pos = roof_details_root.position
+	_build_warp_core_visuals()
 	_set_entry_fraction(0.0)
 	set_door_locked(false)
 
+func _exit_tree() -> void:
+	reset_warp_countdown_fx()
+
 func _process(delta: float) -> void:
 	if _fan_rotor != null and is_instance_valid(_fan_rotor):
-		_fan_rotor.rotation.y += delta * 2.2
+		var fan_speed := 2.2 + (11.0 * _warp_fx_progress if _warp_fx_active else 0.0)
+		_fan_rotor.rotation.y += delta * fan_speed
+	_update_warp_core_visuals(delta)
+	_update_warp_countdown_fx(delta)
 
 func _bind_existing_scene_nodes() -> void:
 	var roof_node := get_node_or_null("Roof")
@@ -57,6 +92,8 @@ func _bind_existing_scene_nodes() -> void:
 	door_barrier_body = get_node_or_null("DoorBarrier") as StaticBody3D
 	if door_barrier_body != null:
 		door_barrier_mesh = door_barrier_body.get_node_or_null("MeshInstance3D") as MeshInstance3D
+		if door_barrier_mesh != null:
+			door_barrier_mesh.visible = false
 
 	warp_core = get_node_or_null("WarpCore") as StaticBody3D
 	if warp_core != null:
@@ -77,13 +114,103 @@ func _bind_existing_scene_nodes() -> void:
 func reset() -> void:
 	core_fuel_units = GameConfig.INITIAL_CORE_FUEL
 	core_durability = GameConfig.DEVICE_MAX_DURABILITY
-	if _entry_opening != null:
-		_entry_opening.kill()
-		_entry_opening = null
+	_stop_entry_door_tweens()
+	reset_warp_countdown_fx()
 	_set_entry_fraction(0.0)
 	set_door_locked(false)
 	fuel_changed.emit(core_fuel_units)
 	device_durability_changed.emit("warp_core", core_durability)
+
+func set_warp_countdown_intensity(progress: float, active: bool = true) -> void:
+	if not active:
+		reset_warp_countdown_fx()
+		return
+	var clamped := clampf(progress, 0.0, 1.0)
+	if not _warp_fx_active:
+		_warp_fx_active = true
+		_warp_fx_time = 0.0
+		_warp_dust_timer = 0.0
+		_warp_burst_timer = 0.12
+	_warp_fx_progress = clamped
+
+func reset_warp_countdown_fx() -> void:
+	var was_active := _warp_fx_active
+	_warp_fx_active = false
+	_warp_fx_progress = 0.0
+	_warp_fx_time = 0.0
+	_warp_dust_timer = 0.0
+	_warp_burst_timer = 0.0
+	if roof_details_root != null and is_instance_valid(roof_details_root):
+		roof_details_root.position = _roof_details_base_pos
+	if _warp_core_crystal_pivot != null and is_instance_valid(_warp_core_crystal_pivot):
+		_warp_core_crystal_pivot.position.x = 0.0
+		_warp_core_crystal_pivot.position.z = 0.0
+	if was_active and is_inside_tree():
+		get_tree().call_group("impact_camera", "set_continuous_camera_shake", "warp_base", 0.0, 14.0)
+
+func is_warp_countdown_fx_active() -> bool:
+	return _warp_fx_active
+
+func get_warp_countdown_fx_progress() -> float:
+	return _warp_fx_progress
+
+func _update_warp_countdown_fx(delta: float) -> void:
+	if not _warp_fx_active:
+		return
+	var p := clampf(_warp_fx_progress, 0.0, 1.0)
+	var ease_p := pow(p, 1.55)
+	_warp_fx_time += delta
+
+	# 1. Base visual micro-vibration (visual-only children so physics colliders & cargo stay rock-solid)
+	var vib_amp := lerpf(0.004, 0.055, ease_p)
+	var vib_freq := lerpf(16.0, 44.0, p)
+	var jx := sin(_warp_fx_time * vib_freq) * vib_amp
+	var jz := cos(_warp_fx_time * vib_freq * 1.37 + 0.9) * vib_amp
+	var jy := sin(_warp_fx_time * vib_freq * 0.83 + 1.7) * vib_amp * 0.45
+	if roof_details_root != null and is_instance_valid(roof_details_root):
+		roof_details_root.position = _roof_details_base_pos + Vector3(jx, jy, jz)
+	if _warp_core_crystal_pivot != null and is_instance_valid(_warp_core_crystal_pivot):
+		_warp_core_crystal_pivot.position.x = jx * 1.4
+		_warp_core_crystal_pivot.position.z = jz * 1.4
+
+	if not is_inside_tree():
+		return
+	var tree := get_tree()
+	var origin := global_position
+
+	# 2. Positional vibration source centered at the base (attenuates with distance)
+	var shake_intensity := lerpf(0.015, 0.24, pow(p, 1.65))
+	var shake_freq := lerpf(14.0, 32.0, p)
+	tree.call_group("impact_camera", "set_continuous_shake_at", "warp_base", origin, shake_intensity, shake_freq, 36.0)
+
+	# 3. Escalating perimeter dust plumes around the base hull
+	_warp_dust_timer -= delta
+	if _warp_dust_timer <= 0.0:
+		var dust_interval := lerpf(0.50, 0.10, pow(p, 1.25))
+		_warp_dust_timer = dust_interval
+		var emitters := 2 + int(round(4.0 * p))
+		var dust_intensity := lerpf(0.45, 2.0, pow(p, 1.15))
+		var drift_speed := lerpf(1.1, 4.0, p)
+		var base_radius := maxf(GameConfig.SHIP_HALF_W, GameConfig.SHIP_HALF_D) + lerpf(0.20, 0.85, p)
+		var base_angle := _warp_fx_rng.randf_range(0.0, TAU)
+		for i in emitters:
+			var angle := base_angle + float(i) * TAU / float(emitters) + _warp_fx_rng.randf_range(-0.32, 0.32)
+			var outward := Vector3(cos(angle), 0.0, sin(angle))
+			var pos := origin + outward * (base_radius * _warp_fx_rng.randf_range(0.88, 1.14)) + Vector3(0.0, 0.12, 0.0)
+			var drift := outward * drift_speed + Vector3.UP * lerpf(0.55, 2.2, p)
+			tree.call_group("world_particles", "dust", pos, dust_intensity, drift)
+			if p >= 0.45 and i % 2 == 0:
+				tree.call_group("world_particles", "ember_ash", pos + Vector3(0.0, 0.18, 0.0), lerpf(0.6, 1.8, (p - 0.45) / 0.55), lerpf(0.9, 1.6, p))
+
+	# 4. Periodic billowing dust-ring bursts + seismic thump pulses (growing wider & denser)
+	_warp_burst_timer -= delta
+	if _warp_burst_timer <= 0.0:
+		_warp_burst_timer = lerpf(2.1, 0.45, pow(p, 1.2))
+		var ring_radius := lerpf(3.0, 4.5, p)
+		var burst_intensity := lerpf(0.38, 1.85, pow(p, 1.35))
+		tree.call_group("world_particles", "landing_dust_burst", origin + Vector3(0.0, 0.16, 0.0), ring_radius, burst_intensity)
+		if p >= 0.25:
+			tree.call_group("impact_camera", "shake_impact_at", origin, lerpf(0.35, 1.35, p))
 
 func set_roof_transparent_smooth(transparent: bool) -> void:
 	set_roof_transparent(transparent)
@@ -104,24 +231,233 @@ func set_roof_transparent(transparent: bool) -> void:
 		if is_instance_valid(mi):
 			CameraRig.set_mesh_camera_fade(mi, transparent, 0.0)
 
-func set_door_locked(locked: bool) -> void:
+func _stop_entry_door_tweens() -> void:
+	if _entry_opening != null:
+		_entry_opening.kill()
+		_entry_opening = null
+	if _entry_closing != null:
+		_entry_closing.kill()
+		_entry_closing = null
+
+func is_door_locked() -> bool:
+	return _warp_door_locked
+
+func get_entry_fraction() -> float:
+	return _entry_fraction
+
+func get_entry_leaves() -> Array[CollisionShape3D]:
+	return _entry_leaves
+
+func set_door_locked(locked: bool, immediate: bool = false) -> void:
 	if door_barrier_body == null:
 		return
+	var was_locked := _warp_door_locked
 	_warp_door_locked = locked
 	var barrier := door_barrier_body.get_node_or_null("CollisionShape3D") as CollisionShape3D
 	if barrier != null:
 		barrier.disabled = not locked
 	if door_barrier_mesh != null:
-		door_barrier_mesh.visible = locked
+		door_barrier_mesh.visible = false
+	if locked:
+		if not was_locked:
+			bisect_doorway_threshold()
+			_close_entry_doors(immediate)
+		elif immediate and _entry_fraction > 0.0:
+			_close_entry_doors(true)
+	_sync_door_layer()
+
+func _close_entry_doors(immediate: bool = false) -> void:
+	_stop_entry_door_tweens()
+	if _entry_fraction <= 0.0:
+		_set_entry_fraction(0.0)
+		return
+	if immediate or not is_inside_tree():
+		_set_entry_fraction(0.0)
+		return
+	var start_fraction := minf(_entry_fraction, 0.999)
+	_set_entry_fraction(start_fraction)
+	_play_entry_door_seal_fx()
+	var close_duration := maxf(0.05, WARP_CLOSE_SECONDS * start_fraction)
+	_entry_closing = create_tween().set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
+	_entry_closing.tween_method(_set_entry_fraction, start_fraction, 0.0, close_duration) \
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_entry_closing.tween_callback(func():
+		_entry_closing = null
+		_set_entry_fraction(0.0)
+	)
+
+func bisect_doorway_threshold(extra_nodes: Array = []) -> Dictionary:
+	var nudged_inside: Array[Node3D] = []
+	var nudged_outside: Array[Node3D] = []
+	if not is_inside_tree():
+		return {"nudged_inside": nudged_inside, "nudged_outside": nudged_outside}
+
+	var candidates: Array[Node3D] = []
+	var seen := {}
+	var tree := get_tree()
+	for group_name in ["player", "physical_items", "enemies"]:
+		for node in tree.get_nodes_in_group(group_name):
+			if node is Node3D and not seen.has(node.get_instance_id()):
+				seen[node.get_instance_id()] = true
+				candidates.append(node as Node3D)
+	for extra in extra_nodes:
+		if extra is Node3D and not seen.has(extra.get_instance_id()):
+			seen[extra.get_instance_id()] = true
+			candidates.append(extra as Node3D)
+
+	var door_z := GameConfig.SHIP_HALF_D
+	var is_remote_client := multiplayer != null and multiplayer.has_multiplayer_peer() and not multiplayer.is_server()
+
+	for node in candidates:
+		if not is_instance_valid(node) or not node.is_inside_tree() or node.is_queued_for_deletion():
+			continue
+		if node is PhysicalItem:
+			var pi := node as PhysicalItem
+			if pi.is_claimed:
+				continue
+			if is_remote_client and pi.network_item_id > 0:
+				continue
+		if is_remote_client and node.is_in_group("enemies"):
+			continue
+
+		var local_pos := to_local(node.global_position)
+		if local_pos.y < -0.5 or local_pos.y > GameConfig.SHIP_HEIGHT + 0.5:
+			continue
+
+		var half_xz := _estimate_doorway_half_extents(node)
+		if absf(local_pos.x) > DOOR_THRESHOLD_HALF_W + half_xz.x:
+			continue
+
+		var z_min := local_pos.z - half_xz.y
+		var z_max := local_pos.z + half_xz.y
+		if z_max <= DOOR_SAFE_INNER_Z or z_min >= DOOR_SAFE_OUTER_Z:
+			continue
+
+		if local_pos.z <= door_z:
+			var target_z := minf(local_pos.z, DOOR_SAFE_INNER_Z - half_xz.y)
+			target_z = maxf(target_z, -GameConfig.SHIP_HALF_D + 0.45 + half_xz.y)
+			var max_x := maxf(0.1, GameConfig.SHIP_HALF_W - 0.25 - half_xz.x)
+			local_pos.x = clampf(local_pos.x, -max_x, max_x)
+			local_pos.z = target_z
+			nudged_inside.append(node)
+		else:
+			local_pos.z = maxf(local_pos.z, DOOR_SAFE_OUTER_Z + half_xz.y)
+			nudged_outside.append(node)
+
+		node.global_position = to_global(local_pos)
+		if node is RigidBody3D:
+			var rb := node as RigidBody3D
+			rb.linear_velocity = Vector3.ZERO
+			rb.angular_velocity = Vector3.ZERO
+		elif node is CharacterBody3D:
+			var cb := node as CharacterBody3D
+			cb.velocity = Vector3.ZERO
+			if cb.has_method("stop_movement"):
+				cb.call("stop_movement")
+
+	return {"nudged_inside": nudged_inside, "nudged_outside": nudged_outside}
+
+func _estimate_doorway_half_extents(node: Node3D) -> Vector2:
+	if node is PhysicalItem:
+		var box := (node as PhysicalItem).get_world_aabb()
+		return Vector2(maxf(box.size.x * 0.5, 0.15), maxf(box.size.z * 0.5, 0.15))
+	if node is CollisionObject3D:
+		for child in node.get_children():
+			if child is CollisionShape3D:
+				var shape := (child as CollisionShape3D).shape
+				if shape is SphereShape3D:
+					var r := maxf((shape as SphereShape3D).radius, 0.25)
+					return Vector2(r, r)
+				if shape is CapsuleShape3D:
+					var r := maxf((shape as CapsuleShape3D).radius, 0.25)
+					return Vector2(r, r)
+				if shape is CylinderShape3D:
+					var r := maxf((shape as CylinderShape3D).radius, 0.25)
+					return Vector2(r, r)
+				if shape is BoxShape3D:
+					var s := (shape as BoxShape3D).size * 0.5
+					return Vector2(maxf(s.x, 0.20), maxf(s.z, 0.20))
+	if node is CharacterBody3D or node.is_in_group("player"):
+		return Vector2(0.38, 0.38)
+	return Vector2(0.25, 0.25)
+
+func set_entry_open_immediate() -> void:
+	_stop_entry_door_tweens()
+	_set_entry_fraction(1.0)
+	set_door_locked(false)
+
+func reset_entry_doors_closed() -> void:
+	_stop_entry_door_tweens()
+	_set_entry_fraction(0.0)
+	for leaf in _entry_leaves:
+		leaf.visible = true
+		leaf.disabled = false
 	_sync_door_layer()
 
 func play_entry_opening() -> void:
-	if _entry_opening != null or _entry_fraction >= 1.0:
+	if _entry_closing != null:
+		_entry_closing.kill()
+		_entry_closing = null
+	if (_entry_opening != null and is_instance_valid(_entry_opening) and _entry_opening.is_running()) or _entry_fraction >= 1.0:
 		return
+	_play_entry_landing_fx()
+	var start_fraction := _entry_fraction
+	var slide_duration := maxf(0.05, ENTRY_SLIDE_SECONDS * (1.0 - start_fraction))
+	var billow_delay := minf(0.22, ENTRY_HOLD_SECONDS)
 	_entry_opening = create_tween().set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
-	_entry_opening.tween_interval(ENTRY_HOLD_SECONDS)
-	_entry_opening.tween_method(_set_entry_fraction, 0.0, 1.0, ENTRY_SLIDE_SECONDS) \
+	_entry_opening.tween_interval(billow_delay)
+	_entry_opening.tween_callback(_play_entry_billow_fx)
+	_entry_opening.tween_interval(maxf(0.0, ENTRY_HOLD_SECONDS - billow_delay))
+	_entry_opening.tween_callback(_play_entry_door_unseal_fx)
+	_entry_opening.tween_method(_set_entry_fraction, start_fraction, 1.0, slide_duration) \
 		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_entry_opening.tween_callback(func():
+		_entry_opening = null
+		_set_entry_fraction(1.0)
+	)
+
+func _play_entry_landing_fx() -> void:
+	if not is_inside_tree():
+		return
+	var tree := get_tree()
+	var origin := global_position
+	tree.call_group("impact_camera", "shake_impact_at", origin, 2.0)
+	tree.call_group("impact_camera", "add_camera_shake", 0.52, 1.35, 19.0, 1.75)
+	tree.call_group("world_particles", "wake_wave", origin + Vector3(0.0, 0.05, 0.0))
+	tree.call_group("world_particles", "landing_dust_burst", origin + Vector3(0.0, 0.15, 0.0), 3.3, 1.55)
+	const RING_POINTS := 8
+	const RING_RADIUS := 3.2
+	for i in RING_POINTS:
+		if i % 2 == 1:
+			var angle := float(i) * TAU / float(RING_POINTS)
+			var outward := Vector3(cos(angle), 0.0, sin(angle))
+			var pos := origin + outward * RING_RADIUS + Vector3(0.0, 0.15, 0.0)
+			tree.call_group("world_particles", "ember_ash", pos, 1.4, 1.3)
+
+func _play_entry_billow_fx() -> void:
+	if not is_inside_tree():
+		return
+	var tree := get_tree()
+	var origin := global_position
+	tree.call_group("impact_camera", "shake_impact_at", origin, 1.25)
+	tree.call_group("world_particles", "landing_dust_burst", origin + Vector3(0.0, 0.2, 0.0), 3.85, 1.2)
+
+func _play_entry_door_unseal_fx() -> void:
+	if not is_inside_tree():
+		return
+	var tree := get_tree()
+	var doorway_pos := global_position + Vector3(0.0, 0.35, GameConfig.SHIP_HALF_D + 0.45)
+	tree.call_group("world_particles", "landing_dust_burst", doorway_pos, 1.15, 0.9)
+	tree.call_group("world_particles", "dust", doorway_pos, 2.0, Vector3(0.0, 0.65, 3.2))
+	tree.call_group("impact_camera", "shake_impact_at", global_position, 0.65)
+
+func _play_entry_door_seal_fx() -> void:
+	if not is_inside_tree():
+		return
+	var tree := get_tree()
+	var doorway_pos := global_position + Vector3(0.0, 0.35, GameConfig.SHIP_HALF_D + 0.25)
+	tree.call_group("world_particles", "dust", doorway_pos, 1.35, Vector3(0.0, 0.45, 1.8))
+	tree.call_group("impact_camera", "shake_impact_at", global_position, 0.45)
 
 func _set_entry_fraction(value: float) -> void:
 	_entry_fraction = value
@@ -191,25 +527,49 @@ func repair_device(device_id: String, inventory: Inventory) -> Dictionary:
 	return {"ok": true}
 
 func get_core_world_pos() -> Vector3:
-	return warp_core.global_position if warp_core != null else Vector3(1.5, 0.5, -1.5)
+	return warp_core.global_position if warp_core != null else Vector3(-1.45, 0.65, -1.45)
 
 func get_device_hover_info(device_id: String, detailed: bool, payload: Dictionary = {}) -> Dictionary:
 	if device_id != "warp_core":
 		return {}
 	var dur := int(round(core_durability))
 	var st := " [已损坏]" if core_durability <= 0.001 else ""
+	var has_payload := not payload.is_empty()
+	var used_kg := float(payload.get("used_payload_kg", 0.0))
+	var max_kg := float(payload.get("max_payload_kg", GameConfig.SHIP_BASE_MAX_PAYLOAD_KG))
+	var overloaded := bool(payload.get("is_overloaded", false))
+	var cap_tag := " [超载]" if overloaded else ""
+	var accent := Color(0.92, 0.32, 0.28) if overloaded else Color(0.28, 0.88, 1.0)
 	if not detailed:
+		var summary := (
+			"油箱：%.2f u | 载重：%.1f / %.1f kg%s | 耐久：%d%% | 左键交互\n它似乎在发射某种神秘的电磁波，让本地生物不敢靠近" % [core_fuel_units, used_kg, max_kg, cap_tag, dur]
+			if has_payload
+			else "油箱：%.2f u | 耐久：%d%% | 左键交互\n它似乎在发射某种神秘的电磁波，让本地生物不敢靠近" % [core_fuel_units, dur]
+		)
 		return {
 			"title": "跃迁核心%s" % st,
-			"body": "油箱：%.2f u | 耐久：%d%% | 左键交互" % [core_fuel_units, dur],
-			"accent": Color(0.28, 0.88, 1.0),
+			"body": summary,
+			"accent": accent,
 		}
 	var l_val := float(payload.get("total_L", 0.0))
 	var f_val := int(payload.get("required_F", 0))
 	return {
 		"title": "跃迁核心（舱内设备）%s" % st,
-		"body": "油箱存量：%.2f u | 耐久：%d%%\n当前总载荷 L = %.1f kg ⇒ 跃迁需燃料 F = %d u\n启动跃迁后立即扣油并锁定 10 秒不可取消倒计时。" % [core_fuel_units, dur, l_val, f_val],
-		"accent": Color(0.28, 0.88, 1.0),
+		"body": "油箱存量：%.2f u | 耐久：%d%%\n载重：%.1f / %.1f kg%s\n当前总载荷 L = %.1f kg ⇒ 跃迁需燃料 F = %d u\n它似乎在发射某种神秘的电磁波，让本地生物不敢靠近。\n启动跃迁后立即扣油并锁定 10 秒不可取消倒计时。" % [core_fuel_units, dur, used_kg, max_kg, cap_tag, l_val, f_val],
+		"accent": accent,
+	}
+
+func get_lab_core_hover_info(detailed: bool) -> Dictionary:
+	if not detailed:
+		return {
+			"title": "跃迁核心（出发终端）",
+			"body": "左键点击开启出发面板，选择继续探险或进入新世界",
+			"accent": Color("#3de8ff"),
+		}
+	return {
+		"title": "跃迁核心（出发终端）",
+		"body": "左键点击开启出发面板，选择继续探险或进入新世界。\n启动出发后，本基地将直接跃迁降落至大世界（联机模式下仅由房主发起跃迁）。",
+		"accent": Color("#3de8ff"),
 	}
 
 # Fallback builder used only when instantiated bare in headless tests
@@ -252,7 +612,7 @@ func _build_ship() -> void:
 
 	warp_core = StaticBody3D.new()
 	warp_core.name = "WarpCore"
-	warp_core.position = Vector3(1.45, 0.65, -1.45)
+	warp_core.position = Vector3(-1.45, 0.65, -1.45)
 	warp_core.collision_layer = (1 << 1) | (1 << 4)
 	warp_core.add_to_group("interactables")
 	warp_core.set_meta("interact_type", "warp_core")
@@ -812,3 +1172,299 @@ func _add_roof_banded_conduit(parent: Node3D, cname: String, p_from: Vector3, p_
 	# End junction fittings
 	_add_detail_box(grp, "FittingA", Vector3(0.0, 0.0, -dist * 0.5), Vector3(radius * 2.5, radius * 2.5, 0.10), pipe_mat, Vector3.ZERO, true)
 	_add_detail_box(grp, "FittingB", Vector3(0.0, 0.0, dist * 0.5), Vector3(radius * 2.5, radius * 2.5, 0.10), pipe_mat, Vector3.ZERO, true)
+
+# ==============================================================================
+# Stylized Sci-Fi + Alchemy Crystal Warp Reactor (WarpCore)
+# ==============================================================================
+func _build_warp_core_visuals() -> void:
+	if warp_core == null or not is_instance_valid(warp_core):
+		return
+
+	# Ensure fallback bare-instantiated WarpCore has the same collision footprint as persistent_base.tscn
+	if warp_core.get_node_or_null("CollisionShape3D") == null:
+		var col := CollisionShape3D.new()
+		col.name = "CollisionShape3D"
+		var cyl_shape := CylinderShape3D.new()
+		cyl_shape.height = 1.4
+		cyl_shape.radius = 0.62
+		col.shape = cyl_shape
+		warp_core.add_child(col)
+
+	# Remove legacy placeholder pillar mesh if present from persistent_base.tscn
+	var legacy_pillar := warp_core.get_node_or_null("CorePillarMesh")
+	if legacy_pillar != null:
+		warp_core.remove_child(legacy_pillar)
+		legacy_pillar.queue_free()
+
+	if warp_core.get_node_or_null("WarpCoreModel") != null:
+		return
+
+	var model := Node3D.new()
+	model.name = "WarpCoreModel"
+	warp_core.add_child(model)
+
+	# Cohesive stylized metallic materials (dark-slate, brushed-silver, subtle hazard accent)
+	var dark_slate_mat := _make_metal_mat(Color(0.24, 0.29, 0.36), Color(0.13, 0.16, 0.21), 1.6, 0.38, 0.76, 0.22, 0.28)
+	var brushed_silver_mat := _make_metal_mat(Color(0.76, 0.82, 0.88), Color(0.48, 0.54, 0.62), 1.4, 0.34, 0.72, 0.24, 0.20)
+	var hazard_mat := _make_metal_mat(Color(0.95, 0.74, 0.18), Color(0.68, 0.48, 0.08), 1.8, 0.24, 0.48, 0.18, 0.0)
+
+	# Translucent containment glass cylinder material (low alpha, cyan/teal tint, fresnel rim feel)
+	var glass_mat := StandardMaterial3D.new()
+	glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass_mat.albedo_color = Color(0.45, 0.90, 0.98, 0.18)
+	glass_mat.roughness = 0.08
+	glass_mat.metallic = 0.15
+	glass_mat.rim_enabled = true
+	glass_mat.rim = 0.85
+	glass_mat.rim_tint = 0.60
+	glass_mat.emission_enabled = true
+	glass_mat.emission = Color(0.18, 0.78, 0.92)
+	glass_mat.emission_energy_multiplier = 0.28
+	glass_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+
+	# Dynamic energy materials driven by fuel charge & durability state in _process
+	_warp_core_crystal_mat = StandardMaterial3D.new()
+	_warp_core_crystal_mat.albedo_color = Color(0.32, 0.92, 1.0, 1.0)
+	_warp_core_crystal_mat.roughness = 0.16
+	_warp_core_crystal_mat.metallic = 0.22
+	_warp_core_crystal_mat.emission_enabled = true
+	_warp_core_crystal_mat.emission = Color(0.20, 0.90, 1.0)
+	_warp_core_crystal_mat.emission_energy_multiplier = 1.4
+
+	_warp_core_ring_mat = StandardMaterial3D.new()
+	_warp_core_ring_mat.albedo_color = Color(0.62, 0.86, 0.95, 1.0)
+	_warp_core_ring_mat.roughness = 0.22
+	_warp_core_ring_mat.metallic = 0.75
+	_warp_core_ring_mat.emission_enabled = true
+	_warp_core_ring_mat.emission = Color(0.18, 0.84, 1.0)
+	_warp_core_ring_mat.emission_energy_multiplier = 1.0
+
+	_warp_core_glow_mat = StandardMaterial3D.new()
+	_warp_core_glow_mat.albedo_color = Color(0.26, 0.88, 0.98, 1.0)
+	_warp_core_glow_mat.roughness = 0.20
+	_warp_core_glow_mat.emission_enabled = true
+	_warp_core_glow_mat.emission = Color(0.20, 0.90, 1.0)
+	_warp_core_glow_mat.emission_energy_multiplier = 1.1
+
+	_warp_core_console_mat = StandardMaterial3D.new()
+	_warp_core_console_mat.albedo_color = Color(0.18, 0.88, 1.0, 1.0)
+	_warp_core_console_mat.roughness = 0.15
+	_warp_core_console_mat.emission_enabled = true
+	_warp_core_console_mat.emission = Color(0.18, 0.90, 1.0)
+	_warp_core_console_mat.emission_energy_multiplier = 1.4
+
+	# 1. Heavy Octagonal Metal Pedestal & Top Cap (local y = -0.62 sits flush on ShipFloor y = 0.05)
+	var pedestal := Node3D.new()
+	pedestal.name = "PedestalAndCap"
+	model.add_child(pedestal)
+	_add_detail_cyl(pedestal, "BasePlate", Vector3(0.0, -0.55, 0.0), 0.54, 0.58, 0.14, dark_slate_mat, Vector3.ZERO, 8)
+	_add_detail_cyl(pedestal, "BaseHazardBand", Vector3(0.0, -0.465, 0.0), 0.51, 0.52, 0.035, hazard_mat, Vector3.ZERO, 8)
+	_add_detail_cyl(pedestal, "BaseCollar", Vector3(0.0, -0.405, 0.0), 0.42, 0.48, 0.10, brushed_silver_mat, Vector3.ZERO, 8)
+	_add_detail_cyl(pedestal, "LowerSocket", Vector3(0.0, -0.34, 0.0), 0.35, 0.36, 0.05, dark_slate_mat, Vector3.ZERO, 8)
+	_add_detail_cyl(pedestal, "LowerEmitterLens", Vector3(0.0, -0.31, 0.0), 0.22, 0.24, 0.025, _warp_core_glow_mat, Vector3.ZERO, 8)
+
+	_add_detail_cyl(pedestal, "UpperEmitterLens", Vector3(0.0, 0.545, 0.0), 0.22, 0.20, 0.025, _warp_core_glow_mat, Vector3.ZERO, 8)
+	_add_detail_cyl(pedestal, "TopFlange", Vector3(0.0, 0.58, 0.0), 0.46, 0.40, 0.06, brushed_silver_mat, Vector3.ZERO, 8)
+	_add_detail_cyl(pedestal, "TopCrown", Vector3(0.0, 0.66, 0.0), 0.42, 0.48, 0.12, dark_slate_mat, Vector3.ZERO, 8)
+	_add_detail_cyl(pedestal, "TopHazardTrim", Vector3(0.0, 0.735, 0.0), 0.36, 0.38, 0.03, hazard_mat, Vector3.ZERO, 8)
+	_add_detail_cyl(pedestal, "TopEmitterSpire", Vector3(0.0, 0.79, 0.0), 0.16, 0.28, 0.09, brushed_silver_mat, Vector3.ZERO, 8)
+	_add_detail_cyl(pedestal, "TopEmitterTip", Vector3(0.0, 0.855, 0.0), 0.08, 0.13, 0.05, _warp_core_glow_mat, Vector3.ZERO, 8)
+
+	# 2. 3 Angled Structural Struts / Containment Pillars (120° apart, framing front +Z cleanly)
+	var struts := Node3D.new()
+	struts.name = "ContainmentStruts"
+	model.add_child(struts)
+	for i in range(3):
+		var strut_pivot := Node3D.new()
+		strut_pivot.name = "Strut_%d" % i
+		strut_pivot.rotation_degrees = Vector3(0.0, 60.0 + float(i) * 120.0, 0.0)
+		struts.add_child(strut_pivot)
+		_add_detail_box(strut_pivot, "LowerFoot", Vector3(0.0, -0.26, 0.43), Vector3(0.09, 0.22, 0.11), dark_slate_mat, Vector3(-14.0, 0.0, 0.0))
+		_add_detail_box(strut_pivot, "MainRib", Vector3(0.0, 0.12, 0.45), Vector3(0.075, 0.62, 0.095), dark_slate_mat)
+		_add_detail_box(strut_pivot, "SilverSpine", Vector3(0.0, 0.12, 0.495), Vector3(0.042, 0.56, 0.032), brushed_silver_mat)
+		_add_detail_box(strut_pivot, "MidClamp", Vector3(0.0, 0.12, 0.435), Vector3(0.11, 0.08, 0.11), brushed_silver_mat)
+		_add_detail_box(strut_pivot, "UpperBrace", Vector3(0.0, 0.48, 0.42), Vector3(0.09, 0.22, 0.11), dark_slate_mat, Vector3(16.0, 0.0, 0.0))
+
+	# 3. Translucent Containment Glass Cylinder
+	var glass_mi := _add_detail_cyl(model, "ContainmentGlass", Vector3(0.0, 0.12, 0.0), 0.34, 0.34, 0.86, glass_mat, Vector3.ZERO, 16)
+	glass_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	# 4. Floating Faceted Alchemy-Energy Crystal Core (hexagonal bipyramid + 3 orbiting shards)
+	_warp_core_crystal_pivot = Node3D.new()
+	_warp_core_crystal_pivot.name = "CrystalCorePivot"
+	_warp_core_crystal_pivot.position = Vector3(0.0, WARP_CORE_CRYSTAL_BASE_Y, 0.0)
+	model.add_child(_warp_core_crystal_pivot)
+	_add_warp_core_crystal_bipyramid(_warp_core_crystal_pivot, "MainCrystal", Vector3.ZERO, 0.135, 0.26, 6, _warp_core_crystal_mat)
+	for s in range(3):
+		var ang := deg_to_rad(float(s) * 120.0 + 30.0)
+		var shard_holder := Node3D.new()
+		shard_holder.name = "CrystalShard_%d" % s
+		shard_holder.position = Vector3(sin(ang) * 0.105, -0.02 + float(s - 1) * 0.025, cos(ang) * 0.105)
+		shard_holder.rotation_degrees = Vector3(cos(ang) * 22.0, float(s) * 120.0, -sin(ang) * 22.0)
+		_warp_core_crystal_pivot.add_child(shard_holder)
+		_add_warp_core_crystal_bipyramid(shard_holder, "Shard", Vector3.ZERO, 0.044, 0.105, 4, _warp_core_crystal_mat)
+
+	# 5. Counter-Rotating Energy Rings (2 tilted torus rings with metallic stabilizer nodes)
+	var outer_tilt := Node3D.new()
+	outer_tilt.name = "OuterRingTilt"
+	outer_tilt.position = Vector3(0.0, WARP_CORE_CRYSTAL_BASE_Y, 0.0)
+	outer_tilt.rotation_degrees = Vector3(24.0, 0.0, 14.0)
+	model.add_child(outer_tilt)
+	_warp_core_ring_outer = Node3D.new()
+	_warp_core_ring_outer.name = "OuterEnergyRing"
+	outer_tilt.add_child(_warp_core_ring_outer)
+	var outer_torus_mi := MeshInstance3D.new()
+	outer_torus_mi.name = "Torus"
+	var outer_torus := TorusMesh.new()
+	outer_torus.inner_radius = 0.235
+	outer_torus.outer_radius = 0.265
+	outer_torus.rings = 24
+	outer_torus.ring_segments = 8
+	outer_torus_mi.mesh = outer_torus
+	outer_torus_mi.material_override = _warp_core_ring_mat
+	_warp_core_ring_outer.add_child(outer_torus_mi)
+	for n in range(4):
+		var n_ang := deg_to_rad(float(n) * 90.0)
+		_add_detail_box(_warp_core_ring_outer, "RingNode_%d" % n, Vector3(sin(n_ang) * 0.25, 0.0, cos(n_ang) * 0.25), Vector3(0.038, 0.038, 0.055), brushed_silver_mat, Vector3(0.0, float(n) * 90.0, 0.0))
+
+	var inner_tilt := Node3D.new()
+	inner_tilt.name = "InnerRingTilt"
+	inner_tilt.position = Vector3(0.0, WARP_CORE_CRYSTAL_BASE_Y, 0.0)
+	inner_tilt.rotation_degrees = Vector3(-28.0, 0.0, -18.0)
+	model.add_child(inner_tilt)
+	_warp_core_ring_inner = Node3D.new()
+	_warp_core_ring_inner.name = "InnerEnergyRing"
+	inner_tilt.add_child(_warp_core_ring_inner)
+	var inner_torus_mi := MeshInstance3D.new()
+	inner_torus_mi.name = "Torus"
+	var inner_torus := TorusMesh.new()
+	inner_torus.inner_radius = 0.185
+	inner_torus.outer_radius = 0.210
+	inner_torus.rings = 20
+	inner_torus.ring_segments = 8
+	inner_torus_mi.mesh = inner_torus
+	inner_torus_mi.material_override = _warp_core_ring_mat
+	_warp_core_ring_inner.add_child(inner_torus_mi)
+	for n in range(3):
+		var n_ang := deg_to_rad(float(n) * 120.0)
+		_add_detail_box(_warp_core_ring_inner, "RingNode_%d" % n, Vector3(sin(n_ang) * 0.197, 0.0, cos(n_ang) * 0.197), Vector3(0.032, 0.032, 0.048), brushed_silver_mat, Vector3(0.0, float(n) * 120.0, 0.0))
+
+	# 6. Front Mini Holographic Console (+Z face, within 0.62m footprint)
+	var console := Node3D.new()
+	console.name = "FrontHoloConsole"
+	console.position = Vector3(0.0, -0.34, 0.47)
+	model.add_child(console)
+	_add_detail_box(console, "ConsoleStand", Vector3(0.0, -0.09, -0.02), Vector3(0.28, 0.24, 0.12), dark_slate_mat)
+	_add_detail_box(console, "ConsolePad", Vector3(0.0, 0.04, 0.03), Vector3(0.34, 0.07, 0.20), dark_slate_mat, Vector3(34.0, 0.0, 0.0))
+	_add_detail_box(console, "ConsoleBezel", Vector3(0.0, 0.072, 0.048), Vector3(0.31, 0.02, 0.17), brushed_silver_mat, Vector3(34.0, 0.0, 0.0))
+	_add_detail_box(console, "HoloScreenStrip", Vector3(0.0, 0.086, 0.056), Vector3(0.26, 0.018, 0.11), _warp_core_console_mat, Vector3(34.0, 0.0, 0.0))
+	_add_detail_box(console, "ConsoleKeyL", Vector3(-0.08, 0.044, 0.105), Vector3(0.045, 0.02, 0.03), hazard_mat, Vector3(34.0, 0.0, 0.0))
+	_add_detail_box(console, "ConsoleKeyR", Vector3(0.08, 0.044, 0.105), Vector3(0.045, 0.02, 0.03), hazard_mat, Vector3(34.0, 0.0, 0.0))
+
+	_warp_core_charge_smooth = clampf(core_fuel_units / maxf(GameConfig.WARP_BASE_FUEL, 0.001), 0.25, 1.5)
+	_update_warp_core_visuals(0.0)
+
+func _add_warp_core_crystal_bipyramid(parent: Node3D, cname: String, pos: Vector3, radius: float, half_h: float, sides: int, mat: Material) -> void:
+	_add_detail_cyl(parent, cname + "Top", pos + Vector3(0.0, half_h * 0.5, 0.0), 0.0, radius, half_h, mat, Vector3.ZERO, sides)
+	_add_detail_cyl(parent, cname + "Bot", pos + Vector3(0.0, -half_h * 0.5, 0.0), radius, 0.0, half_h, mat, Vector3.ZERO, sides)
+
+func _update_warp_core_visuals(delta: float) -> void:
+	if _warp_core_crystal_pivot == null or not is_instance_valid(_warp_core_crystal_pivot):
+		return
+
+	var broken := is_device_broken("warp_core")
+	var target_charge := clampf(core_fuel_units / maxf(GameConfig.WARP_BASE_FUEL, 0.001), 0.25, 1.5)
+	if broken:
+		target_charge = 0.0
+	var blend := clampf(delta * 5.0, 0.0, 1.0)
+	_warp_core_charge_smooth = lerpf(_warp_core_charge_smooth, target_charge, blend)
+	_warp_core_anim_time += delta
+
+	if broken:
+		var flicker := 0.55 + 0.45 * sin(_warp_core_anim_time * 19.0) * sin(_warp_core_anim_time * 7.3)
+		var broken_albedo := Color(0.36, 0.24, 0.25, 1.0)
+		var broken_emit := Color(0.55, 0.14, 0.12, 1.0)
+		if _warp_core_crystal_mat != null:
+			_warp_core_crystal_mat.albedo_color = broken_albedo
+			_warp_core_crystal_mat.emission = broken_emit
+			_warp_core_crystal_mat.emission_energy_multiplier = 0.22 + 0.26 * flicker
+		if _warp_core_ring_mat != null:
+			_warp_core_ring_mat.albedo_color = Color(0.32, 0.30, 0.32, 1.0)
+			_warp_core_ring_mat.emission = broken_emit
+			_warp_core_ring_mat.emission_energy_multiplier = 0.08 + 0.12 * flicker
+		if _warp_core_glow_mat != null:
+			_warp_core_glow_mat.albedo_color = broken_albedo
+			_warp_core_glow_mat.emission = broken_emit
+			_warp_core_glow_mat.emission_energy_multiplier = 0.15 + 0.18 * flicker
+		if _warp_core_console_mat != null:
+			_warp_core_console_mat.albedo_color = Color(0.45, 0.16, 0.16, 1.0)
+			_warp_core_console_mat.emission = Color(0.75, 0.18, 0.14, 1.0)
+			_warp_core_console_mat.emission_energy_multiplier = 0.30 + 0.35 * flicker
+		_warp_core_crystal_pivot.position.y = lerpf(_warp_core_crystal_pivot.position.y, WARP_CORE_CRYSTAL_BASE_Y - 0.03, clampf(delta * 4.0, 0.0, 1.0))
+	else:
+		var charge := clampf(_warp_core_charge_smooth, 0.25, 1.5)
+		var overdrive := pow(_warp_fx_progress, 1.4) if _warp_fx_active else 0.0
+		var spin_mult := 1.0 + 4.8 * overdrive
+		var glow_mult := 1.0 + 2.2 * overdrive
+		var pulse := 0.92 + (0.08 + 0.18 * overdrive) * sin(_warp_core_anim_time * (2.2 + charge * 1.4 + 14.0 * overdrive))
+		_warp_core_crystal_pivot.position.y = WARP_CORE_CRYSTAL_BASE_Y + sin(_warp_core_anim_time * (1.8 + charge * 0.8 + 10.0 * overdrive)) * (0.032 + 0.035 * overdrive)
+		_warp_core_crystal_pivot.rotation.y += delta * (0.55 + charge * 0.65) * spin_mult
+		if _warp_core_ring_outer != null and is_instance_valid(_warp_core_ring_outer):
+			_warp_core_ring_outer.rotation.y += delta * (0.95 * charge) * spin_mult
+		if _warp_core_ring_inner != null and is_instance_valid(_warp_core_ring_inner):
+			_warp_core_ring_inner.rotation.y -= delta * (1.40 * charge) * spin_mult
+
+		var healthy_cyan := Color(0.20, 0.90, 1.0, 1.0)
+		if _warp_core_crystal_mat != null:
+			_warp_core_crystal_mat.albedo_color = Color(0.32, 0.92, 1.0, 1.0)
+			_warp_core_crystal_mat.emission = healthy_cyan
+			_warp_core_crystal_mat.emission_energy_multiplier = (0.75 + 1.15 * charge) * pulse * glow_mult
+		if _warp_core_ring_mat != null:
+			_warp_core_ring_mat.albedo_color = Color(0.62, 0.86, 0.95, 1.0)
+			_warp_core_ring_mat.emission = Color(0.18, 0.84, 1.0, 1.0)
+			_warp_core_ring_mat.emission_energy_multiplier = (0.45 + 0.85 * charge) * pulse * glow_mult
+		if _warp_core_glow_mat != null:
+			_warp_core_glow_mat.albedo_color = Color(0.26, 0.88, 0.98, 1.0)
+			_warp_core_glow_mat.emission = healthy_cyan
+			_warp_core_glow_mat.emission_energy_multiplier = (0.55 + 0.85 * charge) * pulse * glow_mult
+		if _warp_core_console_mat != null:
+			_warp_core_console_mat.albedo_color = Color(0.18, 0.88, 1.0, 1.0)
+			_warp_core_console_mat.emission = Color(0.18, 0.90, 1.0, 1.0)
+			_warp_core_console_mat.emission_energy_multiplier = 1.15 + 0.45 * charge
+
+func is_safe_zone_active() -> bool:
+	if not is_inside_tree() or not visible:
+		return false
+	var parent := get_parent()
+	if parent != null and parent.get("in_prep_lab") == true:
+		return false
+	return true
+
+func is_point_in_safe_zone(world_pos: Vector3, extra_margin: float = 0.0) -> bool:
+	if not is_safe_zone_active():
+		return false
+	var diff := world_pos - global_position
+	var r := SAFE_ZONE_RADIUS + extra_margin
+	return (diff.x * diff.x + diff.z * diff.z) <= r * r
+
+static func get_active_base(tree: SceneTree) -> PersistentBase:
+	if tree == null:
+		return null
+	for node in tree.get_nodes_in_group("persistent_base"):
+		if node is PersistentBase and is_instance_valid(node) and (node as PersistentBase).is_safe_zone_active():
+			return node as PersistentBase
+	return null
+
+static func is_in_safe_zone(tree: SceneTree, world_pos: Vector3, extra_margin: float = 0.0) -> bool:
+	var base := get_active_base(tree)
+	return base != null and base.is_point_in_safe_zone(world_pos, extra_margin)
+
+static func get_safe_zone_repel_dir(tree: SceneTree, world_pos: Vector3) -> Vector3:
+	var base := get_active_base(tree)
+	if base == null:
+		return Vector3.ZERO
+	var away := world_pos - base.global_position
+	away.y = 0.0
+	if away.length_squared() < 0.0001:
+		return Vector3.BACK
+	return away.normalized()

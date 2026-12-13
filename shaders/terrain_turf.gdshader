@@ -34,6 +34,8 @@ group_uniforms ColorRamps;
 // Independent Color Ramps: each tile's single value maps directly into its category's ramp
 uniform sampler2D grass_color_ramp : source_color, filter_linear, repeat_disable;
 uniform sampler2D dirt_color_ramp : source_color, filter_linear, repeat_disable;
+uniform vec4 sand_dark_color : source_color = vec4(0.32, 0.23, 0.13, 1.0);
+uniform vec4 sand_light_color : source_color = vec4(0.72, 0.61, 0.42, 1.0);
 group_uniforms;
 
 group_uniforms PixelGridAndBreakup;
@@ -115,7 +117,7 @@ vec2 turf_sample_xz(vec2 snapped_xz) {
 
 vec3 sand_color(ivec2 cell) {
 	float value = texelFetch(sand_value_tex, cell, 0).r;
-	return mix(vec3(0.32, 0.23, 0.13), vec3(0.72, 0.61, 0.42), value);
+	return mix(sand_dark_color.rgb, sand_light_color.rgb, value);
 }
 
 vec3 terrain_scorch(vec3 base_col, vec2 snapped_xz, vec3 surface) {
@@ -155,7 +157,7 @@ void vertex() {
 	// A shared lock at both sides of replacement terrain keeps its real
 	// step edges joined even when an adjacent top happens to be bare turf.
 	vec4 page = court_page(wp.xz, world_size);
-	if (page.z > 0.0) { bank_lock = max(bank_lock, 1.0 - smoothstep(23.0, 27.0, length(wp.xz - page.xy))); }
+	if (page.z > 0.0 && abs(page.w) < 10.0) { bank_lock = max(bank_lock, 1.0 - smoothstep(23.0, 27.0, length(wp.xz - page.xy))); }
 	if ((COLOR.b > 0.58 && COLOR.b < 0.74) ||
 			(page.z > 0.0 && textureLod(stone_pages, court_uv(wp.xz, page), 0.0).g > 0.0)) {
 		bank_lock = 1.0;
@@ -325,8 +327,10 @@ void light() {
 	bool is_side_wall = abs(world_normal.y) < 0.5;
 	float ndl = dot(NORMAL, LIGHT);
 	float eff_softness = softness;
-	if (is_side_wall) {
-		// Wrap lighting toward ground-up normal so tiny step faces don't snap to a dark black trench
+	if (is_side_wall && pond_block < 0.5) {
+		// Wrap lighting toward ground-up normal so tiny step faces don't snap to a dark black trench.
+		// Pond bank walls (pond_block > 0.5) are tall vertical banks and keep true directional NdotL
+		// so grazing / back-facing banks transition cleanly into form shadow without shadow-edge moire.
 		vec3 up_view = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
 		ndl = mix(ndl, dot(up_view, LIGHT), side_wall_light_wrap);
 		eff_softness = max(softness, 0.14);

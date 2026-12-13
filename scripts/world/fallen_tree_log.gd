@@ -5,60 +5,14 @@ signal impact_landed(log_node: FallenTreeLog, rect_origin: Vector3, fall_dir: Ve
 signal depleted(log_node: FallenTreeLog)
 
 const ShakeFXScript := preload("res://scripts/visual/shake_fx.gd")
+const WorldHPBar := preload("res://scripts/visual/world_hp_bar.gd")
 
 const PHYSICAL_IMPACT_DAMAGE: float = 28.0
 const IMPACT_HALF_WIDTH: float = 1.15
 
-const HP_BAR_FILL_COLOR := Color(0.98, 0.99, 1.0, 1.0)
-const HP_BAR_TRACK_COLOR := Color(0.08, 0.10, 0.12, 0.35)
-const HP_BAR_SHADOW_COLOR := Color(0.0, 0.0, 0.0, 0.58)
-
-const HP_BAR_SHADER_CODE := """
-shader_type spatial;
-render_mode unshaded, depth_test_disabled, cull_disabled;
-
-uniform float ratio : hint_range(0.0, 1.0) = 1.0;
-uniform vec4 fill_color : source_color = vec4(0.98, 0.99, 1.0, 1.0);
-uniform vec4 track_color : source_color = vec4(0.08, 0.10, 0.12, 0.35);
-uniform vec4 shadow_color : source_color = vec4(0.0, 0.0, 0.0, 0.58);
-
-void vertex() {
-	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(
-		MAIN_CAM_INV_VIEW_MATRIX[0],
-		MAIN_CAM_INV_VIEW_MATRIX[1],
-		MAIN_CAM_INV_VIEW_MATRIX[2],
-		MODEL_MATRIX[3]
-	);
-}
-
-void fragment() {
-	vec2 uv = UV;
-	vec2 bar_min = vec2(0.0, 0.0);
-	vec2 bar_max = vec2(0.96, 0.62);
-	vec2 sh_min = vec2(0.03, 0.28);
-	vec2 sh_max = vec2(0.99, 0.90);
-
-	bool in_bar = (uv.x >= bar_min.x && uv.x <= bar_max.x && uv.y >= bar_min.y && uv.y <= bar_max.y);
-	if (in_bar) {
-		float inner_x = (uv.x - bar_min.x) / (bar_max.x - bar_min.x);
-		if (inner_x <= ratio) {
-			ALBEDO = fill_color.rgb;
-			ALPHA = fill_color.a;
-		} else {
-			ALBEDO = track_color.rgb;
-			ALPHA = track_color.a;
-		}
-	} else {
-		bool in_shadow = (uv.x >= sh_min.x && uv.x <= sh_max.x && uv.y >= sh_min.y && uv.y <= sh_max.y);
-		if (in_shadow) {
-			ALBEDO = shadow_color.rgb;
-			ALPHA = shadow_color.a;
-		} else {
-			discard;
-		}
-	}
-}
-"""
+const HP_BAR_FILL_COLOR := WorldHPBar.FILL_COLOR
+const HP_BAR_TRACK_COLOR := WorldHPBar.TRACK_COLOR
+const HP_BAR_SHADOW_COLOR := WorldHPBar.SHADOW_COLOR
 
 var fall_dir: Vector3 = Vector3(1.0, 0.0, 0.0)
 var log_length: float = 4.5
@@ -118,34 +72,13 @@ func _ensure_nodes() -> void:
 	_build_hp_bar()
 
 static func get_hp_bar_shader() -> Shader:
-	if _hp_bar_shader == null:
-		_hp_bar_shader = Shader.new()
-		_hp_bar_shader.code = HP_BAR_SHADER_CODE
-	return _hp_bar_shader
+	return WorldHPBar.get_shader()
 
 func _build_hp_bar() -> void:
-	if _hp_bar_mesh == null or not is_instance_valid(_hp_bar_mesh):
-		var existing := get_node_or_null("HPBar3D") as MeshInstance3D
-		if existing != null:
-			_hp_bar_mesh = existing
-		else:
-			_hp_bar_mesh = MeshInstance3D.new()
-			_hp_bar_mesh.name = "HPBar3D"
-			add_child(_hp_bar_mesh)
-	_hp_bar_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	if _hp_bar_mesh.mesh == null:
-		var q := QuadMesh.new()
-		q.size = Vector2(1.04, 0.12)
-		_hp_bar_mesh.mesh = q
-	var bar_sh := get_hp_bar_shader()
-	if _hp_bar_mat == null:
-		_hp_bar_mat = ShaderMaterial.new()
-		_hp_bar_mat.shader = bar_sh
-		_hp_bar_mat.set_shader_parameter("ratio", 1.0)
-		_hp_bar_mat.set_shader_parameter("fill_color", HP_BAR_FILL_COLOR)
-		_hp_bar_mat.set_shader_parameter("track_color", HP_BAR_TRACK_COLOR)
-		_hp_bar_mat.set_shader_parameter("shadow_color", HP_BAR_SHADOW_COLOR)
-		_hp_bar_mesh.material_override = _hp_bar_mat
+	var prev_pos := _hp_bar_mesh.position if (_hp_bar_mesh != null and is_instance_valid(_hp_bar_mesh)) else Vector3.ZERO
+	var bar := WorldHPBar.attach(self, prev_pos)
+	_hp_bar_mesh = bar.mesh
+	_hp_bar_mat = bar.material
 	if is_depleted or is_falling or current_hp >= max_hp - 0.001:
 		_hp_bar_mesh.visible = false
 
@@ -284,12 +217,11 @@ func get_hover_info(detailed: bool) -> Dictionary:
 			"body": "已被空间褪色覆盖，无法劈砍。",
 			"accent": Color(0.58, 0.56, 0.66),
 		}
-	var body := "主手装备能劈砍的工具，劈开后可得到朽木。"
+	var body := "主手装备能劈砍的工具即可继续劈开。"
 	if detailed:
 		var pct := int(round(clampf(current_hp / maxf(max_hp, 1.0), 0.0, 1.0) * 100.0))
 		body += "\n剩余耐久：%d%%" % pct
-		if not is_depleted:
-			body += "\n掉落 " + ItemInstance.get_inspection_drop("mat_wood", GameConfig.HARVEST_DROP_MIN, GameConfig.HARVEST_DROP_MAX)
+		body += "\n倾倒后裸露出松软微潮的木质纤维，树皮已开始剥落。"
 	return {
 		"title": "倒伏的树干",
 		"body": body,

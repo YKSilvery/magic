@@ -1,5 +1,55 @@
 extends RefCounted
 
+# Samples must remain self-contained through pouring, wand shots and RPCs.
+# A stock ID is shorthand for an exact standard profile, never provenance.
+const PROFILE := "solution:"
+static var _profiles := {}
+static var _standards := {}
+
+static func same_properties(a: Dictionary, b: Dictionary) -> bool:
+	for key in a:
+		var value := float(a[key])
+		if not is_finite(value) or (not b.has(key) and value != 0.0):
+			return false
+	for key in b:
+		if absf(float(a.get(key, 0.0)) - float(b[key])) > 1e-12:
+			return false
+	return true
+
+static func solution(effects: Dictionary, units: float, density: float) -> Dictionary:
+	if units <= 0.0:
+		return {}
+	if _standards.is_empty():
+		for id in ItemDatabase.get_liquid_ids_for_layer(999):
+			var def := ItemDatabase.get_item(id)
+			_standards[def.effects] = def
+	var standard: ItemDefinition = _standards.get(effects)
+	if standard != null and absf(standard.mass_kg - density) < 1e-12:
+		return {standard.id: units}
+	var key := PROFILE + JSON.stringify([density, effects], "", true, true)
+	return {key: units}
+
+static func substance(key: String) -> ItemDefinition:
+	if not key.begins_with(PROFILE):
+		return ItemDatabase.get_item(key)
+	if _profiles.has(key):
+		return _profiles[key]
+	if key.length() > 4096:
+		return null
+	var data: Variant = JSON.parse_string(key.substr(PROFILE.length()))
+	if not data is Array or data.size() != 2 or not data[0] is float or not is_finite(data[0]) or data[0] < 0.0 or not _numbers(data[1], false):
+		return null
+	var def := ItemDefinition.new()
+	def.is_liquid = true
+	def.is_consumable = true
+	def.mass_kg = data[0]
+	def.effects = data[1]
+	def.color = LiquidNamer.get_visual_palette(def.effects).get("primary", Color.WHITE)
+	if _profiles.size() >= 512:
+		_profiles.clear()
+	_profiles[key] = def
+	return def
+
 # A mixture is a dictionary of substance ID -> units. Returned samples never
 # share storage with either vessel. A transfer accepts only what fits and
 # subtracts exactly those pre-reaction amounts from its source.

@@ -1,0 +1,810 @@
+{
+  "branches": [
+    {
+      "name": "基础引液杖与基础构件",
+      "from": "ab8cdab4-e938-440a-a033-b8072d38e3d3",
+      "source": "营地自给",
+      "group": "构筑",
+      "steps": [
+        "常规制作"
+      ],
+      "benefit": "开局就能组出可用的基础回路，不依赖宝箱。",
+      "draft": true
+    },
+    {
+      "name": "孢囊散射腔",
+      "from": "e5c5a849-ffb7-4750-9bff-79ce5fccd02e",
+      "source": "巨型孢子花",
+      "group": "构筑",
+      "steps": [
+        "首胜解锁配方",
+        "高能孢囊",
+        "制作散射腔"
+      ],
+      "benefit": "三向覆盖。待重构：单股命中时耗液高、剂量低。",
+      "draft": true
+    },
+    {
+      "name": "连发腔",
+      "from": "d56dfb46-926b-4c1c-9013-7a1d2e0432f8",
+      "source": "巨型火焰花",
+      "group": "构筑",
+      "steps": [
+        "首胜解锁配方",
+        "制作连发腔"
+      ],
+      "benefit": "短时间连续释放，抓住短暂的攻击机会，代价是药液消耗更快。",
+      "draft": true
+    },
+    {
+      "name": "增压腔",
+      "from": "0c2a045c-dbe1-4693-bc32-e1dee382f0fe",
+      "source": "重型独角仙",
+      "group": "构筑",
+      "steps": [
+        "首胜解锁配方",
+        "制作增压腔"
+      ],
+      "benefit": "提高单次释放量，延长冷却。捡到减冷却的特殊杖后，值得专门来一趟。",
+      "draft": true
+    },
+    {
+      "name": "加速腔",
+      "from": "55dc70ba-ef00-4729-b304-2072c443ab1b",
+      "source": "巨型虎甲虫",
+      "group": "构筑",
+      "steps": [
+        "首胜解锁配方",
+        "虎纹鞘翅 ×2、导能树脂 ×2、辉能晶 ×1",
+        "简易工作台制作加速腔"
+      ],
+      "benefit": "弹速翻倍，冷却延长 30%。适合对付快速移动的目标。",
+      "draft": false
+    },
+    {
+      "name": "进阶通用魔杖",
+      "from": "scatter",
+      "source": "高级合成平台",
+      "group": "构筑",
+      "steps": [
+        "通过挑战解锁配方（来源待定）",
+        "制作通用杖"
+      ],
+      "benefit": "扩大回路装配空间，给玩家更多组合余地。",
+      "draft": true
+    },
+    {
+      "name": "特殊构件",
+      "from": "345b0288-aedc-466f-af1a-d00e99ca6580",
+      "source": "随机构件",
+      "group": "构筑",
+      "steps": [
+        "宝箱或遗迹随机发现",
+        "不可制作"
+      ],
+      "benefit": "例如捡到弹射构件后，主动去找巨型孢子花尝试弹射与散射组合。",
+      "draft": true
+    },
+    {
+      "name": "特殊机制魔杖",
+      "from": "random-wand",
+      "source": "随机魔杖",
+      "group": "构筑",
+      "steps": [
+        "探索随机获得",
+        "不可制作"
+      ],
+      "benefit": "杖的特殊机制改变本局构件选择，例如节流杖适合尝试高耗液的连发方案。",
+      "draft": true
+    },
+    {
+      "name": "耐冲击药瓶",
+      "from": "shell-processing",
+      "source": "甲壳加工",
+      "group": "战斗",
+      "steps": [
+        "制作耐冲击药瓶",
+        "装入药液"
+      ],
+      "benefit": "一瓶可投掷 2–3 次，每次发挥整瓶药液的效果，但是会消耗药液",
+      "draft": true
+    }
+  ],
+  "cycles": [
+    {
+      "name": "区域精英",
+      "goal": "T1 · 比较裸近战与炼金准备的失误代价。允许高手跳级，任一路线都能带来进阶手段。",
+      "sharedTitle": "T0 · 基础生态",
+      "shared": [
+        {
+          "name": "水泡花",
+          "note": "近战可采 · 浮囊做浮筏，水泡果补液",
+          "id": "dc0ff52c-e3f0-4d0b-9124-73daf461e4f9"
+        },
+        {
+          "name": "普通甲虫",
+          "note": "甲虫壳 → 工具包、投石包",
+          "id": "6b4bc69f-0b6b-43b9-bd2e-9a96d14a3640"
+        },
+        {
+          "name": "营地自给",
+          "note": "工作台、木碗、粗制工具、初始杖",
+          "id": "ab8cdab4-e938-440a-a033-b8072d38e3d3"
+        },
+        {
+          "name": "寒霜蝙蝠",
+          "id": "hunt-frost-bat",
+          "note": "主动狩猎 · 夜间掉夜霜果 2–3，亦可采摘夜霜果，天亮撤离"
+        },
+        {
+          "name": "暗夜蝙蝠",
+          "id": "encounter-night-bat",
+          "note": "被动遭遇 · 夜间掉幽墨囊或凝胶果 1，各半。可绕开，天亮撤离"
+        },
+        {
+          "name": "巨型青蛙",
+          "id": "hunt-giant-frog",
+          "note": "主动狩猎 · 昼夜池边，轻跃苔 3–5、水泡果 2–3。可绕塘采集"
+        }
+      ],
+      "paths": [
+        {
+          "name": "魔杖发育路线",
+          "key": true,
+          "tools": [
+            {
+              "name": "基础引液杖",
+              "icon": "simple_wand",
+              "id": "wand"
+            },
+            {
+              "name": "木碗",
+              "icon": "wood_bowl",
+              "id": "bowl"
+            }
+          ],
+          "resources": [
+            {
+              "name": "火焰花瓣",
+              "note": "白昼采摘",
+              "id": "22985211-e7b7-4e5d-a5ad-844cd00b2792"
+            },
+            {
+              "name": "夜霜果",
+              "icon": "",
+              "note": "夜晚采摘/打蝙蝠掉落",
+              "draft": false,
+              "source": "",
+              "id": "3e10962b-3b08-4723-b24f-b593ba6fe052"
+            },
+            {
+              "id": "4e2bd562-b2cf-4404-b479-e09dcc8ba102",
+              "name": "水泡果",
+              "icon": "",
+              "note": "",
+              "draft": false,
+              "source": ""
+            }
+          ],
+          "potions": [
+            {
+              "name": "燃烧汁液",
+              "note": "50% 燃烧 · 远程点燃，留出走位时间",
+              "id": "206bbeea-a973-409a-aee6-8fc5e1dfa45b"
+            },
+            {
+              "name": "霜冻汁",
+              "icon": "",
+              "note": "",
+              "draft": false,
+              "source": "",
+              "id": "9649e7e0-0a11-4860-a215-40aa1d026d82"
+            }
+          ],
+          "encounters": [
+            {
+              "name": "巨型孢子花",
+              "note": "首胜挑战 · 可近战反打。自身常驻易燃buff，引燃对其有更高伤害",
+              "icon": "",
+              "draft": false,
+              "source": "",
+              "id": "e5c5a849-ffb7-4750-9bff-79ce5fccd02e"
+            },
+            {
+              "name": "巨型火焰花",
+              "icon": "",
+              "note": "水泡花升级版，每次快速三连发三个炮弹，并且会燃烧，但是非常怕冷，晚上闭合，白天主动攻击玩家，霜冻会让其射速变慢，霜冻扣血会让其扣更多血，免疫燃烧",
+              "draft": true,
+              "source": "",
+              "id": "d56dfb46-926b-4c1c-9013-7a1d2e0432f8"
+            }
+          ],
+          "recipes": [
+            {
+              "name": "生物加工",
+              "draft": true,
+              "icon": "recipe_scroll",
+              "id": "spore-processing",
+              "note": "首胜：孢浆配方",
+              "to": "",
+              "source": ""
+            },
+            {
+              "name": "生物加工",
+              "icon": "",
+              "note": "首胜：连发腔",
+              "draft": false,
+              "source": "巨型火焰花",
+              "to": "",
+              "id": "f44f96af-fc8d-46b6-98f0-5650a6ca8e11",
+              "gain": ""
+            }
+          ],
+          "random": [
+            {
+              "name": "随机样品",
+              "icon": "",
+              "note": "",
+              "draft": false,
+              "at": "potions",
+              "id": "76629004-85c0-46b1-bab2-7283a389ea76"
+            },
+            {
+              "name": "随机构件",
+              "icon": "",
+              "note": "试玩假设：按构件种类计，30% 可定向制作，70% 仅随机发现。观察不同开局是否总追同一套组合。",
+              "draft": false,
+              "at": "potions",
+              "id": "345b0288-aedc-466f-af1a-d00e99ca6580"
+            },
+            {
+              "name": "随机魔杖",
+              "id": "random-wand",
+              "draft": true,
+              "at": "tools"
+            }
+          ]
+        },
+        {
+          "name": "药剂 · 机动近战",
+          "key": true,
+          "tools": [
+            {
+              "name": "粗制斧头",
+              "icon": "crude_axe",
+              "id": "axe"
+            },
+            {
+              "name": "木碗",
+              "icon": "wood_bowl",
+              "id": "bowl2"
+            }
+          ],
+          "resources": [
+            {
+              "name": "轻跃苔",
+              "icon": "mat_moss",
+              "id": "4f5b20bc-90ef-4ed8-80fc-db3be7340d3c"
+            },
+            {
+              "name": "凝胶果",
+              "icon": "mat_gel",
+              "id": "70c1db11-79c7-4e80-b76c-13b93f3017b7"
+            },
+            {
+              "name": "完美种子",
+              "icon": "",
+              "note": "合成能够用时间生产特定材料",
+              "draft": false,
+              "source": "",
+              "id": "22853356-dff2-4b29-86a4-fbb7f759f47b"
+            }
+          ],
+          "potions": [
+            {
+              "name": "轻跃药水 + 凝胶",
+              "icon": "potion_jump",
+              "note": "敏捷绕行，失误后恢复 12 kg",
+              "id": "dc36f5ea-bfb6-4a35-8291-4e298c37d529"
+            }
+          ],
+          "encounters": [
+            {
+              "name": "巨型虎甲虫",
+              "draft": false,
+              "note": "首胜挑战 · 掉落虎纹鞘翅 ×2，解锁加速腔。看到箭头后侧跳，冲空后反击，也可退入水中。",
+              "icon": "",
+              "source": "",
+              "id": "55dc70ba-ef00-4729-b304-2072c443ab1b"
+            },
+            {
+              "name": "重型独角仙",
+              "icon": "",
+              "note": "跑的慢，并且正面甲壳极其坚硬，有超高的减伤。背面比较脆弱，转身比较慢能给玩家机会。玩家如果被正面近身几乎无法躲避其高额攻击。",
+              "draft": true,
+              "source": "",
+              "id": "0c2a045c-dbe1-4693-bc32-e1dee382f0fe"
+            }
+          ],
+          "recipes": [
+            {
+              "name": "甲壳加工",
+              "icon": "recipe_scroll",
+              "draft": true,
+              "id": "shell-processing",
+              "note": "首胜：护甲药水、投石包\n（slime穿不了护具）",
+              "to": "",
+              "source": ""
+            }
+          ],
+          "random": [
+            {
+              "name": "疾行样品",
+              "at": "potions",
+              "note": "开箱获得敏捷混合液，提前尝试绕后",
+              "id": "ba58b90f-8288-4831-b3e3-cdf5df653bfe"
+            }
+          ]
+        },
+        {
+          "name": "晶矿采集",
+          "production": true,
+          "key": false,
+          "tools": [
+            {
+              "name": "粗制镐子",
+              "icon": "crude_pick",
+              "id": "pick"
+            },
+            {
+              "name": "木碗",
+              "icon": "wood_bowl",
+              "id": "bowl3"
+            }
+          ],
+          "resources": [
+            {
+              "name": "辉能晶",
+              "icon": "mat_crystal",
+              "id": "3fd09110-6a6f-49ed-9ea2-ce86309fdc57"
+            },
+            {
+              "name": "碎石",
+              "icon": "mat_pebble",
+              "id": "735302ac-f3e1-4ffe-af75-4b409031fb5c"
+            },
+            {
+              "name": "魔法荆棘",
+              "icon": "",
+              "note": "",
+              "draft": false,
+              "source": "",
+              "id": "9b038934-7ef7-49d7-9d2a-699e85d5776c"
+            }
+          ],
+          "potions": [
+            {
+              "name": "碎晶浆",
+              "feedback": true,
+              "icon": "glass_vial",
+              "note": "直伤 45% · 杖射破晶，再近身采集",
+              "id": "0873b173-3f0c-4889-beaa-dedc407906cb"
+            },
+            {
+              "name": "燃料",
+              "icon": "",
+              "note": "",
+              "draft": false,
+              "source": "",
+              "id": "642ba833-f83b-4a1b-a271-d787e0be810c"
+            },
+            {
+              "name": "基础传送装置",
+              "icon": "",
+              "note": "",
+              "draft": false,
+              "source": "",
+              "id": "8fe63401-6ccc-477d-bbe4-4fc62e32166b"
+            },
+            {
+              "name": "更多实用道具",
+              "icon": "",
+              "note": "",
+              "draft": false,
+              "source": "",
+              "id": "13cc402e-4f42-4993-8275-da1eaf5c2720"
+            }
+          ],
+          "encounters": [],
+          "recipes": [
+            {
+              "name": "炼药台",
+              "icon": "",
+              "note": "",
+              "draft": false,
+              "source": "",
+              "to": "",
+              "id": "622777fd-d276-4ed0-b7fc-c1acb6a5a2ef"
+            },
+            {
+              "name": "高级合成平台",
+              "icon": "",
+              "note": "",
+              "draft": false,
+              "source": "",
+              "to": "scatter",
+              "id": "7377c9bf-d5e4-4e3c-90b3-be91870cf61f"
+            }
+          ],
+          "random": [
+            {
+              "name": "富矿开局",
+              "at": "resources",
+              "icon": "mat_crystal",
+              "note": "附近晶簇充足，优先试高耗液方案",
+              "id": "a2596cfe-018d-46ec-9f71-4ff7e2b49eb4"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "古代威胁",
+      "goal": "T2 · 选择一项精炼或构件优势。各列是可替换的打法，先前的首胜工具只提供加成。",
+      "sharedTitle": "基础生产",
+      "shared": [
+        {
+          "name": "炼药台",
+          "note": "采矿即可制作，无需击杀精英",
+          "id": "5f6a9b6c-1c5c-48f4-a74f-f7819c2d04b3"
+        },
+        {
+          "name": "补救设想",
+          "note": "错过的技术可用遗迹样本研究，或在群岛补学",
+          "id": "0e6a324d-dc0a-4dc8-8e2b-45b8c07a3a1c"
+        },
+        {
+          "name": "古代机械残骸",
+          "id": "gather-wreck",
+          "note": "采集 · 昼夜可用镐回收机械零件 1–4，不必惊动石柱"
+        },
+        {
+          "name": "古代机关石柱",
+          "id": "hunt-pillar",
+          "note": "主动狩猎 · 夜间或宝箱唤醒后掉机械零件 3–5、辉能晶 1–2。白天可绕开宝箱去拆残骸"
+        }
+      ],
+      "paths": [
+        {
+          "name": "远程 · 覆盖",
+          "key": true,
+          "tools": [
+            {
+              "name": "高级合成平台",
+              "id": "scatter",
+              "note": "高级",
+              "icon": "",
+              "draft": false
+            }
+          ],
+          "resources": [
+            {
+              "name": "延展叶",
+              "icon": "mat_extension_leaf",
+              "id": "b5338f1a-68ab-4a2c-9537-8c091ef568fd"
+            },
+            {
+              "name": "辉能晶",
+              "icon": "mat_crystal",
+              "id": "14abbfe1-2532-48ed-859a-ebfc8cd4a6b1"
+            }
+          ],
+          "potions": [
+            {
+              "name": "晶刺液",
+              "note": "65% 直伤 + 35% 延展",
+              "id": "a1de6d3e-77b8-4ede-9914-74a5cdaf53c6"
+            }
+          ],
+          "encounters": [
+            {
+              "name": "晶能浮石",
+              "note": "首胜挑战 · 肯定是要有能够打过它的道具",
+              "icon": "",
+              "draft": false,
+              "source": "",
+              "id": "d89e3424-9bf7-479a-9784-69f183dd9ae1"
+            }
+          ],
+          "recipes": [
+            {
+              "name": "古代精馏技术",
+              "draft": true,
+              "note": "首胜解锁蒸馏器图纸",
+              "to": "distill",
+              "id": "8da380c9-b9d1-4d82-9fb5-943cd913d358",
+              "icon": "",
+              "source": "",
+              "gain": "能做更多东西"
+            }
+          ],
+          "random": [
+            {
+              "name": "节流杖",
+              "draft": true,
+              "at": "potions",
+              "note": "降低消耗，换取较低流量",
+              "id": "b848d944-1d97-46c8-a1f1-d64e6479e435"
+            }
+          ]
+        },
+        {
+          "name": "混合 · 周旋",
+          "key": true,
+          "tools": [
+            {
+              "name": "基础引液杖",
+              "id": "wand2",
+              "icon": "simple_wand"
+            }
+          ],
+          "resources": [
+            {
+              "name": "水泡果",
+              "icon": "mat_bubble_fruit",
+              "id": "40432d37-9304-42a2-afa1-83764e35556a"
+            },
+            {
+              "name": "凝胶",
+              "icon": "gel_paste",
+              "id": "451d2cd5-af29-4776-87fd-619812b9c801"
+            },
+            {
+              "name": "夜霜果 + 辉能晶",
+              "id": "93ecddec-144c-4bdd-be5a-f1d54661e884"
+            }
+          ],
+          "potions": [
+            {
+              "name": "精炼凝胶药剂",
+              "icon": "potion_heal",
+              "note": "恢复 35 kg",
+              "id": "b44d3310-e133-4fd5-b5ae-0c1480ada816"
+            },
+            {
+              "name": "霜刺合剂",
+              "note": "远程减速，择机靠近",
+              "id": "74fc6c44-7376-4082-87de-7cae7232ee96"
+            }
+          ],
+          "encounters": [
+            {
+              "name": "古代巡逻者",
+              "note": "首胜挑战（两种打法共享） · 检验能否在一次失误后重新拉开距离",
+              "id": "20731fe1-b482-47e8-af41-f48155d4af5c"
+            }
+          ],
+          "recipes": [
+            {
+              "name": "机械加工",
+              "draft": true,
+              "note": "首胜解锁精制镐、精制斧图纸",
+              "to": "refined",
+              "id": "5547b5f1-a5f9-4e89-a31a-87d226be00e3"
+            }
+          ],
+          "random": [
+            {
+              "name": "恢复混合液",
+              "at": "potions",
+              "note": "样品替代自制补给，节省精炼次数",
+              "id": "6e4a87b6-15a4-4457-b4f3-aa1ee160e68c"
+            }
+          ]
+        },
+        {
+          "name": "远程 · 爆发",
+          "key": true,
+          "tools": [
+            {
+              "name": "调流腔",
+              "id": "flow",
+              "draft": true,
+              "note": "可换基础直管，多次释放",
+              "icon": ""
+            }
+          ],
+          "resources": [
+            {
+              "name": "跃迁燃料",
+              "icon": "fuel",
+              "id": "868db863-279f-431a-aec1-48a5f2668962"
+            },
+            {
+              "name": "魔法棘藤",
+              "icon": "mat_fiber",
+              "id": "f1cb7224-746e-4382-9135-d673b1da2289"
+            }
+          ],
+          "potions": [
+            {
+              "name": "魔能甘油",
+              "icon": "magic_glycerin",
+              "note": "用 1 份燃料换高伤与燃烧",
+              "id": "2e31e636-3a97-4259-871a-bad6c9d38085"
+            }
+          ],
+          "encounters": [
+            {
+              "name": "古代巡逻者",
+              "note": "首胜挑战（两种打法共享） · 比较一次集中释放与持续输出的燃料成本",
+              "id": "ada6bc07-4949-46b4-b305-337d2a010c33"
+            }
+          ],
+          "recipes": [
+            {
+              "name": "机械加工",
+              "draft": true,
+              "note": "同一首胜，多种解法",
+              "to": "refined",
+              "id": "8447e3e7-a8f3-4dd6-80f5-333f9c538de1"
+            }
+          ],
+          "random": [
+            {
+              "name": "双生杖",
+              "at": "potions",
+              "draft": true,
+              "note": "交替使用廉价补液与高成本精炼液",
+              "id": "6e210390-a987-49ae-ab2e-955ea946479c"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "超额发育",
+      "bonus": true,
+      "goal": "可选半圈 · 回到熟悉的难点兑现优势，或者油够就走。",
+      "sharedTitle": "跨层取舍",
+      "shared": [
+        {
+          "name": "货舱与燃料",
+          "note": "带设备、带成品，或轻装出发",
+          "id": "b3541ab0-63ae-4777-9d8b-874f50deb7b9"
+        }
+      ],
+      "paths": [
+        {
+          "name": "浓缩备药",
+          "key": false,
+          "tools": [
+            {
+              "name": "蒸馏器",
+              "icon": "distiller",
+              "id": "distill"
+            }
+          ],
+          "resources": [
+            {
+              "name": "混合样品 + 燃料",
+              "icon": "fuel",
+              "id": "c1f45557-7159-47e6-bc35-584d3d34a94f"
+            }
+          ],
+          "potions": [
+            {
+              "name": "浓缩常用药液",
+              "note": "检验更少剂量能否达到预期效果",
+              "id": "ebd15bbd-56c1-41ea-a335-8ede5673f6cd"
+            }
+          ],
+          "encounters": [
+            {
+              "name": "回访遗迹",
+              "note": "试验用浓缩样品干扰机关石柱",
+              "id": "f20cac9c-af37-4b1b-8151-56292daa4704"
+            }
+          ],
+          "recipes": [
+            {
+              "name": "带走稀有构件与余药",
+              "note": "留出设备占用的货舱空间",
+              "id": "68a1a421-69a6-4160-a601-098780830659"
+            }
+          ],
+          "random": [
+            {
+              "name": "金箱构件",
+              "at": "recipes",
+              "note": "根据掉落调整跨层装配",
+              "id": "ace883b2-b4cb-4fcd-833f-173475b3bff0"
+            }
+          ]
+        },
+        {
+          "name": "远征采集",
+          "key": false,
+          "tools": [
+            {
+              "name": "精制镐子",
+              "icon": "refined_pick",
+              "id": "refined"
+            },
+            {
+              "id": "64df823b-d70c-43ae-90a7-47c478191713",
+              "name": "精制斧头",
+              "icon": "",
+              "note": "",
+              "draft": false
+            }
+          ],
+          "resources": [
+            {
+              "name": "金属矿物",
+              "icon": "mat_metal",
+              "id": "1cf3405f-3035-4820-949e-31489273bd26"
+            },
+            {
+              "name": "辉能晶 + 树脂 + 轻跃苔",
+              "id": "46c7e43f-bdc8-4661-84bf-9a299b81dfb2"
+            },
+            {
+              "id": "4464262b-dbec-4f27-9dab-7ca6c1ab2b22",
+              "name": "礁甲珊瑚",
+              "icon": "",
+              "note": "",
+              "draft": false,
+              "source": ""
+            },
+            {
+              "id": "ca58e363-bdd2-4d1c-91cc-2510c8a3206a",
+              "name": "重力石",
+              "icon": "",
+              "note": "第一层就可以刷一些出来了，在炼药台可以做100%重力性质液体（？）在海岛可用于要临时沉底采集之类的",
+              "draft": true,
+              "source": ""
+            },
+            {
+              "id": "b8d06814-b457-4a26-abbb-213f14721adc",
+              "name": "净化果",
+              "icon": "",
+              "note": "单次使用净化所有buff。（负重除外）",
+              "draft": true,
+              "source": ""
+            }
+          ],
+          "potions": [
+            {
+              "name": "轻跃药水 + 跃迁燃料",
+              "note": "快速往返，预留燃料修传送门",
+              "id": "de450063-432a-415e-8122-fc6bb6349fad"
+            }
+          ],
+          "encounters": [
+            {
+              "name": "外圈回收",
+              "note": "抢在褪色前开采并修复返程传送门",
+              "id": "e9216472-6624-45e4-9b5e-3a699949491b"
+            }
+          ],
+          "recipes": [
+            {
+              "name": "跨层生产储备",
+              "note": "带走高价值原料，在群岛重建",
+              "id": "7b4881ee-eaa8-4ff3-93e7-0c0984f7c0d0"
+            }
+          ],
+          "random": [
+            {
+              "name": "近矿传送门",
+              "at": "resources",
+              "note": "地形有利时改走重载采集",
+              "id": "868af43a-6c9b-4f83-b664-da24e58a9bbc"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

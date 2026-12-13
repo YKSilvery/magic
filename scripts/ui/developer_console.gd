@@ -1,4 +1,6 @@
 extends CanvasLayer
+const DayNightControllerScript = preload("res://scripts/core/day_night_controller.gd")
+const _WandModuleCatalog := preload("res://scripts/systems/wand_module_catalog.gd")
 
 const DebugSpawn := preload("res://scripts/world/debug_spawn.gd")
 const SPAWN_RESOURCES := DebugSpawn.SPAWN_RESOURCES
@@ -9,14 +11,22 @@ const LANDMARKS := {
 	"thicket": "魔法荆棘丛",
 	"pond": "水池",
 	"ruin": "古代庭院",
+	"small_ruin": "小型遗迹",
+	"trap_pit": "失控机关坑",
 	"portal": "传送门遗迹",
 }
 const LANDMARK_GROUPS := {
 	"ruin": "ancient_courtyard",
+	"small_ruin": "small_ruin_poi",
+	"trap_pit": "trap_pit_poi",
 	"portal": "portal_ruins",
 }
 const RESOURCE_ALIASES := DebugSpawn.RESOURCE_ALIASES
-const TARGET_EXAMPLES := "ore（矿带）、metal（金属矿）、crystal（晶簇）、thorns（可采荆棘）、thicket（荆棘丛）、pond（水池）、ruin（大遗迹）、portal（传送门）或物品 ID"
+const _UIPanelStyle = preload("res://scripts/ui/ui_panel_style.gd")
+# The console stays a dark slate strip so it reads as a terminal over paper and world alike.
+const CONSOLE_BG := _UIPanelStyle.SLATE
+const CONSOLE_WELL := Color("#2c3540")
+const TARGET_EXAMPLES := "ore（矿带）、metal（金属矿）、crystal（晶簇）、thorns（可采荆棘）、thicket（荆棘丛）、pond（水池）、ruin（大遗迹）、small_ruin（小型遗迹）、trap_pit（失控机关坑）、portal（传送门）或物品 ID"
 
 var game: GameRoot
 var _output: RichTextLabel
@@ -33,11 +43,13 @@ var _completion_caret := -1
 func _ready() -> void:
 	layer = 100
 	var backdrop := ColorRect.new()
-	backdrop.color = Color(0.02, 0.03, 0.04, 0.48)
+	backdrop.color = Color(_UIPanelStyle.SLATE.darkened(0.5), 0.48)
 	add_child(backdrop)
 	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_UIPanelStyle.apply_pixel_theme_overrides(backdrop)
 
 	var panel := PanelContainer.new()
+	_UIPanelStyle.apply_chamfer_panel(panel, 3, 2, CONSOLE_BG, CONSOLE_BG, 14, 12)
 	backdrop.add_child(panel)
 	panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	panel.offset_left = 16
@@ -46,16 +58,35 @@ func _ready() -> void:
 	panel.offset_bottom = 304
 
 	var layout := VBoxContainer.new()
+	layout.add_theme_constant_override("separation", 8)
 	panel.add_child(layout)
 	var title := Label.new()
 	title.text = "开发者控制台    ` / Esc 关闭"
+	title.add_theme_font_size_override("font_size", 16)
+	title.add_theme_color_override("font_color", _UIPanelStyle.TIP_SOFT)
 	layout.add_child(title)
 	_output = RichTextLabel.new()
+	_output.add_theme_font_size_override("normal_font_size", 18)
+	_output.add_theme_color_override("default_color", _UIPanelStyle.TIP_TEXT)
+	_output.add_theme_color_override("selection_color", Color(_UIPanelStyle.MINT, 0.4))
+	var scroll := _output.get_v_scroll_bar()
+	scroll.add_theme_stylebox_override("scroll", _UIPanelStyle.make_chamfer_panel(1, 1, CONSOLE_WELL, CONSOLE_WELL, 3, 3))
+	scroll.add_theme_stylebox_override("grabber", _UIPanelStyle.make_chamfer_panel(1, 1, _UIPanelStyle.SLATE_SOFT, _UIPanelStyle.SLATE_SOFT, 3, 3))
+	for key in ["grabber_highlight", "grabber_pressed"]:
+		scroll.add_theme_stylebox_override(key, _UIPanelStyle.make_chamfer_panel(1, 1, _UIPanelStyle.TIP_SOFT, _UIPanelStyle.TIP_SOFT, 3, 3))
 	_output.focus_mode = Control.FOCUS_NONE
 	_output.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_output.scroll_following = true
 	layout.add_child(_output)
 	_entry = LineEdit.new()
+	_entry.add_theme_font_size_override("font_size", 18)
+	_entry.add_theme_stylebox_override("normal", _UIPanelStyle.well_box(10, 6, CONSOLE_WELL))
+	_entry.add_theme_stylebox_override("focus", _UIPanelStyle.make_chamfer_panel(2, 2, Color.TRANSPARENT, _UIPanelStyle.MINT, 0, 0))
+	_entry.add_theme_color_override("font_color", _UIPanelStyle.TIP_TEXT)
+	_entry.add_theme_color_override("font_placeholder_color", _UIPanelStyle.SLATE_LIGHT)
+	_entry.add_theme_color_override("caret_color", _UIPanelStyle.MINT)
+	_entry.add_theme_color_override("selection_color", Color(_UIPanelStyle.MINT, 0.4))
+	_entry.add_theme_color_override("font_selected_color", _UIPanelStyle.TIP_TEXT)
 	_entry.keep_editing_on_text_submit = true
 	_entry.placeholder_text = "输入命令，Tab 补全，Enter 执行，↑ / ↓ 调取历史"
 	_entry.text_changed.connect(func(_value: String): _choices.clear())
@@ -120,7 +151,7 @@ func _complete(direction: int) -> void:
 
 func _completion_candidates(args: PackedStringArray) -> PackedStringArray:
 	if args.is_empty():
-		return PackedStringArray(["help", "items", "give", "drop", "spawn", "circle", "locate", "tp", "teleport", "reveal", "clear", "list", "/list", "recipes", "/recipes"])
+		return PackedStringArray(["help", "items", "give", "drop", "spawn", "circle", "time", "locate", "tp", "teleport", "warp", "layer", "goto_layer", "reveal", "test_props", "test_modules", "clear", "list", "/list", "recipes", "/recipes"])
 	var options := PackedStringArray()
 	var command := args[0].to_lower()
 	if args.size() == 1:
@@ -135,8 +166,20 @@ func _completion_candidates(args: PackedStringArray) -> PackedStringArray:
 				return _spawn_candidates()
 			"circle":
 				return PackedStringArray(["auto"])
+			"time":
+				return PackedStringArray(["get", "set", "speed", "scale", "add", "pause", "resume"])
+			"warp", "layer", "goto_layer":
+				return PackedStringArray(["1", "2"])
+			"test_modules":
+				return PackedStringArray(["craftable", "common", "uncommon", "rare", "all"])
 			"list", "/list":
 				options.append("recipes")
+	elif args.size() == 2 and command == "time":
+		match args[1].to_lower():
+			"set":
+				return PackedStringArray(["midnight", "predawn", "dawn", "morning", "noon", "afternoon", "golden", "dusk", "twilight", "night", "05:45", "12:00", "18:30", "00:00"])
+			"speed", "scale":
+				return PackedStringArray(["0", "1", "10", "60", "120"])
 	if command in ["list", "/list", "recipes", "/recipes"] and (args.size() == 1 or (args.size() == 2 and args[1] == "recipes")):
 		for recipe in ItemDatabase.get_all_recipes():
 			options.append(recipe.id)
@@ -211,10 +254,14 @@ func execute(args: PackedStringArray) -> String:
 				"spawn list [关键词] — 查询可生成的世界资源、设施与陷阱",
 				"spawn <类型> [X Z] — 生成目标，省略坐标则放在附近",
 				"circle [半径|auto] — 查看毒圈、固定半径或恢复自动收缩",
+				"time [get|set <时间>|speed <倍率>|add <小时>|pause|resume] — 查看或控制昼夜时间（支持 HH:MM、小数或 dawn/noon/dusk/night 等预设）",
 				"locate <目标> — 查看最近目标的坐标和距离",
 				"tp <目标> — 传送到最近目标附近的安全地面",
 				"目标可用 " + TARGET_EXAMPLES,
+				"warp <层级> [种子] — 无视所有条件强制跃迁到指定层级（别名 layer、goto_layer）",
 				"reveal — 一次揭开当前世界的全图迷雾",
+				"test_props — 发放全部 7 种测试炼金药液及 1 瓶伤害+追踪混合药瓶",
+				"test_modules [craftable|common|uncommon|rare|all] — 发放引液杖功能构件（默认 common；支持按稀有度筛选或 all 发放全部）",
 				"clear — 清空输出",
 			])
 		"/list", "list", "/recipes", "recipes":
@@ -228,12 +275,20 @@ func execute(args: PackedStringArray) -> String:
 			return _spawn_command(args)
 		"circle":
 			return _circle_command(args)
+		"time":
+			return _time_command(args)
 		"locate", "tp", "teleport":
 			return _locate_command(args)
+		"warp", "layer", "goto_layer":
+			return _warp_command(args)
 		"reveal":
 			if args.size() != 1:
 				return "用法  reveal"
 			return "当前世界的地图已全部揭开。按 M 查看。" if game.exploration_map.reveal_all_for_debug() else "当前地图还没有加载完成。"
+		"test_props":
+			return _test_props_command()
+		"test_modules":
+			return _test_modules_command(args)
 		"clear":
 			_output.clear()
 			return ""
@@ -316,6 +371,70 @@ func _provide_bottled_liquid(liquid: ItemDefinition, count: int, give: bool, ori
 		provided += portion
 	return provided
 
+func _test_props_command() -> String:
+	var vessel_def := ItemDatabase.get_item("glass_vial")
+	if vessel_def == null:
+		return "未找到晶石药瓶定义。"
+	var cap := float(vessel_def.container_capacity)
+	var recipes: Array[Dictionary] = [
+		{"test_liquid_gust": cap},
+		{"test_liquid_brittle": cap},
+		{"test_liquid_armor": cap},
+		{"test_liquid_blind": cap},
+		{"test_liquid_gravity": cap},
+		{"test_liquid_homing": cap},
+		{"test_liquid_shock": cap},
+		{"magic_glycerin": cap * 0.5, "test_liquid_homing": cap * 0.5},
+	]
+	var in_bag := 0
+	var dropped := 0
+	var base_point := _default_spawn_point()
+	for i in recipes.size():
+		var vessel := ItemInstance.new(vessel_def.id, 1, 100.0, recipes[i])
+		if game.inventory.add_instance(vessel):
+			in_bag += 1
+		else:
+			var angle := float(i) * TAU / float(recipes.size())
+			var pos := Vector3(base_point.x + cos(angle) * 0.9, 0.0, base_point.y + sin(angle) * 0.9)
+			pos.y = game.world_controller.get_ground_height_at(pos)
+			if game.interaction_controller.spawn_physical_item(vessel, pos) != null:
+				dropped += 1
+	return "已发放测试药瓶：背包 %d 瓶，地面 %d 瓶（共 7 种测试液 + 1 瓶伤害追踪混合液）。" % [in_bag, dropped]
+
+func _test_modules_command(args: PackedStringArray) -> String:
+	if args.size() > 2:
+		return "用法  test_modules [craftable|common|uncommon|rare|all]"
+	var filter := "common" if args.size() == 1 else args[1].to_lower()
+	var valid_filters := ["craftable", "common", "uncommon", "rare", "all"]
+	if not (filter in valid_filters):
+		return "用法  test_modules [craftable|common|uncommon|rare|all]"
+
+	var module_ids: Array[String] = _WandModuleCatalog.get_all_module_ids_by_rarity(filter)
+
+	var in_bag := 0
+	var dropped := 0
+	var base_point := _default_spawn_point()
+	var per_ring := 16
+	for i in module_ids.size():
+		var module_id := module_ids[i]
+		if ItemDatabase.get_item(module_id) == null:
+			continue
+		var inst := ItemInstance.new(module_id, 1)
+		if game.inventory.add_instance(inst):
+			in_bag += 1
+		else:
+			var ring := i / per_ring
+			var ring_count := mini(module_ids.size() - ring * per_ring, per_ring)
+			var angle := float(i % per_ring) * TAU / float(maxi(ring_count, 1)) + float(ring) * 0.2
+			var radius := 0.9 + float(ring) * 0.55
+			var pos := Vector3(base_point.x + cos(angle) * radius, 0.0, base_point.y + sin(angle) * radius)
+			pos.y = game.world_controller.get_ground_height_at(pos)
+			if game.interaction_controller.spawn_physical_item(inst, pos) != null:
+				dropped += 1
+
+	var filter_label := "全部" if filter == "all" else String(_WandModuleCatalog.RARITY_LABELS.get(filter, filter))
+	return "已发放引液杖构件（%s，共 %d 件）：背包 %d 件，地面 %d 件。" % [filter_label, module_ids.size(), in_bag, dropped]
+
 func _spawn_candidates() -> PackedStringArray:
 	var choices := PackedStringArray(["list"])
 	choices.append_array(PackedStringArray(SPAWN_TYPES.keys()))
@@ -388,6 +507,65 @@ func _circle_command(args: PackedStringArray) -> String:
 		circle.current_radius, circle.center.x, circle.center.z, mode,
 	]
 
+func _format_time_scale(scale: float) -> String:
+	if is_equal_approx(scale, roundf(scale)):
+		return str(roundi(scale))
+	return String.num(scale, 2).rstrip("0").rstrip(".")
+
+func _time_command(args: PackedStringArray) -> String:
+	if game == null or game.day_night_controller == null:
+		return "昼夜控制器未就绪。"
+	var dnc := game.day_night_controller
+	if args.size() == 1 or (args.size() == 2 and args[1].to_lower() == "get"):
+		var state_label := "已暂停" if dnc.paused else ("已静止" if dnc.time_scale <= 0.0 else "运行中")
+		return "当前时间 %s（%s），流速 %sx，%s。" % [
+			dnc.format_clock(), dnc.get_phase_name(), _format_time_scale(dnc.time_scale), state_label,
+		]
+	var session := game.get_node_or_null("CoopSession")
+	if session != null and session.is_client():
+		return "联机时由房主调整昼夜时间。"
+	var sub := args[1].to_lower()
+	match sub:
+		"set":
+			if args.size() != 3:
+				return "用法  time set <小时|HH:MM|预设>"
+			var parsed := dnc.parse_time_spec(args[2])
+			if parsed < 0.0:
+				return "无效时间“%s”。支持 0~24 小数、HH:MM 或预设（dawn/morning/noon/afternoon/golden/dusk/twilight/night/midnight 及对应中文）。" % args[2]
+			dnc.set_time_hours(parsed)
+			return "时间已设为 %s（%s）。" % [dnc.format_clock(), dnc.get_phase_name()]
+		"speed", "scale":
+			if args.size() != 3 or not args[2].is_valid_float():
+				return "用法  time %s <倍率(0~600)>" % sub
+			var val := float(args[2])
+			if not is_finite(val) or val < DayNightControllerScript.MIN_TIME_SCALE or val > DayNightControllerScript.MAX_TIME_SCALE:
+				return "倍率必须为 %.0f 至 %.0f 之间的数字。" % [DayNightControllerScript.MIN_TIME_SCALE, DayNightControllerScript.MAX_TIME_SCALE]
+			dnc.set_time_scale(val)
+			if dnc.time_scale <= 0.0:
+				return "昼夜流速已设为 0x（已静止）。"
+			var scale_str := _format_time_scale(dnc.time_scale)
+			return "昼夜流速已设为 %sx（1 真实分钟 = %s 游戏小时）。" % [scale_str, scale_str]
+		"add":
+			if args.size() != 3 or not args[2].is_valid_float():
+				return "用法  time add <小时数>"
+			var delta_h := float(args[2])
+			if not is_finite(delta_h):
+				return "小时数必须是有效数字。"
+			dnc.add_time_hours(delta_h)
+			return "时间已推移 %+.2f 小时，当前 %s（%s）。" % [delta_h, dnc.format_clock(), dnc.get_phase_name()]
+		"pause":
+			if args.size() != 2:
+				return "用法  time pause"
+			dnc.set_paused(true)
+			return "昼夜循环已暂停（%s %s）。" % [dnc.format_clock(), dnc.get_phase_name()]
+		"resume":
+			if args.size() != 2:
+				return "用法  time resume"
+			dnc.set_paused(false)
+			return "昼夜循环已恢复（%s %s）。" % [dnc.format_clock(), dnc.get_phase_name()]
+		_:
+			return "用法  time [get|set <小时|HH:MM|预设>|speed <倍率>|add <小时数>|pause|resume]"
+
 func _locate_command(args: PackedStringArray) -> String:
 	if args.size() != 2:
 		return "用法  %s <目标>。可用目标为 %s。" % [args[0], TARGET_EXAMPLES]
@@ -431,3 +609,27 @@ func _locate_command(args: PackedStringArray) -> String:
 	game.interaction_controller.clear_active()
 	game.player.reset_position(landing)
 	return result + " 已传送到 X %.1f，Z %.1f。" % [landing.x, landing.z]
+
+func _warp_command(args: PackedStringArray) -> String:
+	if args.size() < 2 or args.size() > 3:
+		return "用法  %s <层级(>=1)> [种子]" % args[0]
+	if not args[1].is_valid_int() or int(args[1]) < 1:
+		return "层级必须是大于等于 1 的整数。"
+	var target_layer := int(args[1])
+	var custom_seed := 0
+	if args.size() == 3:
+		if not args[2].is_valid_int() or int(args[2]) <= 0:
+			return "种子必须是正整数。"
+		custom_seed = int(args[2])
+	if game == null or game.world_controller == null:
+		return "世界控制器未就绪。"
+	if game.is_generating_world:
+		return "当前正在生成世界，请稍后再试。"
+	var session := game.get_node_or_null("CoopSession")
+	if session != null and session.has_method("active") and session.call("active") and session.has_method("is_client") and session.call("is_client"):
+		return "联机时由房主执行跃迁命令。"
+
+	var seed_val := custom_seed if custom_seed > 0 else game.world_controller.pick_random_seed()
+	var world_def: WorldDefinition = game.build_world_definition_for_layer(target_layer, seed_val)
+	game.warp_to_layer_async(target_layer, seed_val, true)
+	return "正在前往第 %d 层：%s（%s，种子 #%d）..." % [target_layer, world_def.display_name, world_def.id, seed_val]

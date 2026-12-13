@@ -1,0 +1,7366 @@
+{
+  "version": 1,
+  "property_order": [
+    "damage_strength",
+    "heal_fraction",
+    "burning",
+    "frost",
+    "wet",
+    "adhesion",
+    "flammable",
+    "agility",
+    "extension",
+    "contraction",
+    "homing",
+    "gust",
+    "gravity",
+    "brittle",
+    "shock",
+    "blind",
+    "armor"
+  ],
+  "metric": {
+    "magnitude_weight": 1.0,
+    "cosine_weight": 0.65,
+    "presence_weight": 0.45,
+    "total_conc_weight": 0.35,
+    "active_threshold": 0.04
+  },
+  "archetypes": [
+    {
+      "id": "faint_tracewater",
+      "names": {
+        "zh_CN": "痕量清液",
+        "en": "Trace Water"
+      },
+      "tier": "low",
+      "priority_bias": 0.0,
+      "anchors": [
+        {},
+        {
+          "wet": 0.03
+        }
+      ]
+    },
+    {
+      "id": "faint_stingdew",
+      "names": {
+        "zh_CN": "微蚀试液",
+        "en": "Mild Etch Reagent"
+      },
+      "tier": "low",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.16
+        },
+        {
+          "damage_strength": 0.26
+        }
+      ]
+    },
+    {
+      "id": "crystal_slurry",
+      "names": {
+        "zh_CN": "碎晶浆",
+        "en": "Crystal Slurry"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.45
+        },
+        {
+          "damage_strength": 0.6
+        }
+      ]
+    },
+    {
+      "id": "soulshard_marrow",
+      "names": {
+        "zh_CN": "高能蚀晶液",
+        "en": "High-Energy Etch Fluid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.9
+        },
+        {
+          "damage_strength": 1.15
+        }
+      ]
+    },
+    {
+      "id": "starbreaker_essence",
+      "names": {
+        "zh_CN": "过饱和裂解液",
+        "en": "Supersaturated Lysis Fluid"
+      },
+      "tier": "ultra",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 1.6
+        },
+        {
+          "damage_strength": 2.2
+        },
+        {
+          "damage_strength": 2.0,
+          "wet": 0.8,
+          "gravity": 0.6
+        },
+        {
+          "damage_strength": 2.0,
+          "extension": 0.7,
+          "agility": 0.65
+        },
+        {
+          "damage_strength": 2.0,
+          "adhesion": 0.7,
+          "brittle": 0.65
+        },
+        {
+          "damage_strength": 2.0,
+          "armor": 0.7,
+          "frost": 0.65
+        },
+        {
+          "damage_strength": 2.0,
+          "gravity": 0.75,
+          "adhesion": 0.7
+        },
+        {
+          "damage_strength": 2.0,
+          "homing": 0.75,
+          "agility": 0.7
+        },
+        {
+          "damage_strength": 2.0,
+          "gravity": 0.75,
+          "brittle": 0.7
+        },
+        {
+          "damage_strength": 2.0,
+          "homing": 0.75,
+          "brittle": 0.7
+        }
+      ]
+    },
+    {
+      "id": "gel_paste",
+      "names": {
+        "zh_CN": "凝胶",
+        "en": "Gel Paste"
+      },
+      "tier": "low",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "heal_fraction": 0.12
+        },
+        {
+          "heal_fraction": 0.2
+        }
+      ]
+    },
+    {
+      "id": "potion_heal",
+      "names": {
+        "zh_CN": "精炼凝胶药剂",
+        "en": "Refined Gel Potion"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "heal_fraction": 0.35
+        },
+        {
+          "heal_fraction": 0.55
+        }
+      ]
+    },
+    {
+      "id": "verdant_heartmarrow",
+      "names": {
+        "zh_CN": "活性生肌液",
+        "en": "Active Regen Serum"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "heal_fraction": 0.88
+        },
+        {
+          "heal_fraction": 1.15
+        }
+      ]
+    },
+    {
+      "id": "ambrosial_nectar",
+      "names": {
+        "zh_CN": "高浓再生原液",
+        "en": "Hyper-Regen Serum"
+      },
+      "tier": "ultra",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "heal_fraction": 1.6
+        },
+        {
+          "heal_fraction": 2.2
+        },
+        {
+          "heal_fraction": 1.85,
+          "wet": 0.65
+        },
+        {
+          "heal_fraction": 1.85,
+          "contraction": 0.65
+        },
+        {
+          "heal_fraction": 1.85,
+          "burning": 0.6
+        },
+        {
+          "heal_fraction": 1.85,
+          "adhesion": 0.6
+        },
+        {
+          "heal_fraction": 1.85,
+          "frost": 0.6
+        },
+        {
+          "heal_fraction": 1.85,
+          "wet": 0.55,
+          "contraction": 0.55
+        },
+        {
+          "heal_fraction": 1.9,
+          "flammable": 0.7,
+          "wet": 0.65
+        },
+        {
+          "heal_fraction": 1.9,
+          "blind": 0.7,
+          "gravity": 0.65
+        },
+        {
+          "heal_fraction": 1.9,
+          "frost": 0.7,
+          "armor": 0.65
+        }
+      ]
+    },
+    {
+      "id": "warm_embertea",
+      "names": {
+        "zh_CN": "微温热液",
+        "en": "Tepid Thermal Fluid"
+      },
+      "tier": "low",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "burning": 0.18
+        },
+        {
+          "burning": 0.3
+        }
+      ]
+    },
+    {
+      "id": "burning_juice",
+      "names": {
+        "zh_CN": "燃烧汁液",
+        "en": "Burning Sap"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "burning": 0.5
+        },
+        {
+          "burning": 0.65
+        }
+      ]
+    },
+    {
+      "id": "crimson_magma_oil",
+      "names": {
+        "zh_CN": "高热熔炼油",
+        "en": "High-Heat Smelt Oil"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "burning": 0.88
+        },
+        {
+          "burning": 1.0
+        }
+      ]
+    },
+    {
+      "id": "cool_rimewater",
+      "names": {
+        "zh_CN": "低冷试水",
+        "en": "Chilled Test Water"
+      },
+      "tier": "low",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "frost": 0.18
+        },
+        {
+          "frost": 0.3
+        }
+      ]
+    },
+    {
+      "id": "glacial_pooldew",
+      "names": {
+        "zh_CN": "低温冷媒",
+        "en": "Cryo Coolant"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "frost": 0.52
+        },
+        {
+          "frost": 0.68
+        }
+      ]
+    },
+    {
+      "id": "everwinter_core",
+      "names": {
+        "zh_CN": "超低温母液",
+        "en": "Deep-Freeze Mother Liquor"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "frost": 0.88
+        },
+        {
+          "frost": 1.0
+        }
+      ]
+    },
+    {
+      "id": "springwater_dew",
+      "names": {
+        "zh_CN": "蒸馏滤水",
+        "en": "Distilled Filtrate"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "wet": 0.22
+        },
+        {
+          "wet": 0.5
+        },
+        {
+          "wet": 0.72
+        }
+      ]
+    },
+    {
+      "id": "water",
+      "names": {
+        "zh_CN": "清水",
+        "en": "Pure Water"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "wet": 0.9
+        },
+        {
+          "wet": 1.0
+        }
+      ]
+    },
+    {
+      "id": "light_tackgum",
+      "names": {
+        "zh_CN": "稀胶水",
+        "en": "Dilute Tack Gum"
+      },
+      "tier": "low",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "adhesion": 0.18
+        },
+        {
+          "adhesion": 0.32
+        }
+      ]
+    },
+    {
+      "id": "amber_pinepitch",
+      "names": {
+        "zh_CN": "精制松脂胶",
+        "en": "Refined Pine Resin"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "adhesion": 0.55
+        },
+        {
+          "adhesion": 0.72
+        }
+      ]
+    },
+    {
+      "id": "adhesion_juice",
+      "names": {
+        "zh_CN": "魔黏液",
+        "en": "Adhesion Sap"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "adhesion": 0.9
+        },
+        {
+          "adhesion": 1.0
+        }
+      ]
+    },
+    {
+      "id": "turpentine_oil",
+      "names": {
+        "zh_CN": "松节轻油",
+        "en": "Turpentine Oil"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "flammable": 0.22
+        },
+        {
+          "flammable": 0.5
+        },
+        {
+          "flammable": 0.72
+        }
+      ]
+    },
+    {
+      "id": "fuel",
+      "names": {
+        "zh_CN": "跃迁燃料",
+        "en": "Warp Fuel"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "flammable": 0.9
+        },
+        {
+          "flammable": 1.0
+        }
+      ]
+    },
+    {
+      "id": "breezelight_tea",
+      "names": {
+        "zh_CN": "轻质振奋液",
+        "en": "Mild Stimulant Tonic"
+      },
+      "tier": "low",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "agility": 0.18
+        },
+        {
+          "agility": 0.3
+        }
+      ]
+    },
+    {
+      "id": "potion_jump",
+      "names": {
+        "zh_CN": "轻跃药水",
+        "en": "Leap Potion"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "agility": 0.5
+        },
+        {
+          "agility": 0.68
+        }
+      ]
+    },
+    {
+      "id": "quicksilver_stride",
+      "names": {
+        "zh_CN": "高活性轻汞",
+        "en": "Hyper-Kinetic Mercury"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "agility": 0.9
+        },
+        {
+          "agility": 1.0
+        }
+      ]
+    },
+    {
+      "id": "reachweave_sap",
+      "names": {
+        "zh_CN": "稀延展溶胶",
+        "en": "Dilute Span Sol"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "extension": 0.22
+        },
+        {
+          "extension": 0.5
+        },
+        {
+          "extension": 0.72
+        }
+      ]
+    },
+    {
+      "id": "extension_juice",
+      "names": {
+        "zh_CN": "延展液",
+        "en": "Extension Sap"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "extension": 0.9
+        },
+        {
+          "extension": 1.0
+        }
+      ]
+    },
+    {
+      "id": "corebind_essence",
+      "names": {
+        "zh_CN": "凝缩试液",
+        "en": "Condensing Reagent"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "contraction": 0.22
+        },
+        {
+          "contraction": 0.5
+        },
+        {
+          "contraction": 0.72
+        }
+      ]
+    },
+    {
+      "id": "implosion_quicksilver",
+      "names": {
+        "zh_CN": "高压缩重汞",
+        "en": "Implosion Mercury"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "contraction": 0.9
+        },
+        {
+          "contraction": 1.0
+        }
+      ]
+    },
+    {
+      "id": "lodestar_fluid",
+      "names": {
+        "zh_CN": "磁导示踪液",
+        "en": "Magnetic Tracer Fluid"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "homing": 0.22
+        },
+        {
+          "homing": 0.5
+        },
+        {
+          "homing": 0.72
+        }
+      ]
+    },
+    {
+      "id": "astral_seeker_marrow",
+      "names": {
+        "zh_CN": "精密制导原液",
+        "en": "Precision Guidance Fluid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "homing": 0.9
+        },
+        {
+          "homing": 1.0
+        }
+      ]
+    },
+    {
+      "id": "galeburst_draft",
+      "names": {
+        "zh_CN": "加压气雾液",
+        "en": "Pressurized Mist Fluid"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "gust": 0.22
+        },
+        {
+          "gust": 0.5
+        },
+        {
+          "gust": 0.72
+        }
+      ]
+    },
+    {
+      "id": "tempest_eye_elixir",
+      "names": {
+        "zh_CN": "高压湍流液",
+        "en": "High-Pressure Vortex Fluid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "gust": 0.9
+        },
+        {
+          "gust": 1.0
+        }
+      ]
+    },
+    {
+      "id": "starfall_mercury",
+      "names": {
+        "zh_CN": "重质压载汞",
+        "en": "Ballast Mercury"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "gravity": 0.22
+        },
+        {
+          "gravity": 0.5
+        },
+        {
+          "gravity": 0.72
+        }
+      ]
+    },
+    {
+      "id": "abyssal_gravity_marrow",
+      "names": {
+        "zh_CN": "超重沉降原液",
+        "en": "Hyper-Dense Sink Fluid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "gravity": 0.9
+        },
+        {
+          "gravity": 1.0
+        }
+      ]
+    },
+    {
+      "id": "mild_etchwater",
+      "names": {
+        "zh_CN": "弱蚀碱水",
+        "en": "Mild Etch Alkali"
+      },
+      "tier": "low",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "brittle": 0.18
+        },
+        {
+          "brittle": 0.32
+        }
+      ]
+    },
+    {
+      "id": "shellcrack_acid",
+      "names": {
+        "zh_CN": "脆化蚀酸",
+        "en": "Embrittling Acid"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "brittle": 0.55
+        },
+        {
+          "brittle": 0.72
+        }
+      ]
+    },
+    {
+      "id": "bone_ruin_vitriol",
+      "names": {
+        "zh_CN": "强效发烟硫酸",
+        "en": "Fuming Vitriol"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "brittle": 0.9
+        },
+        {
+          "brittle": 1.0
+        }
+      ]
+    },
+    {
+      "id": "tingling_sparkdew",
+      "names": {
+        "zh_CN": "微电试液",
+        "en": "Low-Charge Reagent"
+      },
+      "tier": "low",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "shock": 0.18
+        },
+        {
+          "shock": 0.32
+        }
+      ]
+    },
+    {
+      "id": "arcbolt_sap",
+      "names": {
+        "zh_CN": "高压电解汁",
+        "en": "High-Volt Electrolyte"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "shock": 0.55
+        },
+        {
+          "shock": 0.72
+        }
+      ]
+    },
+    {
+      "id": "fulmination_marrow",
+      "names": {
+        "zh_CN": "高能放电原液",
+        "en": "Arc-Discharge Fluid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "shock": 0.9
+        },
+        {
+          "shock": 1.0
+        }
+      ]
+    },
+    {
+      "id": "duskmist_ink",
+      "names": {
+        "zh_CN": "淡碳烟墨",
+        "en": "Dilute Soot Ink"
+      },
+      "tier": "low",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "blind": 0.18
+        },
+        {
+          "blind": 0.34
+        }
+      ]
+    },
+    {
+      "id": "blind_juice",
+      "names": {
+        "zh_CN": "暗影墨汁",
+        "en": "Shadow Ink"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "blind": 0.55
+        },
+        {
+          "blind": 0.65
+        }
+      ]
+    },
+    {
+      "id": "pitchvoid_marrow",
+      "names": {
+        "zh_CN": "高浓碳黑母液",
+        "en": "Dense Carbon-Black Ink"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "blind": 0.9
+        },
+        {
+          "blind": 1.0
+        }
+      ]
+    },
+    {
+      "id": "limecoat_slurry",
+      "names": {
+        "zh_CN": "石灰覆膜浆",
+        "en": "Limecoat Slurry"
+      },
+      "tier": "low",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "armor": 0.18
+        },
+        {
+          "armor": 0.34
+        }
+      ]
+    },
+    {
+      "id": "armor_juice",
+      "names": {
+        "zh_CN": "石甲药液",
+        "en": "Stoneplate Draft"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "armor": 0.55
+        },
+        {
+          "armor": 0.65
+        }
+      ]
+    },
+    {
+      "id": "bastion_ironmarrow",
+      "names": {
+        "zh_CN": "高强硬化原浆",
+        "en": "Reinforced Hardener Slurry"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "armor": 0.9
+        },
+        {
+          "armor": 1.0
+        }
+      ]
+    },
+    {
+      "id": "bubble_water",
+      "names": {
+        "zh_CN": "泡泡水",
+        "en": "Bubble Water"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "wet": 0.5,
+          "damage_strength": 0.35,
+          "adhesion": 0.2
+        },
+        {
+          "wet": 0.65,
+          "damage_strength": 0.25,
+          "adhesion": 0.3
+        },
+        {
+          "wet": 0.32,
+          "damage_strength": 0.22,
+          "adhesion": 0.14
+        },
+        {
+          "wet": 0.45,
+          "damage_strength": 0.3,
+          "adhesion": 0.18,
+          "heal_fraction": 0.12
+        },
+        {
+          "wet": 0.45,
+          "damage_strength": 0.3,
+          "adhesion": 0.18,
+          "blind": 0.3
+        },
+        {
+          "wet": 0.45,
+          "damage_strength": 0.3,
+          "adhesion": 0.18,
+          "armor": 0.35
+        },
+        {
+          "wet": 0.45,
+          "damage_strength": 0.3,
+          "adhesion": 0.18,
+          "extension": 0.35
+        },
+        {
+          "wet": 0.72,
+          "damage_strength": 0.18,
+          "adhesion": 0.12
+        }
+      ]
+    },
+    {
+      "id": "magic_glycerin",
+      "names": {
+        "zh_CN": "魔能甘油",
+        "en": "Magic Glycerin"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 1.0,
+          "burning": 1.0
+        },
+        {
+          "damage_strength": 0.75,
+          "burning": 0.75
+        },
+        {
+          "damage_strength": 0.45,
+          "burning": 0.45
+        },
+        {
+          "damage_strength": 0.28,
+          "burning": 0.28
+        },
+        {
+          "damage_strength": 1.25,
+          "burning": 0.95
+        }
+      ]
+    },
+    {
+      "id": "frost_juice",
+      "names": {
+        "zh_CN": "夜霜汁",
+        "en": "Nightfrost Sap"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.2,
+          "frost": 0.5
+        },
+        {
+          "damage_strength": 0.25,
+          "frost": 0.38
+        }
+      ]
+    },
+    {
+      "id": "armor_elixir",
+      "names": {
+        "zh_CN": "坚甲药剂",
+        "en": "Aegis Elixir"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "armor": 1.0,
+          "heal_fraction": 0.15
+        },
+        {
+          "armor": 0.8,
+          "heal_fraction": 0.3
+        },
+        {
+          "armor": 0.65,
+          "heal_fraction": 0.12
+        },
+        {
+          "armor": 1.0,
+          "heal_fraction": 0.45
+        },
+        {
+          "armor": 0.85,
+          "heal_fraction": 0.85
+        }
+      ]
+    },
+    {
+      "id": "crystal_thorn_liquid",
+      "names": {
+        "zh_CN": "晶刺液",
+        "en": "Crystal Thorn Fluid"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.65,
+          "extension": 0.35
+        },
+        {
+          "damage_strength": 0.5,
+          "extension": 0.6
+        },
+        {
+          "damage_strength": 0.35,
+          "extension": 0.22
+        },
+        {
+          "damage_strength": 1.35,
+          "extension": 0.85
+        },
+        {
+          "damage_strength": 0.85,
+          "extension": 0.85
+        }
+      ]
+    },
+    {
+      "id": "frost_shard_mixture",
+      "names": {
+        "zh_CN": "霜刺合剂",
+        "en": "Frost Shard Mixture"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.55,
+          "frost": 0.75
+        },
+        {
+          "damage_strength": 0.85,
+          "frost": 0.9
+        },
+        {
+          "damage_strength": 1.15,
+          "frost": 0.95
+        }
+      ]
+    },
+    {
+      "id": "flame_oil",
+      "names": {
+        "zh_CN": "烈焰油",
+        "en": "Flame Oil"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.35,
+          "burning": 0.85,
+          "flammable": 0.6
+        },
+        {
+          "damage_strength": 0.5,
+          "burning": 0.7,
+          "flammable": 0.75
+        },
+        {
+          "damage_strength": 0.2,
+          "burning": 0.5,
+          "flammable": 0.35
+        },
+        {
+          "damage_strength": 0.65,
+          "burning": 0.95,
+          "flammable": 0.85
+        },
+        {
+          "damage_strength": 1.15,
+          "burning": 1.0,
+          "flammable": 0.95
+        },
+        {
+          "damage_strength": 0.3,
+          "burning": 0.65,
+          "flammable": 0.45,
+          "agility": 0.35
+        }
+      ]
+    },
+    {
+      "id": "shadow_corrosion_liquid",
+      "names": {
+        "zh_CN": "暗影蚀液",
+        "en": "Shadow Corrosion Fluid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.65,
+          "blind": 0.8
+        },
+        {
+          "damage_strength": 0.45,
+          "blind": 0.55
+        },
+        {
+          "damage_strength": 0.28,
+          "blind": 0.35
+        },
+        {
+          "damage_strength": 0.9,
+          "blind": 0.95
+        },
+        {
+          "damage_strength": 0.4,
+          "blind": 0.45,
+          "extension": 0.45
+        },
+        {
+          "damage_strength": 0.4,
+          "blind": 0.45,
+          "flammable": 0.45
+        },
+        {
+          "blind": 0.78,
+          "damage_strength": 0.75,
+          "contraction": 0.68
+        },
+        {
+          "blind": 0.78,
+          "damage_strength": 0.75,
+          "wet": 0.68
+        },
+        {
+          "blind": 0.78,
+          "damage_strength": 0.75,
+          "shock": 0.68
+        }
+      ]
+    },
+    {
+      "id": "nitroburst_oil",
+      "names": {
+        "zh_CN": "爆裂硝油",
+        "en": "Nitroburst Oil"
+      },
+      "tier": "ultra",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 1.75,
+          "burning": 1.0
+        },
+        {
+          "damage_strength": 1.45,
+          "burning": 0.9
+        },
+        {
+          "damage_strength": 2.1,
+          "burning": 0.95
+        },
+        {
+          "damage_strength": 2.05,
+          "burning": 0.85
+        },
+        {
+          "damage_strength": 1.95,
+          "burning": 0.6,
+          "extension": 0.55
+        },
+        {
+          "damage_strength": 1.95,
+          "burning": 0.6,
+          "agility": 0.55
+        },
+        {
+          "damage_strength": 1.95,
+          "burning": 0.6,
+          "homing": 0.55
+        },
+        {
+          "damage_strength": 1.95,
+          "burning": 0.6,
+          "brittle": 0.55
+        }
+      ]
+    },
+    {
+      "id": "glacier_lance_marrow",
+      "names": {
+        "zh_CN": "超冷蚀晶原液",
+        "en": "Cryo-Lysis Concentrate"
+      },
+      "tier": "ultra",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 1.65,
+          "frost": 0.95
+        },
+        {
+          "damage_strength": 1.35,
+          "frost": 0.85
+        },
+        {
+          "damage_strength": 2.1,
+          "frost": 0.95
+        }
+      ]
+    },
+    {
+      "id": "bloodthorn_tonic",
+      "names": {
+        "zh_CN": "双效刺激液",
+        "en": "Biphasic Bio-Reagent"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.55,
+          "heal_fraction": 0.45
+        },
+        {
+          "damage_strength": 0.35,
+          "heal_fraction": 0.25
+        },
+        {
+          "damage_strength": 1.1,
+          "heal_fraction": 0.9
+        }
+      ]
+    },
+    {
+      "id": "razor_tidewater",
+      "names": {
+        "zh_CN": "微晶磨蚀水",
+        "en": "Abrasive Grit Water"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.55,
+          "wet": 0.65
+        },
+        {
+          "damage_strength": 0.3,
+          "wet": 0.8
+        },
+        {
+          "damage_strength": 1.15,
+          "wet": 0.75
+        },
+        {
+          "damage_strength": 1.75,
+          "wet": 0.9
+        },
+        {
+          "damage_strength": 0.8,
+          "wet": 0.8
+        },
+        {
+          "damage_strength": 0.75,
+          "wet": 0.8,
+          "adhesion": 0.55
+        },
+        {
+          "damage_strength": 0.75,
+          "wet": 0.8,
+          "blind": 0.55
+        },
+        {
+          "damage_strength": 0.75,
+          "wet": 0.8,
+          "homing": 0.55
+        },
+        {
+          "damage_strength": 0.22,
+          "wet": 0.5
+        },
+        {
+          "damage_strength": 0.82,
+          "wet": 0.78,
+          "gravity": 0.65
+        },
+        {
+          "damage_strength": 0.82,
+          "wet": 0.78,
+          "frost": 0.65
+        },
+        {
+          "damage_strength": 0.82,
+          "wet": 0.78,
+          "extension": 0.65
+        }
+      ]
+    },
+    {
+      "id": "barbed_resin",
+      "names": {
+        "zh_CN": "蚀晶黏合浆",
+        "en": "Abrasive Adhesive Paste"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.55,
+          "adhesion": 0.65
+        },
+        {
+          "damage_strength": 0.3,
+          "adhesion": 0.8
+        },
+        {
+          "damage_strength": 1.15,
+          "adhesion": 0.8
+        },
+        {
+          "damage_strength": 1.75,
+          "adhesion": 0.9
+        },
+        {
+          "adhesion": 0.82,
+          "damage_strength": 0.85,
+          "burning": 0.68
+        },
+        {
+          "adhesion": 0.82,
+          "damage_strength": 0.85,
+          "flammable": 0.68
+        },
+        {
+          "adhesion": 0.82,
+          "damage_strength": 0.85,
+          "wet": 0.68
+        }
+      ]
+    },
+    {
+      "id": "volatile_blasting_oil",
+      "names": {
+        "zh_CN": "爆燃硝晶油",
+        "en": "Volatile Blasting Oil"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.6,
+          "flammable": 0.75
+        },
+        {
+          "damage_strength": 0.35,
+          "flammable": 0.85
+        },
+        {
+          "damage_strength": 1.3,
+          "flammable": 0.95
+        },
+        {
+          "damage_strength": 1.75,
+          "flammable": 0.9
+        },
+        {
+          "flammable": 0.78,
+          "wet": 0.65,
+          "adhesion": 0.55
+        },
+        {
+          "flammable": 0.78,
+          "wet": 0.65,
+          "damage_strength": 0.55
+        },
+        {
+          "flammable": 0.78,
+          "shock": 0.65,
+          "armor": 0.6
+        },
+        {
+          "flammable": 0.78,
+          "homing": 0.65,
+          "damage_strength": 0.55
+        },
+        {
+          "flammable": 0.8,
+          "adhesion": 0.72,
+          "extension": 0.68
+        },
+        {
+          "flammable": 0.8,
+          "adhesion": 0.72,
+          "homing": 0.68
+        },
+        {
+          "flammable": 0.8,
+          "adhesion": 0.72,
+          "gravity": 0.68
+        },
+        {
+          "flammable": 0.8,
+          "extension": 0.7,
+          "homing": 0.68
+        }
+      ]
+    },
+    {
+      "id": "phantom_blade_dew",
+      "names": {
+        "zh_CN": "速效蚀切液",
+        "en": "Rapid-Etch Fluid"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.6,
+          "agility": 0.6
+        },
+        {
+          "damage_strength": 0.35,
+          "agility": 0.45
+        },
+        {
+          "damage_strength": 1.25,
+          "agility": 0.85
+        },
+        {
+          "damage_strength": 1.75,
+          "agility": 0.9
+        }
+      ]
+    },
+    {
+      "id": "piercing_needle_mercury",
+      "names": {
+        "zh_CN": "聚束穿蚀汞",
+        "en": "Focused-Etch Mercury"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.6,
+          "contraction": 0.65
+        },
+        {
+          "damage_strength": 0.3,
+          "contraction": 0.55
+        },
+        {
+          "damage_strength": 1.3,
+          "contraction": 0.9
+        },
+        {
+          "damage_strength": 1.75,
+          "contraction": 0.9
+        }
+      ]
+    },
+    {
+      "id": "seeker_boltfluid",
+      "names": {
+        "zh_CN": "制导蚀液",
+        "en": "Guided Corrosive Fluid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.65,
+          "homing": 0.65
+        },
+        {
+          "damage_strength": 0.35,
+          "homing": 0.55
+        },
+        {
+          "damage_strength": 1.35,
+          "homing": 0.9
+        },
+        {
+          "damage_strength": 1.75,
+          "homing": 0.9
+        }
+      ]
+    },
+    {
+      "id": "windshear_slurry",
+      "names": {
+        "zh_CN": "气动磨蚀浆",
+        "en": "Pneumatic Abrasive Slurry"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.6,
+          "gust": 0.65
+        },
+        {
+          "damage_strength": 0.35,
+          "gust": 0.55
+        },
+        {
+          "damage_strength": 1.3,
+          "gust": 0.9
+        },
+        {
+          "damage_strength": 1.75,
+          "gust": 0.9
+        }
+      ]
+    },
+    {
+      "id": "crushing_anvil_fluid",
+      "names": {
+        "zh_CN": "重压破碎浆",
+        "en": "High-Load Crusher Slurry"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.65,
+          "gravity": 0.65
+        },
+        {
+          "damage_strength": 0.35,
+          "gravity": 0.55
+        },
+        {
+          "damage_strength": 1.35,
+          "gravity": 0.9
+        },
+        {
+          "damage_strength": 1.75,
+          "gravity": 0.9
+        }
+      ]
+    },
+    {
+      "id": "bone_etch_acid",
+      "names": {
+        "zh_CN": "强蚀脱钙酸",
+        "en": "Decalcifying Etch Acid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.65,
+          "brittle": 0.65
+        },
+        {
+          "damage_strength": 0.35,
+          "brittle": 0.55
+        },
+        {
+          "damage_strength": 1.35,
+          "brittle": 0.95
+        },
+        {
+          "damage_strength": 1.75,
+          "brittle": 0.9
+        }
+      ]
+    },
+    {
+      "id": "thunder_lance_elixir",
+      "names": {
+        "zh_CN": "电蚀穿击液",
+        "en": "Electro-Etch Fluid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.65,
+          "shock": 0.65
+        },
+        {
+          "damage_strength": 0.35,
+          "shock": 0.55
+        },
+        {
+          "damage_strength": 1.4,
+          "shock": 0.95
+        },
+        {
+          "damage_strength": 1.75,
+          "shock": 0.9
+        }
+      ]
+    },
+    {
+      "id": "thornguard_slurry",
+      "names": {
+        "zh_CN": "硬晶覆甲浆",
+        "en": "Grit-Armor Slurry"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.55,
+          "armor": 0.65
+        },
+        {
+          "damage_strength": 0.3,
+          "armor": 0.55
+        },
+        {
+          "damage_strength": 1.2,
+          "armor": 0.9
+        },
+        {
+          "damage_strength": 1.75,
+          "armor": 0.9
+        }
+      ]
+    },
+    {
+      "id": "abyss_eclipse_venom",
+      "names": {
+        "zh_CN": "高浓暗蚀母液",
+        "en": "Concentrated Dark-Etch Fluid"
+      },
+      "tier": "ultra",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 1.55,
+          "blind": 0.95
+        },
+        {
+          "damage_strength": 1.25,
+          "blind": 0.85
+        },
+        {
+          "damage_strength": 2.1,
+          "blind": 0.95
+        },
+        {
+          "damage_strength": 2.05,
+          "blind": 0.9
+        },
+        {
+          "damage_strength": 1.85,
+          "blind": 0.75,
+          "flammable": 0.7
+        },
+        {
+          "damage_strength": 1.85,
+          "blind": 0.75,
+          "gust": 0.65,
+          "shock": 0.65
+        }
+      ]
+    },
+    {
+      "id": "hearthwarm_broth",
+      "names": {
+        "zh_CN": "温热敷疗液",
+        "en": "Thermal Poultice Broth"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "heal_fraction": 0.45,
+          "burning": 0.5
+        },
+        {
+          "heal_fraction": 0.25,
+          "burning": 0.35
+        },
+        {
+          "heal_fraction": 1.0,
+          "burning": 0.8
+        },
+        {
+          "heal_fraction": 1.75,
+          "burning": 0.9
+        }
+      ]
+    },
+    {
+      "id": "snowlotus_balm",
+      "names": {
+        "zh_CN": "冷敷镇静膏",
+        "en": "Cryo-Soothing Balm"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "heal_fraction": 0.45,
+          "frost": 0.55
+        },
+        {
+          "heal_fraction": 0.25,
+          "frost": 0.35
+        },
+        {
+          "heal_fraction": 1.0,
+          "frost": 0.85
+        },
+        {
+          "heal_fraction": 1.75,
+          "frost": 0.9
+        }
+      ]
+    },
+    {
+      "id": "lifespring_water",
+      "names": {
+        "zh_CN": "等渗生理液",
+        "en": "Isotonic Saline"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "heal_fraction": 0.35,
+          "wet": 0.65
+        },
+        {
+          "heal_fraction": 0.18,
+          "wet": 0.8
+        },
+        {
+          "heal_fraction": 0.95,
+          "wet": 0.75
+        },
+        {
+          "heal_fraction": 1.75,
+          "wet": 0.9
+        }
+      ]
+    },
+    {
+      "id": "woundseal_salve",
+      "names": {
+        "zh_CN": "医用封创胶",
+        "en": "Wound-Seal Gel"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "heal_fraction": 0.4,
+          "adhesion": 0.6
+        },
+        {
+          "heal_fraction": 0.2,
+          "adhesion": 0.75
+        },
+        {
+          "heal_fraction": 0.95,
+          "adhesion": 0.85
+        },
+        {
+          "heal_fraction": 1.75,
+          "adhesion": 0.9
+        }
+      ]
+    },
+    {
+      "id": "phoenix_oil_balm",
+      "names": {
+        "zh_CN": "挥发再生油",
+        "en": "Volatile Regen Oil"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "heal_fraction": 0.45,
+          "flammable": 0.6
+        },
+        {
+          "heal_fraction": 0.25,
+          "flammable": 0.8
+        },
+        {
+          "heal_fraction": 1.0,
+          "flammable": 0.85
+        },
+        {
+          "heal_fraction": 1.75,
+          "flammable": 0.9
+        }
+      ]
+    },
+    {
+      "id": "swallow_wind_nectar",
+      "names": {
+        "zh_CN": "速效代谢液",
+        "en": "Metabolic Boost Tonic"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "heal_fraction": 0.4,
+          "agility": 0.55
+        },
+        {
+          "heal_fraction": 0.2,
+          "agility": 0.4
+        },
+        {
+          "heal_fraction": 1.0,
+          "agility": 0.85
+        },
+        {
+          "heal_fraction": 1.75,
+          "agility": 0.9
+        }
+      ]
+    },
+    {
+      "id": "evergreen_tendril_sap",
+      "names": {
+        "zh_CN": "广谱修护溶胶",
+        "en": "Broad-Spectrum Repair Sol"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "heal_fraction": 0.45,
+          "extension": 0.6
+        },
+        {
+          "heal_fraction": 0.25,
+          "extension": 0.45
+        },
+        {
+          "heal_fraction": 1.0,
+          "extension": 0.85
+        },
+        {
+          "heal_fraction": 1.75,
+          "extension": 0.9
+        },
+        {
+          "heal_fraction": 0.15,
+          "extension": 0.55
+        },
+        {
+          "heal_fraction": 0.25,
+          "extension": 0.75
+        }
+      ]
+    },
+    {
+      "id": "condensed_marrow_drop",
+      "names": {
+        "zh_CN": "浓缩活性滴液",
+        "en": "Condensed Bio-Extract"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "heal_fraction": 0.45,
+          "contraction": 0.6
+        },
+        {
+          "heal_fraction": 0.25,
+          "contraction": 0.45
+        },
+        {
+          "heal_fraction": 1.05,
+          "contraction": 0.85
+        },
+        {
+          "heal_fraction": 1.75,
+          "contraction": 0.9
+        },
+        {
+          "heal_fraction": 1.4,
+          "contraction": 0.9,
+          "wet": 0.7
+        },
+        {
+          "heal_fraction": 1.4,
+          "contraction": 0.9,
+          "adhesion": 0.7
+        },
+        {
+          "heal_fraction": 1.4,
+          "contraction": 0.9,
+          "brittle": 0.7
+        },
+        {
+          "heal_fraction": 1.4,
+          "contraction": 0.9,
+          "burning": 0.7
+        }
+      ]
+    },
+    {
+      "id": "mercy_beacon_dew",
+      "names": {
+        "zh_CN": "靶向修护液",
+        "en": "Targeted Repair Serum"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "heal_fraction": 0.45,
+          "homing": 0.6
+        },
+        {
+          "heal_fraction": 0.25,
+          "homing": 0.45
+        },
+        {
+          "heal_fraction": 1.0,
+          "homing": 0.85
+        },
+        {
+          "heal_fraction": 1.75,
+          "homing": 0.9
+        },
+        {
+          "heal_fraction": 1.15,
+          "homing": 0.85,
+          "gravity": 0.68
+        },
+        {
+          "heal_fraction": 1.15,
+          "homing": 0.85,
+          "brittle": 0.65
+        },
+        {
+          "heal_fraction": 1.15,
+          "homing": 0.85,
+          "extension": 0.65
+        },
+        {
+          "heal_fraction": 1.15,
+          "homing": 0.85,
+          "burning": 0.65
+        },
+        {
+          "heal_fraction": 1.15,
+          "homing": 0.85,
+          "blind": 0.65
+        }
+      ]
+    },
+    {
+      "id": "springbreeze_tonic",
+      "names": {
+        "zh_CN": "雾化舒缓剂",
+        "en": "Aerosol Soothing Mist"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "heal_fraction": 0.45,
+          "gust": 0.6
+        },
+        {
+          "heal_fraction": 0.25,
+          "gust": 0.45
+        },
+        {
+          "heal_fraction": 1.0,
+          "gust": 0.85
+        },
+        {
+          "heal_fraction": 1.75,
+          "gust": 0.9
+        }
+      ]
+    },
+    {
+      "id": "earthroot_poultice",
+      "names": {
+        "zh_CN": "重质敷料膏",
+        "en": "Heavy Poultice Paste"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "heal_fraction": 0.45,
+          "gravity": 0.6
+        },
+        {
+          "heal_fraction": 0.25,
+          "gravity": 0.45
+        },
+        {
+          "heal_fraction": 1.0,
+          "gravity": 0.85
+        },
+        {
+          "heal_fraction": 1.75,
+          "gravity": 0.9
+        }
+      ]
+    },
+    {
+      "id": "shedding_molt_elixir",
+      "names": {
+        "zh_CN": "脱壳焕新液",
+        "en": "Exfoliant Regen Fluid"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "heal_fraction": 0.45,
+          "brittle": 0.6
+        },
+        {
+          "heal_fraction": 0.25,
+          "brittle": 0.45
+        },
+        {
+          "heal_fraction": 1.0,
+          "brittle": 0.85
+        },
+        {
+          "heal_fraction": 1.75,
+          "brittle": 0.9
+        }
+      ]
+    },
+    {
+      "id": "reviving_pulse_serum",
+      "names": {
+        "zh_CN": "电刺激复苏液",
+        "en": "Electro-Pulse Revival Serum"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "heal_fraction": 0.45,
+          "shock": 0.6
+        },
+        {
+          "heal_fraction": 0.25,
+          "shock": 0.45
+        },
+        {
+          "heal_fraction": 1.0,
+          "shock": 0.85
+        },
+        {
+          "heal_fraction": 1.75,
+          "shock": 0.9
+        }
+      ]
+    },
+    {
+      "id": "nightshade_sleep_balm",
+      "names": {
+        "zh_CN": "遮光镇静膏",
+        "en": "Opaque Sedative Balm"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "heal_fraction": 0.45,
+          "blind": 0.6
+        },
+        {
+          "heal_fraction": 0.25,
+          "blind": 0.45
+        },
+        {
+          "heal_fraction": 1.0,
+          "blind": 0.85
+        },
+        {
+          "heal_fraction": 1.75,
+          "blind": 0.9
+        }
+      ]
+    },
+    {
+      "id": "quench_mist",
+      "names": {
+        "zh_CN": "淬火白雾",
+        "en": "Quench Vapor"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "burning": 0.5,
+          "frost": 0.5
+        },
+        {
+          "burning": 0.3,
+          "frost": 0.3
+        }
+      ]
+    },
+    {
+      "id": "thermal_riftwater",
+      "names": {
+        "zh_CN": "温差凝露",
+        "en": "Thermal-Shock Condensate"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "burning": 0.85,
+          "frost": 0.85
+        },
+        {
+          "burning": 0.9,
+          "frost": 0.6
+        },
+        {
+          "burning": 0.6,
+          "frost": 0.9
+        }
+      ]
+    },
+    {
+      "id": "scalding_geyser_broth",
+      "names": {
+        "zh_CN": "过热蒸汽水",
+        "en": "Superheated Steam Water"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "burning": 0.55,
+          "wet": 0.65
+        },
+        {
+          "burning": 0.35,
+          "wet": 0.8
+        },
+        {
+          "burning": 0.85,
+          "wet": 0.85
+        },
+        {
+          "wet": 0.85,
+          "burning": 0.75,
+          "gust": 0.68
+        },
+        {
+          "wet": 0.85,
+          "burning": 0.75,
+          "blind": 0.65
+        },
+        {
+          "wet": 0.85,
+          "burning": 0.75,
+          "extension": 0.65
+        },
+        {
+          "wet": 0.85,
+          "burning": 0.75,
+          "brittle": 0.65
+        },
+        {
+          "wet": 0.85,
+          "burning": 0.75,
+          "armor": 0.65
+        }
+      ]
+    },
+    {
+      "id": "napalm_pitch",
+      "names": {
+        "zh_CN": "黏燃沥青",
+        "en": "Napalm Pitch"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "burning": 0.65,
+          "adhesion": 0.7
+        },
+        {
+          "burning": 0.4,
+          "adhesion": 0.55
+        },
+        {
+          "burning": 0.9,
+          "adhesion": 0.9
+        }
+      ]
+    },
+    {
+      "id": "solar_flare_marrow",
+      "names": {
+        "zh_CN": "高热助燃油",
+        "en": "Pyro-Catalyst Fuel"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "burning": 0.85,
+          "flammable": 0.85
+        },
+        {
+          "burning": 0.5,
+          "flammable": 0.65
+        },
+        {
+          "burning": 1.0,
+          "flammable": 1.0
+        }
+      ]
+    },
+    {
+      "id": "cinder_sprint_tonic",
+      "names": {
+        "zh_CN": "热激助燃液",
+        "en": "Thermal-Drive Tonic"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "burning": 0.55,
+          "agility": 0.55
+        },
+        {
+          "burning": 0.35,
+          "agility": 0.4
+        },
+        {
+          "burning": 0.85,
+          "agility": 0.85
+        }
+      ]
+    },
+    {
+      "id": "wildfire_tongue_sap",
+      "names": {
+        "zh_CN": "漫燃延展油",
+        "en": "Spreading Igniter Oil"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "burning": 0.6,
+          "extension": 0.65
+        },
+        {
+          "burning": 0.35,
+          "extension": 0.5
+        },
+        {
+          "burning": 0.88,
+          "extension": 0.88
+        }
+      ]
+    },
+    {
+      "id": "whitehot_core_slurry",
+      "names": {
+        "zh_CN": "白炽浓缩浆",
+        "en": "Incandescent Core Slurry"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "burning": 0.65,
+          "contraction": 0.65
+        },
+        {
+          "burning": 0.35,
+          "contraction": 0.5
+        },
+        {
+          "burning": 0.9,
+          "contraction": 0.9
+        }
+      ]
+    },
+    {
+      "id": "will_o_wisp_oil",
+      "names": {
+        "zh_CN": "示踪磷火油",
+        "en": "Phosphor Tracer Oil"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "burning": 0.6,
+          "homing": 0.6
+        },
+        {
+          "burning": 0.35,
+          "homing": 0.45
+        },
+        {
+          "burning": 0.88,
+          "homing": 0.88
+        },
+        {
+          "homing": 0.8,
+          "burning": 0.8,
+          "frost": 0.65
+        },
+        {
+          "homing": 0.8,
+          "burning": 0.8,
+          "gravity": 0.65
+        },
+        {
+          "homing": 0.8,
+          "burning": 0.8,
+          "extension": 0.65
+        },
+        {
+          "homing": 0.8,
+          "burning": 0.8,
+          "adhesion": 0.65
+        },
+        {
+          "homing": 0.8,
+          "burning": 0.8,
+          "gust": 0.65
+        }
+      ]
+    },
+    {
+      "id": "firestorm_draft",
+      "names": {
+        "zh_CN": "助燃热风剂",
+        "en": "Thermal-Draft Aerosol"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "burning": 0.65,
+          "gust": 0.65
+        },
+        {
+          "burning": 0.35,
+          "gust": 0.5
+        },
+        {
+          "burning": 0.9,
+          "gust": 0.9
+        }
+      ]
+    },
+    {
+      "id": "meteor_slag_mercury",
+      "names": {
+        "zh_CN": "熔渣重汞",
+        "en": "Molten Slag Mercury"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "burning": 0.65,
+          "gravity": 0.65
+        },
+        {
+          "burning": 0.35,
+          "gravity": 0.5
+        },
+        {
+          "burning": 0.9,
+          "gravity": 0.9
+        }
+      ]
+    },
+    {
+      "id": "char_crack_vitriol",
+      "names": {
+        "zh_CN": "热解脆裂酸",
+        "en": "Pyrolysis Crack Acid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "burning": 0.65,
+          "brittle": 0.65
+        },
+        {
+          "burning": 0.35,
+          "brittle": 0.5
+        },
+        {
+          "burning": 0.9,
+          "brittle": 0.9
+        }
+      ]
+    },
+    {
+      "id": "plasma_arc_oil",
+      "names": {
+        "zh_CN": "电弧热解油",
+        "en": "Arc-Pyrolysis Oil"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "burning": 0.65,
+          "shock": 0.65
+        },
+        {
+          "burning": 0.35,
+          "shock": 0.5
+        },
+        {
+          "burning": 0.9,
+          "shock": 0.9
+        }
+      ]
+    },
+    {
+      "id": "soot_ash_ink",
+      "names": {
+        "zh_CN": "焦灰碳烟墨",
+        "en": "Char-Ash Soot Ink"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "burning": 0.55,
+          "blind": 0.65
+        },
+        {
+          "burning": 0.35,
+          "blind": 0.45
+        },
+        {
+          "burning": 0.88,
+          "blind": 0.88
+        }
+      ]
+    },
+    {
+      "id": "forge_temper_oil",
+      "names": {
+        "zh_CN": "锻炉淬火油",
+        "en": "Forge-Quench Oil"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "burning": 0.55,
+          "armor": 0.65
+        },
+        {
+          "burning": 0.35,
+          "armor": 0.45
+        },
+        {
+          "burning": 0.88,
+          "armor": 0.88
+        }
+      ]
+    },
+    {
+      "id": "slushmelt_brine",
+      "names": {
+        "zh_CN": "冰盐融水",
+        "en": "Slushmelt Brine"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "frost": 0.55,
+          "wet": 0.65
+        },
+        {
+          "frost": 0.3,
+          "wet": 0.8
+        },
+        {
+          "frost": 0.88,
+          "wet": 0.88
+        }
+      ]
+    },
+    {
+      "id": "hoarfrost_glue",
+      "names": {
+        "zh_CN": "低温凝固胶",
+        "en": "Cryo-Set Adhesive"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "frost": 0.6,
+          "adhesion": 0.65
+        },
+        {
+          "frost": 0.35,
+          "adhesion": 0.5
+        },
+        {
+          "frost": 0.88,
+          "adhesion": 0.88
+        }
+      ]
+    },
+    {
+      "id": "frostfire_kerosene",
+      "names": {
+        "zh_CN": "冷点煤油",
+        "en": "Subzero Kerosene"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "frost": 0.55,
+          "flammable": 0.65
+        },
+        {
+          "frost": 0.35,
+          "flammable": 0.5
+        },
+        {
+          "frost": 0.88,
+          "flammable": 0.88
+        }
+      ]
+    },
+    {
+      "id": "iceskate_glaze",
+      "names": {
+        "zh_CN": "低阻冰滑液",
+        "en": "Low-Friction Ice Glaze"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "frost": 0.55,
+          "agility": 0.55
+        },
+        {
+          "frost": 0.35,
+          "agility": 0.4
+        },
+        {
+          "frost": 0.88,
+          "agility": 0.88
+        }
+      ]
+    },
+    {
+      "id": "rime_veil_sap",
+      "names": {
+        "zh_CN": "广域冷媒溶胶",
+        "en": "Wide-Field Cryo Sol"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "frost": 0.6,
+          "extension": 0.65
+        },
+        {
+          "frost": 0.35,
+          "extension": 0.5
+        },
+        {
+          "frost": 0.88,
+          "extension": 0.88
+        }
+      ]
+    },
+    {
+      "id": "permafrost_crystal_drop",
+      "names": {
+        "zh_CN": "过冷结晶液",
+        "en": "Supercooled Crystal Fluid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "frost": 0.65,
+          "contraction": 0.65
+        },
+        {
+          "frost": 0.35,
+          "contraction": 0.5
+        },
+        {
+          "frost": 0.9,
+          "contraction": 0.9
+        }
+      ]
+    },
+    {
+      "id": "winter_hound_dew",
+      "names": {
+        "zh_CN": "低温示踪液",
+        "en": "Cryo-Tracer Fluid"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "frost": 0.6,
+          "homing": 0.6
+        },
+        {
+          "frost": 0.35,
+          "homing": 0.45
+        },
+        {
+          "frost": 0.88,
+          "homing": 0.88
+        }
+      ]
+    },
+    {
+      "id": "blizzard_draft",
+      "names": {
+        "zh_CN": "高压冰雾剂",
+        "en": "High-Pressure Frost Aerosol"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "frost": 0.65,
+          "gust": 0.65
+        },
+        {
+          "frost": 0.35,
+          "gust": 0.5
+        },
+        {
+          "frost": 0.9,
+          "gust": 0.9
+        }
+      ]
+    },
+    {
+      "id": "glacier_sink_mercury",
+      "names": {
+        "zh_CN": "冷沉重汞",
+        "en": "Cryo-Sink Mercury"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "frost": 0.65,
+          "gravity": 0.65
+        },
+        {
+          "frost": 0.35,
+          "gravity": 0.5
+        },
+        {
+          "frost": 0.9,
+          "gravity": 0.9
+        }
+      ]
+    },
+    {
+      "id": "shatterfrost_brine",
+      "names": {
+        "zh_CN": "冷脆盐卤",
+        "en": "Cryo-Brittle Brine"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "frost": 0.65,
+          "brittle": 0.65
+        },
+        {
+          "frost": 0.35,
+          "brittle": 0.5
+        },
+        {
+          "frost": 0.9,
+          "brittle": 0.9
+        }
+      ]
+    },
+    {
+      "id": "cryo_static_serum",
+      "names": {
+        "zh_CN": "超导冷电液",
+        "en": "Cryo-Static Electrolyte"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "frost": 0.65,
+          "shock": 0.65
+        },
+        {
+          "frost": 0.35,
+          "shock": 0.5
+        },
+        {
+          "frost": 0.9,
+          "shock": 0.9
+        }
+      ]
+    },
+    {
+      "id": "whiteout_ink",
+      "names": {
+        "zh_CN": "白雾遮蔽液",
+        "en": "Whiteout Obscurant"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "frost": 0.6,
+          "blind": 0.65
+        },
+        {
+          "frost": 0.35,
+          "blind": 0.45
+        },
+        {
+          "frost": 0.88,
+          "blind": 0.88
+        }
+      ]
+    },
+    {
+      "id": "iceplate_glaze",
+      "names": {
+        "zh_CN": "冻壳覆膜釉",
+        "en": "Iceplate Glaze"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "frost": 0.6,
+          "armor": 0.65
+        },
+        {
+          "frost": 0.35,
+          "armor": 0.45
+        },
+        {
+          "frost": 0.88,
+          "armor": 0.88
+        }
+      ]
+    },
+    {
+      "id": "river_mucilage",
+      "names": {
+        "zh_CN": "水合黏胶液",
+        "en": "Hydro-Mucilage"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "wet": 0.6,
+          "adhesion": 0.6
+        },
+        {
+          "wet": 0.35,
+          "adhesion": 0.45
+        },
+        {
+          "wet": 0.88,
+          "adhesion": 0.88
+        }
+      ]
+    },
+    {
+      "id": "oil_slick_emulsion",
+      "names": {
+        "zh_CN": "油水乳浊液",
+        "en": "Oil-Slick Emulsion"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "wet": 0.6,
+          "flammable": 0.65
+        },
+        {
+          "wet": 0.35,
+          "flammable": 0.45
+        },
+        {
+          "wet": 0.88,
+          "flammable": 0.88
+        }
+      ]
+    },
+    {
+      "id": "waterstrider_dew",
+      "names": {
+        "zh_CN": "低张力滑水液",
+        "en": "Surfactant Glide Water"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "wet": 0.6,
+          "agility": 0.55
+        },
+        {
+          "wet": 0.35,
+          "agility": 0.4
+        },
+        {
+          "wet": 0.88,
+          "agility": 0.88
+        },
+        {
+          "wet": 0.78,
+          "agility": 0.7,
+          "blind": 0.68
+        },
+        {
+          "wet": 0.78,
+          "agility": 0.7,
+          "burning": 0.68
+        },
+        {
+          "wet": 0.78,
+          "agility": 0.7,
+          "flammable": 0.68
+        },
+        {
+          "wet": 0.78,
+          "agility": 0.7,
+          "gravity": 0.68
+        }
+      ]
+    },
+    {
+      "id": "tidal_spread_water",
+      "names": {
+        "zh_CN": "漫渗稀释液",
+        "en": "Diffusive Rinse Fluid"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "wet": 0.6,
+          "extension": 0.65
+        },
+        {
+          "wet": 0.35,
+          "extension": 0.45
+        },
+        {
+          "wet": 0.88,
+          "extension": 0.88
+        },
+        {
+          "extension": 0.8,
+          "wet": 0.75,
+          "frost": 0.68
+        },
+        {
+          "extension": 0.8,
+          "wet": 0.75,
+          "flammable": 0.68
+        },
+        {
+          "extension": 0.8,
+          "wet": 0.75,
+          "heal_fraction": 0.68
+        },
+        {
+          "extension": 0.8,
+          "wet": 0.75,
+          "blind": 0.68
+        }
+      ]
+    },
+    {
+      "id": "pressurized_jetwater",
+      "names": {
+        "zh_CN": "高压水刀液",
+        "en": "Pressurized Jetwater"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "wet": 0.6,
+          "contraction": 0.65
+        },
+        {
+          "wet": 0.35,
+          "contraction": 0.45
+        },
+        {
+          "wet": 0.88,
+          "contraction": 0.88
+        },
+        {
+          "wet": 0.85,
+          "contraction": 0.85,
+          "flammable": 0.7
+        },
+        {
+          "wet": 0.85,
+          "contraction": 0.85,
+          "extension": 0.68
+        },
+        {
+          "wet": 0.85,
+          "contraction": 0.85,
+          "frost": 0.68
+        },
+        {
+          "wet": 0.85,
+          "contraction": 0.85,
+          "shock": 0.68
+        },
+        {
+          "wet": 0.85,
+          "contraction": 0.85,
+          "agility": 0.65
+        }
+      ]
+    },
+    {
+      "id": "dowsing_spring_fluid",
+      "names": {
+        "zh_CN": "水文示踪剂",
+        "en": "Hydro-Tracer Dye"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "wet": 0.6,
+          "homing": 0.6
+        },
+        {
+          "wet": 0.35,
+          "homing": 0.45
+        },
+        {
+          "wet": 0.88,
+          "homing": 0.88
+        }
+      ]
+    },
+    {
+      "id": "monsoon_spray",
+      "names": {
+        "zh_CN": "高压水雾剂",
+        "en": "High-Pressure Water Mist"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "wet": 0.6,
+          "gust": 0.65
+        },
+        {
+          "wet": 0.35,
+          "gust": 0.45
+        },
+        {
+          "wet": 0.88,
+          "gust": 0.88
+        }
+      ]
+    },
+    {
+      "id": "abyssal_trench_brine",
+      "names": {
+        "zh_CN": "高密重盐卤",
+        "en": "Heavy-Density Brine"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "wet": 0.6,
+          "gravity": 0.65
+        },
+        {
+          "wet": 0.35,
+          "gravity": 0.45
+        },
+        {
+          "wet": 0.88,
+          "gravity": 0.88
+        }
+      ]
+    },
+    {
+      "id": "rust_saltwater",
+      "names": {
+        "zh_CN": "锈蚀苦卤",
+        "en": "Rust Saltwater"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "wet": 0.6,
+          "brittle": 0.65
+        },
+        {
+          "wet": 0.35,
+          "brittle": 0.45
+        },
+        {
+          "wet": 0.88,
+          "brittle": 0.88
+        }
+      ]
+    },
+    {
+      "id": "thundercascade",
+      "names": {
+        "zh_CN": "电弧电解液",
+        "en": "Arc Electrolyte"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "wet": 0.85,
+          "shock": 0.85
+        },
+        {
+          "wet": 0.9,
+          "shock": 0.65
+        }
+      ]
+    },
+    {
+      "id": "arcfont_water",
+      "names": {
+        "zh_CN": "高导电盐水",
+        "en": "Conductive Brine"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "wet": 0.5,
+          "shock": 0.5
+        },
+        {
+          "wet": 0.35,
+          "shock": 0.35
+        }
+      ]
+    },
+    {
+      "id": "murky_squid_brine",
+      "names": {
+        "zh_CN": "浑浊墨卤",
+        "en": "Turbid Ink Brine"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "wet": 0.6,
+          "blind": 0.65
+        },
+        {
+          "wet": 0.35,
+          "blind": 0.45
+        },
+        {
+          "wet": 0.88,
+          "blind": 0.88
+        }
+      ]
+    },
+    {
+      "id": "coral_shell_brine",
+      "names": {
+        "zh_CN": "钙化护膜卤",
+        "en": "Calcifying Coat Brine"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "wet": 0.6,
+          "armor": 0.65
+        },
+        {
+          "wet": 0.35,
+          "armor": 0.45
+        },
+        {
+          "wet": 0.88,
+          "armor": 0.88
+        }
+      ]
+    },
+    {
+      "id": "tar_pitch_fuel",
+      "names": {
+        "zh_CN": "焦油燃料膏",
+        "en": "Tar Pitch Fuel"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "adhesion": 0.6,
+          "flammable": 0.65
+        },
+        {
+          "adhesion": 0.35,
+          "flammable": 0.5
+        },
+        {
+          "adhesion": 0.88,
+          "flammable": 0.88
+        }
+      ]
+    },
+    {
+      "id": "gecko_grip_tonic",
+      "names": {
+        "zh_CN": "高抓附润液",
+        "en": "Traction-Grip Fluid"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "adhesion": 0.6,
+          "agility": 0.55
+        },
+        {
+          "adhesion": 0.35,
+          "agility": 0.4
+        },
+        {
+          "adhesion": 0.88,
+          "agility": 0.88
+        }
+      ]
+    },
+    {
+      "id": "cobweb_silk_sap",
+      "names": {
+        "zh_CN": "拉丝聚合物胶",
+        "en": "Filament Polymer Glue"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "adhesion": 0.6,
+          "extension": 0.65
+        },
+        {
+          "adhesion": 0.35,
+          "extension": 0.5
+        },
+        {
+          "adhesion": 0.88,
+          "extension": 0.88
+        }
+      ]
+    },
+    {
+      "id": "clamp_resin_bead",
+      "names": {
+        "zh_CN": "快固收缩脂",
+        "en": "Shrink-Lock Resin"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "adhesion": 0.6,
+          "contraction": 0.65
+        },
+        {
+          "adhesion": 0.35,
+          "contraction": 0.5
+        },
+        {
+          "adhesion": 0.88,
+          "contraction": 0.88
+        }
+      ]
+    },
+    {
+      "id": "burr_latch_sap",
+      "names": {
+        "zh_CN": "靶向黏附胶",
+        "en": "Targeted Latch Adhesive"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "adhesion": 0.6,
+          "homing": 0.6
+        },
+        {
+          "adhesion": 0.35,
+          "homing": 0.45
+        },
+        {
+          "adhesion": 0.88,
+          "homing": 0.88
+        }
+      ]
+    },
+    {
+      "id": "pollen_drift_glue",
+      "names": {
+        "zh_CN": "悬浮喷涂胶",
+        "en": "Aerosol Drift Adhesive"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "adhesion": 0.6,
+          "gust": 0.6
+        },
+        {
+          "adhesion": 0.35,
+          "gust": 0.45
+        },
+        {
+          "adhesion": 0.88,
+          "gust": 0.88
+        }
+      ]
+    },
+    {
+      "id": "quicksand_bog_tar",
+      "names": {
+        "zh_CN": "重质沉黏膏",
+        "en": "Heavy Quicksand Tar"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "adhesion": 0.65,
+          "gravity": 0.65
+        },
+        {
+          "adhesion": 0.35,
+          "gravity": 0.5
+        },
+        {
+          "adhesion": 0.9,
+          "gravity": 0.9
+        }
+      ]
+    },
+    {
+      "id": "blister_sap_acid",
+      "names": {
+        "zh_CN": "黏附蚀酸膏",
+        "en": "Adhesive Etch Paste"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "adhesion": 0.6,
+          "brittle": 0.65
+        },
+        {
+          "adhesion": 0.35,
+          "brittle": 0.5
+        },
+        {
+          "adhesion": 0.88,
+          "brittle": 0.88
+        }
+      ]
+    },
+    {
+      "id": "static_amber_gum",
+      "names": {
+        "zh_CN": "静电树脂胶",
+        "en": "Static Amber Gum"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "adhesion": 0.6,
+          "shock": 0.65
+        },
+        {
+          "adhesion": 0.35,
+          "shock": 0.5
+        },
+        {
+          "adhesion": 0.88,
+          "shock": 0.88
+        }
+      ]
+    },
+    {
+      "id": "blindfold_pitch",
+      "names": {
+        "zh_CN": "遮光黑沥青",
+        "en": "Blackout Pitch"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "adhesion": 0.6,
+          "blind": 0.65
+        },
+        {
+          "adhesion": 0.35,
+          "blind": 0.5
+        },
+        {
+          "adhesion": 0.88,
+          "blind": 0.88
+        }
+      ]
+    },
+    {
+      "id": "mortar_carapace_paste",
+      "names": {
+        "zh_CN": "砂浆封固膏",
+        "en": "Mortar Seal Paste"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "adhesion": 0.6,
+          "armor": 0.65
+        },
+        {
+          "adhesion": 0.35,
+          "armor": 0.5
+        },
+        {
+          "adhesion": 0.88,
+          "armor": 0.88
+        }
+      ]
+    },
+    {
+      "id": "afterburner_spirit",
+      "names": {
+        "zh_CN": "高辛烷助推液",
+        "en": "Afterburner Spirit"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "flammable": 0.65,
+          "agility": 0.55
+        },
+        {
+          "flammable": 0.4,
+          "agility": 0.4
+        },
+        {
+          "flammable": 0.88,
+          "agility": 0.88
+        },
+        {
+          "flammable": 0.82,
+          "agility": 0.82,
+          "homing": 0.65
+        },
+        {
+          "flammable": 0.82,
+          "agility": 0.82,
+          "contraction": 0.65
+        },
+        {
+          "flammable": 0.82,
+          "agility": 0.82,
+          "gust": 0.65
+        },
+        {
+          "flammable": 0.82,
+          "agility": 0.82,
+          "adhesion": 0.65
+        },
+        {
+          "flammable": 0.82,
+          "agility": 0.82,
+          "blind": 0.65
+        }
+      ]
+    },
+    {
+      "id": "oil_mist_naphtha",
+      "names": {
+        "zh_CN": "漫雾石脑油",
+        "en": "Oil-Mist Naphtha"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "flammable": 0.65,
+          "extension": 0.65
+        },
+        {
+          "flammable": 0.4,
+          "extension": 0.45
+        },
+        {
+          "flammable": 0.88,
+          "extension": 0.88
+        }
+      ]
+    },
+    {
+      "id": "compressed_ether_fuel",
+      "names": {
+        "zh_CN": "压缩乙醚燃料",
+        "en": "Compressed Ether Fuel"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "flammable": 0.65,
+          "contraction": 0.65
+        },
+        {
+          "flammable": 0.4,
+          "contraction": 0.45
+        },
+        {
+          "flammable": 0.9,
+          "contraction": 0.9
+        }
+      ]
+    },
+    {
+      "id": "beacon_lamp_oil",
+      "names": {
+        "zh_CN": "信标引燃油",
+        "en": "Beacon Lamp Oil"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "flammable": 0.65,
+          "homing": 0.6
+        },
+        {
+          "flammable": 0.4,
+          "homing": 0.45
+        },
+        {
+          "flammable": 0.88,
+          "homing": 0.88
+        }
+      ]
+    },
+    {
+      "id": "aerosol_blast_fuel",
+      "names": {
+        "zh_CN": "气溶爆燃油",
+        "en": "Aerosol Blast Fuel"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "flammable": 0.65,
+          "gust": 0.65
+        },
+        {
+          "flammable": 0.4,
+          "gust": 0.45
+        },
+        {
+          "flammable": 0.9,
+          "gust": 0.9
+        },
+        {
+          "gust": 0.82,
+          "flammable": 0.75,
+          "adhesion": 0.7
+        },
+        {
+          "gust": 0.82,
+          "flammable": 0.75,
+          "armor": 0.7
+        },
+        {
+          "gust": 0.82,
+          "flammable": 0.75,
+          "gravity": 0.65
+        },
+        {
+          "gust": 0.82,
+          "flammable": 0.75,
+          "blind": 0.65
+        },
+        {
+          "gust": 0.82,
+          "flammable": 0.75,
+          "shock": 0.65
+        }
+      ]
+    },
+    {
+      "id": "heavy_crude_oil",
+      "names": {
+        "zh_CN": "重质原油",
+        "en": "Heavy Crude Oil"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "flammable": 0.65,
+          "gravity": 0.65
+        },
+        {
+          "flammable": 0.4,
+          "gravity": 0.45
+        },
+        {
+          "flammable": 0.88,
+          "gravity": 0.88
+        }
+      ]
+    },
+    {
+      "id": "sulfur_corrosive_oil",
+      "names": {
+        "zh_CN": "硫蚀燃酸油",
+        "en": "Sulfur Corrosive Oil"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "flammable": 0.65,
+          "brittle": 0.65
+        },
+        {
+          "flammable": 0.4,
+          "brittle": 0.45
+        },
+        {
+          "flammable": 0.88,
+          "brittle": 0.88
+        }
+      ]
+    },
+    {
+      "id": "spark_ignition_oil",
+      "names": {
+        "zh_CN": "电火引燃油",
+        "en": "Spark-Ignition Oil"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "flammable": 0.65,
+          "shock": 0.65
+        },
+        {
+          "flammable": 0.4,
+          "shock": 0.45
+        },
+        {
+          "flammable": 0.9,
+          "shock": 0.9
+        }
+      ]
+    },
+    {
+      "id": "smokescreen_oil",
+      "names": {
+        "zh_CN": "发烟遮蔽油",
+        "en": "Smokescreen Oil"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "flammable": 0.65,
+          "blind": 0.65
+        },
+        {
+          "flammable": 0.4,
+          "blind": 0.45
+        },
+        {
+          "flammable": 0.88,
+          "blind": 0.88
+        }
+      ]
+    },
+    {
+      "id": "reactive_plate_oil",
+      "names": {
+        "zh_CN": "反应护甲油",
+        "en": "Reactive Plate Oil"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "flammable": 0.65,
+          "armor": 0.65
+        },
+        {
+          "flammable": 0.4,
+          "armor": 0.45
+        },
+        {
+          "flammable": 0.88,
+          "armor": 0.88
+        }
+      ]
+    },
+    {
+      "id": "strider_reach_dew",
+      "names": {
+        "zh_CN": "广域助动液",
+        "en": "Extended-Stride Fluid"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "agility": 0.6,
+          "extension": 0.6
+        },
+        {
+          "agility": 0.35,
+          "extension": 0.45
+        },
+        {
+          "agility": 0.88,
+          "extension": 0.88
+        }
+      ]
+    },
+    {
+      "id": "blink_step_mercury",
+      "names": {
+        "zh_CN": "瞬缩轻汞",
+        "en": "Phase-Shift Mercury"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "agility": 0.6,
+          "contraction": 0.65
+        },
+        {
+          "agility": 0.35,
+          "contraction": 0.45
+        },
+        {
+          "agility": 0.88,
+          "contraction": 0.88
+        }
+      ]
+    },
+    {
+      "id": "falcon_pursuit_dew",
+      "names": {
+        "zh_CN": "高速追踪液",
+        "en": "High-Speed Tracer Fluid"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "agility": 0.6,
+          "homing": 0.65
+        },
+        {
+          "agility": 0.35,
+          "homing": 0.45
+        },
+        {
+          "agility": 0.88,
+          "homing": 0.88
+        }
+      ]
+    },
+    {
+      "id": "zephyr_dew",
+      "names": {
+        "zh_CN": "气动减阻露",
+        "en": "Aerodynamic Slip Dew"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "agility": 0.65,
+          "gust": 0.65
+        },
+        {
+          "agility": 0.35,
+          "gust": 0.45
+        },
+        {
+          "agility": 0.9,
+          "gust": 0.9
+        }
+      ]
+    },
+    {
+      "id": "orbit_dancer_fluid",
+      "names": {
+        "zh_CN": "离心平衡液",
+        "en": "Centrifugal Balance Fluid"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "agility": 0.6,
+          "gravity": 0.6
+        },
+        {
+          "agility": 0.35,
+          "gravity": 0.45
+        },
+        {
+          "agility": 0.88,
+          "gravity": 0.88
+        }
+      ]
+    },
+    {
+      "id": "glass_runner_tonic",
+      "names": {
+        "zh_CN": "高脆速动液",
+        "en": "High-Stress Kinetic Fluid"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "agility": 0.6,
+          "brittle": 0.6
+        },
+        {
+          "agility": 0.35,
+          "brittle": 0.45
+        },
+        {
+          "agility": 0.88,
+          "brittle": 0.88
+        }
+      ]
+    },
+    {
+      "id": "volt_sprint_elixir",
+      "names": {
+        "zh_CN": "电激加速液",
+        "en": "Electro-Kinetic Boost"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "agility": 0.65,
+          "shock": 0.65
+        },
+        {
+          "agility": 0.35,
+          "shock": 0.45
+        },
+        {
+          "agility": 0.9,
+          "shock": 0.9
+        }
+      ]
+    },
+    {
+      "id": "shadowstep_ink",
+      "names": {
+        "zh_CN": "隐蔽速行墨",
+        "en": "Stealth-Slip Ink"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "agility": 0.6,
+          "blind": 0.65
+        },
+        {
+          "agility": 0.35,
+          "blind": 0.45
+        },
+        {
+          "agility": 0.88,
+          "blind": 0.88
+        }
+      ]
+    },
+    {
+      "id": "skirmisher_scale_tonic",
+      "names": {
+        "zh_CN": "轻甲缓冲液",
+        "en": "Light-Plate Buffer Fluid"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "agility": 0.6,
+          "armor": 0.65
+        },
+        {
+          "agility": 0.35,
+          "armor": 0.45
+        },
+        {
+          "agility": 0.88,
+          "armor": 0.88
+        }
+      ]
+    },
+    {
+      "id": "accordion_prism_fluid",
+      "names": {
+        "zh_CN": "双向伸缩液",
+        "en": "Biaxial Elastic Fluid"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "extension": 0.6,
+          "contraction": 0.6
+        },
+        {
+          "extension": 0.35,
+          "contraction": 0.35
+        },
+        {
+          "extension": 0.88,
+          "contraction": 0.88
+        }
+      ]
+    },
+    {
+      "id": "horizon_seeker_sap",
+      "names": {
+        "zh_CN": "远程探测液",
+        "en": "Long-Range Sensor Fluid"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "extension": 0.6,
+          "homing": 0.65
+        },
+        {
+          "extension": 0.35,
+          "homing": 0.45
+        },
+        {
+          "extension": 0.88,
+          "homing": 0.88
+        }
+      ]
+    },
+    {
+      "id": "skyline_squall_sap",
+      "names": {
+        "zh_CN": "广域气溶胶",
+        "en": "Wide-Field Aerosol"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "extension": 0.6,
+          "gust": 0.65
+        },
+        {
+          "extension": 0.35,
+          "gust": 0.45
+        },
+        {
+          "extension": 0.88,
+          "gust": 0.88
+        }
+      ]
+    },
+    {
+      "id": "tidal_field_mercury",
+      "names": {
+        "zh_CN": "广域压载汞",
+        "en": "Wide-Field Ballast Mercury"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "extension": 0.6,
+          "gravity": 0.65
+        },
+        {
+          "extension": 0.35,
+          "gravity": 0.45
+        },
+        {
+          "extension": 0.88,
+          "gravity": 0.88
+        }
+      ]
+    },
+    {
+      "id": "splinter_mist_acid",
+      "names": {
+        "zh_CN": "漫雾蚀脆酸",
+        "en": "Dispersed Etch Mist"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "extension": 0.6,
+          "brittle": 0.65
+        },
+        {
+          "extension": 0.35,
+          "brittle": 0.45
+        },
+        {
+          "extension": 0.88,
+          "brittle": 0.88
+        },
+        {
+          "brittle": 0.82,
+          "extension": 0.8,
+          "gust": 0.68
+        },
+        {
+          "brittle": 0.82,
+          "extension": 0.8,
+          "flammable": 0.68
+        },
+        {
+          "brittle": 0.82,
+          "extension": 0.8,
+          "gravity": 0.68
+        },
+        {
+          "brittle": 0.82,
+          "extension": 0.8,
+          "adhesion": 0.65
+        },
+        {
+          "brittle": 0.82,
+          "extension": 0.8,
+          "burning": 0.65
+        }
+      ]
+    },
+    {
+      "id": "chain_arc_sap",
+      "names": {
+        "zh_CN": "链式导电液",
+        "en": "Chain-Arc Electrolyte"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "extension": 0.65,
+          "shock": 0.65
+        },
+        {
+          "extension": 0.35,
+          "shock": 0.45
+        },
+        {
+          "extension": 0.9,
+          "shock": 0.9
+        },
+        {
+          "shock": 0.8,
+          "extension": 0.72,
+          "adhesion": 0.65
+        },
+        {
+          "shock": 0.8,
+          "extension": 0.72,
+          "wet": 0.65
+        },
+        {
+          "shock": 0.8,
+          "extension": 0.72,
+          "brittle": 0.65
+        },
+        {
+          "shock": 0.8,
+          "extension": 0.72,
+          "heal_fraction": 0.65
+        },
+        {
+          "shock": 0.8,
+          "extension": 0.72,
+          "burning": 0.65
+        }
+      ]
+    },
+    {
+      "id": "shroud_curtain_ink",
+      "names": {
+        "zh_CN": "广域烟幕墨",
+        "en": "Curtain-Smoke Ink"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "extension": 0.6,
+          "blind": 0.65
+        },
+        {
+          "extension": 0.35,
+          "blind": 0.45
+        },
+        {
+          "extension": 0.88,
+          "blind": 0.88
+        }
+      ]
+    },
+    {
+      "id": "bulwark_canopy_draft",
+      "names": {
+        "zh_CN": "广域覆膜浆",
+        "en": "Canopy-Coat Slurry"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "extension": 0.6,
+          "armor": 0.65
+        },
+        {
+          "extension": 0.35,
+          "armor": 0.45
+        },
+        {
+          "extension": 0.88,
+          "armor": 0.88
+        }
+      ]
+    },
+    {
+      "id": "pinpoint_lock_mercury",
+      "names": {
+        "zh_CN": "定点校准汞",
+        "en": "Pinpoint-Lock Mercury"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "contraction": 0.65,
+          "homing": 0.65
+        },
+        {
+          "contraction": 0.35,
+          "homing": 0.45
+        },
+        {
+          "contraction": 0.9,
+          "homing": 0.9
+        }
+      ]
+    },
+    {
+      "id": "vacuum_implosion_draft",
+      "names": {
+        "zh_CN": "真空负压液",
+        "en": "Vacuum Implosion Fluid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "contraction": 0.65,
+          "gust": 0.65
+        },
+        {
+          "contraction": 0.35,
+          "gust": 0.45
+        },
+        {
+          "contraction": 0.9,
+          "gust": 0.9
+        }
+      ]
+    },
+    {
+      "id": "singularity_mercury",
+      "names": {
+        "zh_CN": "高密坍缩汞",
+        "en": "Singularity Mercury"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "gravity": 0.65,
+          "contraction": 0.65
+        },
+        {
+          "gravity": 0.35,
+          "contraction": 0.45
+        },
+        {
+          "gravity": 0.92,
+          "contraction": 0.92
+        }
+      ]
+    },
+    {
+      "id": "microfracture_vitriol",
+      "names": {
+        "zh_CN": "聚点微裂酸",
+        "en": "Microfracture Vitriol"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "contraction": 0.65,
+          "brittle": 0.65
+        },
+        {
+          "contraction": 0.35,
+          "brittle": 0.45
+        },
+        {
+          "contraction": 0.9,
+          "brittle": 0.9
+        }
+      ]
+    },
+    {
+      "id": "capacitor_spark_mercury",
+      "names": {
+        "zh_CN": "蓄能电容汞",
+        "en": "Capacitor Mercury"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "contraction": 0.65,
+          "shock": 0.65
+        },
+        {
+          "contraction": 0.35,
+          "shock": 0.45
+        },
+        {
+          "contraction": 0.9,
+          "shock": 0.9
+        }
+      ]
+    },
+    {
+      "id": "blackhole_ink",
+      "names": {
+        "zh_CN": "浓缩吸光墨",
+        "en": "Condensed Blackout Ink"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "contraction": 0.65,
+          "blind": 0.65
+        },
+        {
+          "contraction": 0.35,
+          "blind": 0.45
+        },
+        {
+          "contraction": 0.9,
+          "blind": 0.9
+        }
+      ]
+    },
+    {
+      "id": "dense_obsidian_slurry",
+      "names": {
+        "zh_CN": "致密硬化浆",
+        "en": "Dense Hardener Slurry"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "contraction": 0.65,
+          "armor": 0.65
+        },
+        {
+          "contraction": 0.35,
+          "armor": 0.45
+        },
+        {
+          "contraction": 0.9,
+          "armor": 0.9
+        }
+      ]
+    },
+    {
+      "id": "hawkwind_arrow_fluid",
+      "names": {
+        "zh_CN": "气流制导液",
+        "en": "Airflow-Guided Fluid"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "homing": 0.6,
+          "gust": 0.65
+        },
+        {
+          "homing": 0.35,
+          "gust": 0.45
+        },
+        {
+          "homing": 0.88,
+          "gust": 0.88
+        },
+        {
+          "gust": 0.78,
+          "homing": 0.75,
+          "brittle": 0.65
+        },
+        {
+          "gust": 0.78,
+          "homing": 0.75,
+          "armor": 0.65
+        },
+        {
+          "gust": 0.78,
+          "homing": 0.75,
+          "flammable": 0.65
+        },
+        {
+          "gust": 0.78,
+          "homing": 0.75,
+          "wet": 0.65
+        },
+        {
+          "gust": 0.78,
+          "homing": 0.75,
+          "adhesion": 0.65
+        }
+      ]
+    },
+    {
+      "id": "orbital_lock_mercury",
+      "names": {
+        "zh_CN": "重力锁定汞",
+        "en": "Gravity-Lock Mercury"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "homing": 0.65,
+          "gravity": 0.65
+        },
+        {
+          "homing": 0.35,
+          "gravity": 0.45
+        },
+        {
+          "homing": 0.9,
+          "gravity": 0.9
+        }
+      ]
+    },
+    {
+      "id": "weakpoint_etch_fluid",
+      "names": {
+        "zh_CN": "寻隙蚀酸液",
+        "en": "Weakpoint Etch Fluid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "homing": 0.65,
+          "brittle": 0.65
+        },
+        {
+          "homing": 0.35,
+          "brittle": 0.45
+        },
+        {
+          "homing": 0.9,
+          "brittle": 0.9
+        }
+      ]
+    },
+    {
+      "id": "homing_arc_elixir",
+      "names": {
+        "zh_CN": "示踪电导液",
+        "en": "Guided-Arc Electrolyte"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "homing": 0.65,
+          "shock": 0.65
+        },
+        {
+          "homing": 0.35,
+          "shock": 0.45
+        },
+        {
+          "homing": 0.9,
+          "shock": 0.9
+        }
+      ]
+    },
+    {
+      "id": "nightstalker_ink",
+      "names": {
+        "zh_CN": "暗场示踪墨",
+        "en": "Dark-Field Tracer Ink"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "homing": 0.6,
+          "blind": 0.65
+        },
+        {
+          "homing": 0.35,
+          "blind": 0.45
+        },
+        {
+          "homing": 0.88,
+          "blind": 0.88
+        }
+      ]
+    },
+    {
+      "id": "aegis_orbit_draft",
+      "names": {
+        "zh_CN": "自寻防护液",
+        "en": "Auto-Shielding Fluid"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "homing": 0.6,
+          "armor": 0.65
+        },
+        {
+          "homing": 0.35,
+          "armor": 0.45
+        },
+        {
+          "homing": 0.88,
+          "armor": 0.88
+        }
+      ]
+    },
+    {
+      "id": "cyclone_vortex_mercury",
+      "names": {
+        "zh_CN": "旋流压载汞",
+        "en": "Vortex Ballast Mercury"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "gust": 0.65,
+          "gravity": 0.65
+        },
+        {
+          "gust": 0.35,
+          "gravity": 0.45
+        },
+        {
+          "gust": 0.9,
+          "gravity": 0.9
+        }
+      ]
+    },
+    {
+      "id": "sandblast_scour_draft",
+      "names": {
+        "zh_CN": "喷砂磨蚀液",
+        "en": "Sandblast Scour Fluid"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "gust": 0.6,
+          "brittle": 0.65
+        },
+        {
+          "gust": 0.35,
+          "brittle": 0.45
+        },
+        {
+          "gust": 0.88,
+          "brittle": 0.88
+        }
+      ]
+    },
+    {
+      "id": "thunderhead_gale_elixir",
+      "names": {
+        "zh_CN": "高压电离气溶胶",
+        "en": "Ionized Storm Aerosol"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "gust": 0.65,
+          "shock": 0.65
+        },
+        {
+          "gust": 0.35,
+          "shock": 0.45
+        },
+        {
+          "gust": 0.9,
+          "shock": 0.9
+        }
+      ]
+    },
+    {
+      "id": "duststorm_ink",
+      "names": {
+        "zh_CN": "扬尘遮蔽墨",
+        "en": "Dust-Cloud Obscurant"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "gust": 0.6,
+          "blind": 0.65
+        },
+        {
+          "gust": 0.35,
+          "blind": 0.45
+        },
+        {
+          "gust": 0.88,
+          "blind": 0.88
+        }
+      ]
+    },
+    {
+      "id": "windwall_ward_draft",
+      "names": {
+        "zh_CN": "气幕阻尼液",
+        "en": "Air-Curtain Buffer"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "gust": 0.6,
+          "armor": 0.65
+        },
+        {
+          "gust": 0.35,
+          "armor": 0.45
+        },
+        {
+          "gust": 0.88,
+          "armor": 0.88
+        }
+      ]
+    },
+    {
+      "id": "crush_shatter_acid",
+      "names": {
+        "zh_CN": "重压脆化酸",
+        "en": "High-Load Brittle Acid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "gravity": 0.65,
+          "brittle": 0.65
+        },
+        {
+          "gravity": 0.35,
+          "brittle": 0.45
+        },
+        {
+          "gravity": 0.9,
+          "brittle": 0.9
+        }
+      ]
+    },
+    {
+      "id": "magnetar_pulse_mercury",
+      "names": {
+        "zh_CN": "强磁脉冲汞",
+        "en": "Magneto-Pulse Mercury"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "gravity": 0.65,
+          "shock": 0.65
+        },
+        {
+          "gravity": 0.35,
+          "shock": 0.45
+        },
+        {
+          "gravity": 0.9,
+          "shock": 0.9
+        }
+      ]
+    },
+    {
+      "id": "event_horizon_ink",
+      "names": {
+        "zh_CN": "重沉遮光墨",
+        "en": "Heavy-Sink Blackout Ink"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "gravity": 0.65,
+          "blind": 0.65
+        },
+        {
+          "gravity": 0.35,
+          "blind": 0.45
+        },
+        {
+          "gravity": 0.9,
+          "blind": 0.9
+        }
+      ]
+    },
+    {
+      "id": "juggernaut_lead_draft",
+      "names": {
+        "zh_CN": "重铅硬化浆",
+        "en": "Lead-Ballast Hardener"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "gravity": 0.65,
+          "armor": 0.65
+        },
+        {
+          "gravity": 0.35,
+          "armor": 0.45
+        },
+        {
+          "gravity": 0.9,
+          "armor": 0.9
+        }
+      ]
+    },
+    {
+      "id": "shortcircuit_vitriol",
+      "names": {
+        "zh_CN": "击穿脆蚀酸",
+        "en": "Shortcircuit Vitriol"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "brittle": 0.65,
+          "shock": 0.65
+        },
+        {
+          "brittle": 0.35,
+          "shock": 0.45
+        },
+        {
+          "brittle": 0.9,
+          "shock": 0.9
+        }
+      ]
+    },
+    {
+      "id": "blight_rot_ink",
+      "names": {
+        "zh_CN": "暗蚀腐化墨",
+        "en": "Corrosive Soot Ink"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "brittle": 0.6,
+          "blind": 0.65
+        },
+        {
+          "brittle": 0.35,
+          "blind": 0.45
+        },
+        {
+          "brittle": 0.88,
+          "blind": 0.88
+        }
+      ]
+    },
+    {
+      "id": "paradox_shellfluid",
+      "names": {
+        "zh_CN": "脆壳硬化液",
+        "en": "Brittle-Shell Hardener"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "armor": 0.65,
+          "brittle": 0.65
+        },
+        {
+          "armor": 0.35,
+          "brittle": 0.45
+        },
+        {
+          "armor": 0.9,
+          "brittle": 0.9
+        }
+      ]
+    },
+    {
+      "id": "flashbang_ink",
+      "names": {
+        "zh_CN": "闪光致盲液",
+        "en": "Flashbang Reagent"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "shock": 0.65,
+          "blind": 0.65
+        },
+        {
+          "shock": 0.35,
+          "blind": 0.45
+        },
+        {
+          "shock": 0.9,
+          "blind": 0.9
+        }
+      ]
+    },
+    {
+      "id": "faraday_plate_elixir",
+      "names": {
+        "zh_CN": "法拉第屏蔽液",
+        "en": "Faraday Shield Fluid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "shock": 0.65,
+          "armor": 0.65
+        },
+        {
+          "shock": 0.35,
+          "armor": 0.45
+        },
+        {
+          "shock": 0.9,
+          "armor": 0.9
+        }
+      ]
+    },
+    {
+      "id": "obsidian_veil_draft",
+      "names": {
+        "zh_CN": "黑曜遮蔽浆",
+        "en": "Obsidian Coat Slurry"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "blind": 0.6,
+          "armor": 0.65
+        },
+        {
+          "blind": 0.35,
+          "armor": 0.45
+        },
+        {
+          "blind": 0.88,
+          "armor": 0.88
+        },
+        {
+          "armor": 0.8,
+          "blind": 0.8,
+          "frost": 0.7
+        },
+        {
+          "armor": 0.8,
+          "blind": 0.8,
+          "gust": 0.7
+        },
+        {
+          "armor": 0.8,
+          "blind": 0.8,
+          "gravity": 0.65
+        },
+        {
+          "armor": 0.8,
+          "blind": 0.8,
+          "adhesion": 0.65
+        },
+        {
+          "armor": 0.8,
+          "blind": 0.8,
+          "shock": 0.65
+        }
+      ]
+    },
+    {
+      "id": "light_eater_tar",
+      "names": {
+        "zh_CN": "吸光焦油膏",
+        "en": "Light-Absorbing Tar"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "blind": 0.7,
+          "adhesion": 0.65,
+          "damage_strength": 0.6
+        },
+        {
+          "blind": 0.5,
+          "adhesion": 0.45,
+          "damage_strength": 0.4
+        },
+        {
+          "blind": 0.88,
+          "adhesion": 0.85,
+          "damage_strength": 0.85
+        },
+        {
+          "blind": 0.85,
+          "adhesion": 0.85,
+          "wet": 0.8
+        }
+      ]
+    },
+    {
+      "id": "hellfire_napalm",
+      "names": {
+        "zh_CN": "高粘爆燃膏",
+        "en": "High-Tack Napalm"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "burning": 0.75,
+          "flammable": 0.7,
+          "adhesion": 0.65
+        },
+        {
+          "burning": 0.65,
+          "flammable": 0.55,
+          "adhesion": 0.55,
+          "damage_strength": 0.5
+        },
+        {
+          "burning": 0.9,
+          "flammable": 0.9,
+          "adhesion": 0.9
+        },
+        {
+          "burning": 0.5,
+          "flammable": 0.4,
+          "adhesion": 0.45,
+          "damage_strength": 0.3
+        },
+        {
+          "burning": 0.55,
+          "adhesion": 0.55,
+          "damage_strength": 0.55
+        }
+      ]
+    },
+    {
+      "id": "steam_shatter_soup",
+      "names": {
+        "zh_CN": "热震裂解液",
+        "en": "Thermal-Shock Lysis Fluid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "burning": 0.6,
+          "frost": 0.6,
+          "wet": 0.6
+        },
+        {
+          "burning": 0.45,
+          "frost": 0.45,
+          "wet": 0.55,
+          "damage_strength": 0.3
+        },
+        {
+          "burning": 0.85,
+          "frost": 0.85,
+          "wet": 0.85
+        },
+        {
+          "burning": 0.85,
+          "frost": 0.85,
+          "brittle": 0.8
+        }
+      ]
+    },
+    {
+      "id": "tempest_squall_elixir",
+      "names": {
+        "zh_CN": "高压电雾水",
+        "en": "Pressurized Arc Spray"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "wet": 0.65,
+          "shock": 0.7,
+          "gust": 0.65
+        },
+        {
+          "wet": 0.5,
+          "shock": 0.55,
+          "gust": 0.5,
+          "damage_strength": 0.45
+        },
+        {
+          "wet": 0.85,
+          "shock": 0.85,
+          "gust": 0.85
+        },
+        {
+          "wet": 0.85,
+          "shock": 0.85,
+          "gust": 0.85,
+          "damage_strength": 0.75
+        }
+      ]
+    },
+    {
+      "id": "glacial_gale_slurry",
+      "names": {
+        "zh_CN": "极冷气雾浆",
+        "en": "Cryo-Gale Slurry"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "frost": 0.7,
+          "gust": 0.65,
+          "damage_strength": 0.6
+        },
+        {
+          "frost": 0.55,
+          "gust": 0.55,
+          "wet": 0.55
+        },
+        {
+          "frost": 0.85,
+          "gust": 0.85,
+          "damage_strength": 0.85
+        },
+        {
+          "frost": 0.85,
+          "gust": 0.85,
+          "wet": 0.85
+        },
+        {
+          "gust": 0.8,
+          "frost": 0.75,
+          "blind": 0.72
+        },
+        {
+          "gust": 0.8,
+          "frost": 0.75,
+          "armor": 0.7
+        },
+        {
+          "gust": 0.8,
+          "frost": 0.75,
+          "shock": 0.7
+        }
+      ]
+    },
+    {
+      "id": "sunder_bolt_vitriol",
+      "names": {
+        "zh_CN": "电蚀碎甲酸",
+        "en": "Electro-Sunder Acid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.7,
+          "brittle": 0.65,
+          "shock": 0.65
+        },
+        {
+          "damage_strength": 0.5,
+          "brittle": 0.5,
+          "shock": 0.5
+        },
+        {
+          "damage_strength": 0.95,
+          "brittle": 0.85,
+          "shock": 0.85
+        },
+        {
+          "damage_strength": 1.6,
+          "brittle": 0.85,
+          "shock": 0.85
+        }
+      ]
+    },
+    {
+      "id": "astral_lance_serum",
+      "names": {
+        "zh_CN": "长距聚束制导液",
+        "en": "Long-Beam Guidance Fluid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.7,
+          "homing": 0.65,
+          "extension": 0.6
+        },
+        {
+          "damage_strength": 0.5,
+          "homing": 0.5,
+          "contraction": 0.55
+        },
+        {
+          "damage_strength": 0.95,
+          "homing": 0.85,
+          "extension": 0.85
+        },
+        {
+          "damage_strength": 0.95,
+          "homing": 0.85,
+          "contraction": 0.85
+        },
+        {
+          "damage_strength": 1.65,
+          "homing": 0.85,
+          "extension": 0.85
+        },
+        {
+          "damage_strength": 0.95,
+          "homing": 0.78,
+          "frost": 0.7
+        },
+        {
+          "damage_strength": 0.95,
+          "homing": 0.78,
+          "gravity": 0.7
+        },
+        {
+          "damage_strength": 0.95,
+          "homing": 0.78,
+          "armor": 0.7
+        },
+        {
+          "damage_strength": 0.95,
+          "homing": 0.78,
+          "blind": 0.7
+        }
+      ]
+    },
+    {
+      "id": "void_crusher_mercury",
+      "names": {
+        "zh_CN": "负压沉蚀汞",
+        "en": "Implosion Crusher Mercury"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "gravity": 0.7,
+          "contraction": 0.65,
+          "damage_strength": 0.65
+        },
+        {
+          "gravity": 0.6,
+          "contraction": 0.6,
+          "blind": 0.6
+        },
+        {
+          "gravity": 0.88,
+          "contraction": 0.85,
+          "damage_strength": 0.9
+        },
+        {
+          "gravity": 0.88,
+          "contraction": 0.85,
+          "blind": 0.85
+        },
+        {
+          "gravity": 0.85,
+          "contraction": 0.85,
+          "brittle": 0.8
+        }
+      ]
+    },
+    {
+      "id": "frostbite_mire",
+      "names": {
+        "zh_CN": "冻泥阻尼浆",
+        "en": "Frostbite Mire Slurry"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "frost": 0.55,
+          "adhesion": 0.55,
+          "wet": 0.55
+        },
+        {
+          "frost": 0.5,
+          "adhesion": 0.55,
+          "damage_strength": 0.45
+        },
+        {
+          "frost": 0.85,
+          "adhesion": 0.85,
+          "wet": 0.85
+        },
+        {
+          "frost": 0.85,
+          "adhesion": 0.85,
+          "gravity": 0.8
+        },
+        {
+          "frost": 0.78,
+          "adhesion": 0.7,
+          "contraction": 0.65
+        },
+        {
+          "frost": 0.78,
+          "adhesion": 0.7,
+          "blind": 0.65
+        },
+        {
+          "frost": 0.78,
+          "adhesion": 0.7,
+          "heal_fraction": 0.65
+        },
+        {
+          "frost": 0.78,
+          "contraction": 0.7,
+          "heal_fraction": 0.65
+        }
+      ]
+    },
+    {
+      "id": "ember_vortex_oil",
+      "names": {
+        "zh_CN": "旋流爆燃油",
+        "en": "Vortex Ignition Oil"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "burning": 0.65,
+          "gust": 0.65,
+          "flammable": 0.6
+        },
+        {
+          "burning": 0.6,
+          "gust": 0.55,
+          "damage_strength": 0.6
+        },
+        {
+          "burning": 0.85,
+          "gust": 0.85,
+          "flammable": 0.85
+        },
+        {
+          "burning": 0.85,
+          "gust": 0.85,
+          "damage_strength": 0.8
+        }
+      ]
+    },
+    {
+      "id": "phantom_hunter_dew",
+      "names": {
+        "zh_CN": "隐蔽追踪试剂",
+        "en": "Stealth-Tracker Reagent"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "agility": 0.65,
+          "homing": 0.6,
+          "blind": 0.6
+        },
+        {
+          "agility": 0.55,
+          "homing": 0.55,
+          "gust": 0.55
+        },
+        {
+          "agility": 0.8,
+          "homing": 0.72,
+          "brittle": 0.7
+        },
+        {
+          "agility": 0.8,
+          "homing": 0.75,
+          "blind": 0.75
+        },
+        {
+          "agility": 0.8,
+          "brittle": 0.7,
+          "contraction": 0.65
+        },
+        {
+          "agility": 0.8,
+          "homing": 0.7,
+          "damage_strength": 0.65
+        },
+        {
+          "agility": 0.8,
+          "homing": 0.7,
+          "gravity": 0.65
+        }
+      ]
+    },
+    {
+      "id": "paladin_bastion_nectar",
+      "names": {
+        "zh_CN": "广域护生原液",
+        "en": "Shield-Regen Serum"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "heal_fraction": 0.55,
+          "armor": 0.75,
+          "wet": 0.5
+        },
+        {
+          "heal_fraction": 0.45,
+          "armor": 0.65,
+          "extension": 0.5
+        },
+        {
+          "heal_fraction": 0.5,
+          "armor": 0.7,
+          "frost": 0.5
+        },
+        {
+          "heal_fraction": 0.85,
+          "armor": 0.88,
+          "wet": 0.75
+        },
+        {
+          "heal_fraction": 0.85,
+          "armor": 0.88,
+          "frost": 0.75
+        },
+        {
+          "heal_fraction": 0.85,
+          "armor": 0.88,
+          "brittle": 0.75
+        }
+      ]
+    },
+    {
+      "id": "windrunner_vital_dew",
+      "names": {
+        "zh_CN": "气动复苏露",
+        "en": "Aero-Vitality Tonic"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "heal_fraction": 0.45,
+          "agility": 0.6,
+          "gust": 0.55
+        },
+        {
+          "heal_fraction": 0.4,
+          "agility": 0.55,
+          "wet": 0.55
+        },
+        {
+          "heal_fraction": 0.85,
+          "agility": 0.85,
+          "gust": 0.85
+        },
+        {
+          "heal_fraction": 0.85,
+          "agility": 0.85,
+          "contraction": 0.8
+        },
+        {
+          "heal_fraction": 0.8,
+          "gust": 0.72,
+          "blind": 0.65
+        },
+        {
+          "heal_fraction": 0.8,
+          "gust": 0.72,
+          "homing": 0.65
+        },
+        {
+          "heal_fraction": 0.8,
+          "gust": 0.72,
+          "damage_strength": 0.65
+        },
+        {
+          "heal_fraction": 1.35,
+          "agility": 0.8,
+          "gust": 0.8
+        }
+      ]
+    },
+    {
+      "id": "shadow_curse_acid",
+      "names": {
+        "zh_CN": "重沉暗蚀酸",
+        "en": "Heavy Shadow-Etch Acid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "blind": 0.65,
+          "brittle": 0.65,
+          "damage_strength": 0.65
+        },
+        {
+          "blind": 0.55,
+          "brittle": 0.55,
+          "gravity": 0.55
+        },
+        {
+          "blind": 0.85,
+          "brittle": 0.85,
+          "damage_strength": 0.85
+        },
+        {
+          "blind": 0.85,
+          "brittle": 0.85,
+          "gravity": 0.85
+        }
+      ]
+    },
+    {
+      "id": "magnet_storm_mercury",
+      "names": {
+        "zh_CN": "磁暴电导汞",
+        "en": "Magneto-Arc Mercury"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "gravity": 0.65,
+          "shock": 0.65,
+          "homing": 0.6
+        },
+        {
+          "gravity": 0.55,
+          "shock": 0.6,
+          "damage_strength": 0.6
+        },
+        {
+          "gravity": 0.85,
+          "shock": 0.85,
+          "homing": 0.85
+        },
+        {
+          "gravity": 0.85,
+          "shock": 0.85,
+          "adhesion": 0.85
+        },
+        {
+          "shock": 0.8,
+          "homing": 0.8,
+          "brittle": 0.7
+        },
+        {
+          "shock": 0.8,
+          "homing": 0.8,
+          "contraction": 0.7
+        },
+        {
+          "shock": 0.8,
+          "homing": 0.8,
+          "extension": 0.7
+        }
+      ]
+    },
+    {
+      "id": "prism_flare_elixir",
+      "names": {
+        "zh_CN": "强光闪爆液",
+        "en": "Prism-Flare Reagent"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "burning": 0.6,
+          "shock": 0.6,
+          "blind": 0.6
+        },
+        {
+          "burning": 0.55,
+          "shock": 0.55,
+          "damage_strength": 0.6
+        },
+        {
+          "burning": 0.85,
+          "shock": 0.85,
+          "blind": 0.85
+        },
+        {
+          "burning": 0.85,
+          "shock": 0.85,
+          "extension": 0.8
+        }
+      ]
+    },
+    {
+      "id": "iron_thorn_balm",
+      "names": {
+        "zh_CN": "硬甲修护膏",
+        "en": "Armored Repair Balm"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "armor": 0.65,
+          "damage_strength": 0.5,
+          "heal_fraction": 0.4
+        },
+        {
+          "armor": 0.6,
+          "adhesion": 0.55,
+          "heal_fraction": 0.4
+        },
+        {
+          "armor": 0.8,
+          "damage_strength": 0.6,
+          "shock": 0.6
+        },
+        {
+          "armor": 0.8,
+          "damage_strength": 0.6,
+          "homing": 0.55
+        },
+        {
+          "armor": 0.8,
+          "damage_strength": 0.6,
+          "agility": 0.55
+        },
+        {
+          "armor": 0.8,
+          "damage_strength": 0.6,
+          "contraction": 0.55
+        },
+        {
+          "armor": 0.8,
+          "damage_strength": 0.75,
+          "heal_fraction": 0.65
+        },
+        {
+          "armor": 0.78,
+          "damage_strength": 0.65,
+          "agility": 0.68
+        },
+        {
+          "armor": 0.78,
+          "damage_strength": 0.65,
+          "gravity": 0.65
+        },
+        {
+          "armor": 0.78,
+          "damage_strength": 0.65,
+          "flammable": 0.65
+        }
+      ]
+    },
+    {
+      "id": "razor_web_slurry",
+      "names": {
+        "zh_CN": "蚀晶拉丝浆",
+        "en": "Abrasive Web Slurry"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.55,
+          "adhesion": 0.55,
+          "extension": 0.55
+        },
+        {
+          "damage_strength": 0.5,
+          "adhesion": 0.5,
+          "brittle": 0.55
+        },
+        {
+          "damage_strength": 0.85,
+          "adhesion": 0.85,
+          "extension": 0.85
+        },
+        {
+          "damage_strength": 0.9,
+          "adhesion": 0.85,
+          "agility": 0.85
+        }
+      ]
+    },
+    {
+      "id": "shatter_ice_spike",
+      "names": {
+        "zh_CN": "聚冷脆裂液",
+        "en": "Cryo-Fracture Fluid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "frost": 0.65,
+          "brittle": 0.65,
+          "damage_strength": 0.65
+        },
+        {
+          "frost": 0.55,
+          "contraction": 0.6,
+          "damage_strength": 0.6
+        },
+        {
+          "frost": 0.85,
+          "brittle": 0.85,
+          "damage_strength": 0.85
+        },
+        {
+          "frost": 0.85,
+          "brittle": 0.85,
+          "shock": 0.85
+        }
+      ]
+    },
+    {
+      "id": "cinder_shroud_pitch",
+      "names": {
+        "zh_CN": "燃灰遮蔽膏",
+        "en": "Cinder-Shroud Pitch"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "burning": 0.55,
+          "blind": 0.6,
+          "flammable": 0.55
+        },
+        {
+          "burning": 0.5,
+          "blind": 0.55,
+          "adhesion": 0.55
+        },
+        {
+          "blind": 0.78,
+          "flammable": 0.7,
+          "brittle": 0.65
+        },
+        {
+          "blind": 0.78,
+          "flammable": 0.7,
+          "frost": 0.65
+        },
+        {
+          "blind": 0.78,
+          "flammable": 0.7,
+          "wet": 0.65
+        },
+        {
+          "blind": 0.78,
+          "flammable": 0.7,
+          "contraction": 0.65
+        },
+        {
+          "burning": 0.78,
+          "blind": 0.8,
+          "flammable": 0.78
+        }
+      ]
+    },
+    {
+      "id": "elemental_maelstrom_brew",
+      "names": {
+        "zh_CN": "多相失稳混液",
+        "en": "Polyphase Unstable Mix"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "burning": 0.55,
+          "frost": 0.55,
+          "shock": 0.55,
+          "gust": 0.55
+        },
+        {
+          "burning": 0.45,
+          "frost": 0.45,
+          "wet": 0.45,
+          "shock": 0.45,
+          "gust": 0.45
+        },
+        {
+          "frost": 0.8,
+          "gust": 0.7,
+          "adhesion": 0.65
+        },
+        {
+          "frost": 0.8,
+          "gust": 0.7,
+          "brittle": 0.65
+        },
+        {
+          "frost": 0.8,
+          "gust": 0.7,
+          "gravity": 0.65
+        },
+        {
+          "frost": 0.8,
+          "gust": 0.7,
+          "contraction": 0.65
+        },
+        {
+          "burning": 0.8,
+          "frost": 0.8,
+          "shock": 0.8,
+          "gust": 0.8
+        }
+      ]
+    },
+    {
+      "id": "volcanic_caldera_slag",
+      "names": {
+        "zh_CN": "高温熔渣浆",
+        "en": "Caldera Slag Slurry"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "burning": 0.65,
+          "flammable": 0.6,
+          "damage_strength": 0.6,
+          "gravity": 0.5
+        },
+        {
+          "burning": 0.55,
+          "flammable": 0.5,
+          "adhesion": 0.5,
+          "brittle": 0.45,
+          "damage_strength": 0.5
+        },
+        {
+          "burning": 0.85,
+          "flammable": 0.85,
+          "damage_strength": 0.85,
+          "gravity": 0.75
+        },
+        {
+          "burning": 0.8,
+          "flammable": 0.75,
+          "gravity": 0.75,
+          "brittle": 0.7
+        }
+      ]
+    },
+    {
+      "id": "polar_aurora_elixir",
+      "names": {
+        "zh_CN": "极冷电离液",
+        "en": "Polar Ionization Fluid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "frost": 0.65,
+          "wet": 0.55,
+          "shock": 0.55,
+          "blind": 0.45
+        },
+        {
+          "frost": 0.55,
+          "gust": 0.5,
+          "brittle": 0.5,
+          "damage_strength": 0.5
+        },
+        {
+          "frost": 0.85,
+          "wet": 0.8,
+          "shock": 0.8,
+          "blind": 0.75
+        },
+        {
+          "frost": 0.85,
+          "blind": 0.8,
+          "gust": 0.75,
+          "armor": 0.75
+        }
+      ]
+    },
+    {
+      "id": "abyssal_mire_ichor",
+      "names": {
+        "zh_CN": "深层腐殖淤浆",
+        "en": "Deep-Mire Corrosive Sludge"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "blind": 0.6,
+          "adhesion": 0.55,
+          "gravity": 0.55,
+          "brittle": 0.55
+        },
+        {
+          "blind": 0.5,
+          "wet": 0.5,
+          "adhesion": 0.5,
+          "brittle": 0.5,
+          "damage_strength": 0.45
+        },
+        {
+          "blind": 0.85,
+          "adhesion": 0.8,
+          "gravity": 0.8,
+          "brittle": 0.8
+        },
+        {
+          "blind": 0.8,
+          "adhesion": 0.75,
+          "wet": 0.7,
+          "gravity": 0.7
+        }
+      ]
+    },
+    {
+      "id": "astral_prism_nectar",
+      "names": {
+        "zh_CN": "多维折射试液",
+        "en": "Multiaxial Prism Fluid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "homing": 0.6,
+          "extension": 0.55,
+          "contraction": 0.55,
+          "agility": 0.55
+        },
+        {
+          "homing": 0.5,
+          "gravity": 0.5,
+          "gust": 0.5,
+          "extension": 0.45,
+          "agility": 0.45
+        },
+        {
+          "agility": 0.55,
+          "gust": 0.55,
+          "contraction": 0.55,
+          "extension": 0.55
+        },
+        {
+          "homing": 0.85,
+          "extension": 0.8,
+          "contraction": 0.8,
+          "agility": 0.8
+        },
+        {
+          "homing": 0.8,
+          "extension": 0.75,
+          "agility": 0.75,
+          "gust": 0.7
+        },
+        {
+          "contraction": 0.8,
+          "extension": 0.75,
+          "gravity": 0.75,
+          "homing": 0.75
+        },
+        {
+          "agility": 0.8,
+          "gust": 0.75,
+          "extension": 0.72
+        },
+        {
+          "agility": 0.8,
+          "gust": 0.75,
+          "flammable": 0.7
+        },
+        {
+          "agility": 0.8,
+          "gust": 0.75,
+          "burning": 0.7
+        },
+        {
+          "agility": 0.8,
+          "gust": 0.75,
+          "brittle": 0.7
+        }
+      ]
+    },
+    {
+      "id": "cataclysm_catalyst",
+      "names": {
+        "zh_CN": "临界反应催化剂",
+        "en": "Critical-Phase Catalyst"
+      },
+      "tier": "ultra",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 1.15,
+          "burning": 0.65,
+          "shock": 0.65,
+          "brittle": 0.6
+        },
+        {
+          "damage_strength": 0.95,
+          "frost": 0.55,
+          "gravity": 0.55,
+          "brittle": 0.55,
+          "contraction": 0.5
+        },
+        {
+          "armor": 0.6,
+          "damage_strength": 0.6,
+          "brittle": 0.55,
+          "burning": 0.55
+        },
+        {
+          "damage_strength": 1.35,
+          "burning": 0.85,
+          "shock": 0.85,
+          "brittle": 0.85
+        },
+        {
+          "damage_strength": 1.15,
+          "burning": 0.8,
+          "flammable": 0.75,
+          "shock": 0.75
+        },
+        {
+          "damage_strength": 1.65,
+          "burning": 0.85,
+          "brittle": 0.85,
+          "shock": 0.85
+        }
+      ]
+    },
+    {
+      "id": "panacea_garden_broth",
+      "names": {
+        "zh_CN": "广谱复合营养液",
+        "en": "Broad-Spectrum Bio-Broth"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "heal_fraction": 0.65,
+          "armor": 0.55,
+          "agility": 0.5,
+          "wet": 0.5
+        },
+        {
+          "heal_fraction": 0.5,
+          "armor": 0.45,
+          "extension": 0.45,
+          "gust": 0.45,
+          "wet": 0.45
+        },
+        {
+          "heal_fraction": 1.05,
+          "armor": 0.7,
+          "shock": 0.6,
+          "gust": 0.6
+        },
+        {
+          "heal_fraction": 0.9,
+          "wet": 0.75,
+          "extension": 0.75,
+          "armor": 0.7
+        },
+        {
+          "heal_fraction": 0.85,
+          "wet": 0.7,
+          "agility": 0.7,
+          "extension": 0.7
+        },
+        {
+          "heal_fraction": 1.35,
+          "armor": 0.8,
+          "wet": 0.75,
+          "agility": 0.75
+        }
+      ]
+    },
+    {
+      "id": "storm_cauldron_soup",
+      "names": {
+        "zh_CN": "沸腾电离混液",
+        "en": "Boiling Ionized Soup"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "shock": 0.65,
+          "gust": 0.6,
+          "wet": 0.55,
+          "agility": 0.5
+        },
+        {
+          "shock": 0.55,
+          "gust": 0.5,
+          "homing": 0.5,
+          "extension": 0.45,
+          "damage_strength": 0.45
+        },
+        {
+          "agility": 0.8,
+          "shock": 0.75,
+          "burning": 0.7
+        },
+        {
+          "agility": 0.8,
+          "shock": 0.75,
+          "frost": 0.7
+        },
+        {
+          "agility": 0.8,
+          "shock": 0.75,
+          "gust": 0.75
+        },
+        {
+          "shock": 0.85,
+          "gust": 0.85,
+          "wet": 0.8,
+          "agility": 0.75
+        },
+        {
+          "extension": 0.78,
+          "shock": 0.72,
+          "gust": 0.7,
+          "blind": 0.65
+        },
+        {
+          "extension": 0.78,
+          "shock": 0.72,
+          "gust": 0.7,
+          "burning": 0.65
+        }
+      ]
+    },
+    {
+      "id": "primordial_ooze_broth",
+      "names": {
+        "zh_CN": "原生复合原浆",
+        "en": "Primordial Composite Ooze"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.5,
+          "heal_fraction": 0.45,
+          "adhesion": 0.5,
+          "wet": 0.5,
+          "gravity": 0.45
+        },
+        {
+          "damage_strength": 0.35,
+          "heal_fraction": 0.35,
+          "burning": 0.35,
+          "frost": 0.35,
+          "wet": 0.35
+        },
+        {
+          "wet": 0.25,
+          "heal_fraction": 0.2,
+          "adhesion": 0.25,
+          "agility": 0.25,
+          "armor": 0.25
+        },
+        {
+          "damage_strength": 0.26,
+          "burning": 0.26,
+          "frost": 0.26,
+          "wet": 0.26,
+          "armor": 0.26
+        },
+        {
+          "damage_strength": 0.3,
+          "heal_fraction": 0.28,
+          "wet": 0.3,
+          "adhesion": 0.28,
+          "blind": 0.28
+        },
+        {
+          "damage_strength": 0.32,
+          "wet": 0.32,
+          "armor": 0.32,
+          "extension": 0.3,
+          "agility": 0.3
+        }
+      ]
+    },
+    {
+      "id": "slag_bulwark_oil",
+      "names": {
+        "zh_CN": "耐压燃渣油",
+        "en": "Pressurized Slag Oil"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.45,
+          "burning": 0.45,
+          "armor": 0.55
+        },
+        {
+          "damage_strength": 0.3,
+          "burning": 0.3,
+          "armor": 0.72
+        },
+        {
+          "damage_strength": 0.65,
+          "burning": 0.65,
+          "armor": 0.75
+        },
+        {
+          "damage_strength": 0.35,
+          "burning": 0.55,
+          "flammable": 0.35,
+          "armor": 0.65
+        },
+        {
+          "damage_strength": 0.25,
+          "burning": 0.45,
+          "flammable": 0.3,
+          "armor": 0.65,
+          "heal_fraction": 0.12
+        }
+      ]
+    },
+    {
+      "id": "scalding_cinder_broth",
+      "names": {
+        "zh_CN": "高温沸灰液",
+        "en": "Scalding Ash Broth"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.4,
+          "burning": 0.4,
+          "wet": 0.55
+        },
+        {
+          "damage_strength": 0.28,
+          "burning": 0.28,
+          "wet": 0.72
+        },
+        {
+          "damage_strength": 0.55,
+          "burning": 0.55,
+          "wet": 0.35
+        },
+        {
+          "damage_strength": 0.3,
+          "burning": 0.55,
+          "flammable": 0.35,
+          "wet": 0.5
+        },
+        {
+          "damage_strength": 0.35,
+          "burning": 0.45,
+          "wet": 0.45,
+          "adhesion": 0.2
+        },
+        {
+          "damage_strength": 0.3,
+          "burning": 0.5,
+          "flammable": 0.3,
+          "wet": 0.4,
+          "adhesion": 0.2
+        }
+      ]
+    },
+    {
+      "id": "phoenix_blood_draft",
+      "names": {
+        "zh_CN": "热激再生血浆",
+        "en": "Thermo-Regen Bio-Fluid"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.4,
+          "burning": 0.4,
+          "heal_fraction": 0.25
+        },
+        {
+          "damage_strength": 0.65,
+          "burning": 0.65,
+          "heal_fraction": 0.15
+        },
+        {
+          "damage_strength": 0.3,
+          "burning": 0.3,
+          "heal_fraction": 0.5
+        },
+        {
+          "damage_strength": 0.25,
+          "burning": 0.55,
+          "flammable": 0.35,
+          "heal_fraction": 0.25
+        },
+        {
+          "damage_strength": 0.65,
+          "burning": 0.65,
+          "heal_fraction": 0.65
+        },
+        {
+          "heal_fraction": 1.15,
+          "burning": 0.75,
+          "damage_strength": 0.75,
+          "agility": 0.65
+        },
+        {
+          "heal_fraction": 1.15,
+          "burning": 0.75,
+          "damage_strength": 0.75,
+          "wet": 0.65
+        },
+        {
+          "heal_fraction": 1.15,
+          "burning": 0.75,
+          "damage_strength": 0.75,
+          "gravity": 0.65
+        }
+      ]
+    },
+    {
+      "id": "ember_lance_sap",
+      "names": {
+        "zh_CN": "延展燃蚀液",
+        "en": "Extended Pyro-Etch Fluid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.45,
+          "burning": 0.45,
+          "extension": 0.55
+        },
+        {
+          "damage_strength": 0.3,
+          "burning": 0.3,
+          "extension": 0.75
+        },
+        {
+          "damage_strength": 0.7,
+          "burning": 0.7,
+          "extension": 0.65
+        },
+        {
+          "damage_strength": 0.35,
+          "burning": 0.55,
+          "flammable": 0.35,
+          "extension": 0.55
+        },
+        {
+          "damage_strength": 0.45,
+          "burning": 0.55,
+          "flammable": 0.35,
+          "extension": 0.3
+        }
+      ]
+    },
+    {
+      "id": "charred_eclipse_ink",
+      "names": {
+        "zh_CN": "碳烟焦油墨",
+        "en": "Carbon-Soot Tar"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.45,
+          "burning": 0.45,
+          "blind": 0.45
+        },
+        {
+          "damage_strength": 0.65,
+          "burning": 0.65,
+          "blind": 0.55
+        },
+        {
+          "damage_strength": 0.35,
+          "burning": 0.6,
+          "flammable": 0.4,
+          "blind": 0.45
+        },
+        {
+          "damage_strength": 0.55,
+          "burning": 0.55,
+          "flammable": 0.35,
+          "blind": 0.65
+        },
+        {
+          "damage_strength": 0.9,
+          "burning": 0.8,
+          "blind": 0.7
+        }
+      ]
+    },
+    {
+      "id": "hoarfrost_spear_sap",
+      "names": {
+        "zh_CN": "延展冷蚀液",
+        "en": "Extended Cryo-Etch Fluid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.45,
+          "frost": 0.5,
+          "extension": 0.5
+        },
+        {
+          "damage_strength": 0.3,
+          "frost": 0.38,
+          "extension": 0.7
+        },
+        {
+          "damage_strength": 0.75,
+          "frost": 0.75,
+          "extension": 0.65
+        },
+        {
+          "damage_strength": 0.4,
+          "frost": 0.45,
+          "extension": 0.4,
+          "blind": 0.35
+        }
+      ]
+    },
+    {
+      "id": "abyssal_frost_ink",
+      "names": {
+        "zh_CN": "冷暗蚀刻墨",
+        "en": "Cryo-Shadow Etch Ink"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.45,
+          "frost": 0.5,
+          "blind": 0.5
+        },
+        {
+          "damage_strength": 0.3,
+          "frost": 0.38,
+          "blind": 0.65
+        },
+        {
+          "damage_strength": 0.75,
+          "frost": 0.75,
+          "blind": 0.75
+        },
+        {
+          "damage_strength": 0.45,
+          "frost": 0.45,
+          "burning": 0.4,
+          "blind": 0.45
+        }
+      ]
+    },
+    {
+      "id": "glacier_foam_brine",
+      "names": {
+        "zh_CN": "冰沫冷盐水",
+        "en": "Frosted Foam Brine"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "wet": 0.45,
+          "frost": 0.45,
+          "damage_strength": 0.35,
+          "adhesion": 0.2
+        },
+        {
+          "wet": 0.35,
+          "frost": 0.55,
+          "damage_strength": 0.4,
+          "adhesion": 0.15
+        },
+        {
+          "wet": 0.45,
+          "frost": 0.35,
+          "damage_strength": 0.25,
+          "armor": 0.35
+        },
+        {
+          "wet": 0.65,
+          "frost": 0.65,
+          "damage_strength": 0.55,
+          "adhesion": 0.45
+        },
+        {
+          "wet": 0.32,
+          "frost": 0.28,
+          "damage_strength": 0.28,
+          "adhesion": 0.12
+        }
+      ]
+    },
+    {
+      "id": "frosted_ember_tonic",
+      "names": {
+        "zh_CN": "冷热交替淬液",
+        "en": "Thermal-Cycle Quench Fluid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.5,
+          "burning": 0.5,
+          "frost": 0.45
+        },
+        {
+          "damage_strength": 0.35,
+          "burning": 0.55,
+          "flammable": 0.35,
+          "frost": 0.4
+        },
+        {
+          "damage_strength": 0.75,
+          "burning": 0.75,
+          "frost": 0.7
+        },
+        {
+          "damage_strength": 0.45,
+          "burning": 0.5,
+          "flammable": 0.3,
+          "frost": 0.4,
+          "blind": 0.35
+        },
+        {
+          "damage_strength": 1.15,
+          "burning": 0.85,
+          "frost": 0.75
+        },
+        {
+          "damage_strength": 1.15,
+          "burning": 0.85,
+          "brittle": 0.7
+        },
+        {
+          "damage_strength": 1.15,
+          "burning": 0.85,
+          "flammable": 0.75
+        }
+      ]
+    },
+    {
+      "id": "tempest_sanctuary_balm",
+      "names": {
+        "zh_CN": "气电护生膏",
+        "en": "Electro-Aero Shield Balm"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "heal_fraction": 0.85,
+          "shock": 0.7,
+          "gust": 0.65,
+          "armor": 0.65
+        },
+        {
+          "heal_fraction": 0.55,
+          "shock": 0.55,
+          "gust": 0.55,
+          "armor": 0.55
+        },
+        {
+          "heal_fraction": 1.1,
+          "blind": 0.7,
+          "shock": 0.55,
+          "gust": 0.5
+        },
+        {
+          "heal_fraction": 0.8,
+          "shock": 0.75,
+          "gust": 0.75
+        },
+        {
+          "heal_fraction": 1.35,
+          "shock": 0.8,
+          "gust": 0.75,
+          "armor": 0.75
+        }
+      ]
+    },
+    {
+      "id": "phoenix_hearth_elixir",
+      "names": {
+        "zh_CN": "热固化再生液",
+        "en": "Thermoset Regen Fluid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "heal_fraction": 0.9,
+          "armor": 0.75,
+          "flammable": 0.75
+        },
+        {
+          "heal_fraction": 1.55,
+          "armor": 0.85,
+          "flammable": 0.85
+        },
+        {
+          "heal_fraction": 0.65,
+          "burning": 0.65,
+          "contraction": 0.6,
+          "armor": 0.45
+        },
+        {
+          "heal_fraction": 0.75,
+          "armor": 0.7,
+          "flammable": 0.65,
+          "extension": 0.55
+        },
+        {
+          "heal_fraction": 0.55,
+          "burning": 0.55,
+          "armor": 0.6
+        }
+      ]
+    },
+    {
+      "id": "meteor_impact_slurry",
+      "names": {
+        "zh_CN": "高冲量压载浆",
+        "en": "High-Impulse Ballast Slurry"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.9,
+          "gravity": 0.75,
+          "extension": 0.65
+        },
+        {
+          "damage_strength": 0.9,
+          "gravity": 0.75,
+          "gust": 0.65
+        },
+        {
+          "damage_strength": 0.9,
+          "gravity": 0.75,
+          "flammable": 0.65
+        },
+        {
+          "damage_strength": 0.9,
+          "gravity": 0.75,
+          "adhesion": 0.65
+        },
+        {
+          "damage_strength": 1.75,
+          "gravity": 0.9,
+          "extension": 0.6
+        },
+        {
+          "damage_strength": 1.75,
+          "gravity": 0.9,
+          "wet": 0.65
+        }
+      ]
+    },
+    {
+      "id": "crimson_vital_ichor",
+      "names": {
+        "zh_CN": "双向活性血浆",
+        "en": "Dual-Active Bio-Plasma"
+      },
+      "tier": "ultra",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 1.85,
+          "heal_fraction": 1.85
+        },
+        {
+          "damage_strength": 1.65,
+          "heal_fraction": 1.65,
+          "armor": 0.7
+        },
+        {
+          "damage_strength": 1.75,
+          "heal_fraction": 1.75,
+          "blind": 0.65
+        },
+        {
+          "damage_strength": 1.75,
+          "heal_fraction": 1.75,
+          "burning": 0.65
+        },
+        {
+          "damage_strength": 2.1,
+          "heal_fraction": 2.1
+        },
+        {
+          "damage_strength": 1.8,
+          "heal_fraction": 1.8,
+          "armor": 0.75,
+          "blind": 0.75
+        },
+        {
+          "damage_strength": 1.8,
+          "heal_fraction": 1.8,
+          "burning": 0.75,
+          "frost": 0.75
+        },
+        {
+          "damage_strength": 1.8,
+          "heal_fraction": 1.8,
+          "agility": 0.75,
+          "gust": 0.75
+        },
+        {
+          "damage_strength": 1.8,
+          "heal_fraction": 1.8,
+          "adhesion": 0.75,
+          "brittle": 0.75
+        },
+        {
+          "damage_strength": 1.8,
+          "heal_fraction": 1.8,
+          "shock": 0.75,
+          "gravity": 0.75
+        }
+      ]
+    },
+    {
+      "id": "thunder_singularity_serum",
+      "names": {
+        "zh_CN": "聚束磁电原液",
+        "en": "Focused Magneto-Arc Fluid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.95,
+          "shock": 0.85,
+          "gust": 0.7
+        },
+        {
+          "damage_strength": 0.95,
+          "shock": 0.85,
+          "extension": 0.65
+        },
+        {
+          "damage_strength": 1.15,
+          "homing": 0.8,
+          "contraction": 0.75,
+          "gravity": 0.7
+        },
+        {
+          "damage_strength": 1.75,
+          "shock": 0.9,
+          "gust": 0.75
+        }
+      ]
+    },
+    {
+      "id": "woven_horizon_elixir",
+      "names": {
+        "zh_CN": "广域织网溶胶",
+        "en": "Wide-Mesh Polymer Sol"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "extension": 0.78,
+          "agility": 0.65,
+          "armor": 0.6
+        },
+        {
+          "extension": 0.75,
+          "damage_strength": 0.5,
+          "armor": 0.55
+        },
+        {
+          "extension": 0.75,
+          "adhesion": 0.6,
+          "wet": 0.55
+        },
+        {
+          "extension": 0.75,
+          "gravity": 0.6,
+          "agility": 0.55
+        },
+        {
+          "extension": 0.55,
+          "damage_strength": 0.3,
+          "armor": 0.4
+        }
+      ]
+    },
+    {
+      "id": "quagmire_skitter_gel",
+      "names": {
+        "zh_CN": "高阻滑移凝胶",
+        "en": "Shear-Thinning Mire Gel"
+      },
+      "tier": "mid",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "adhesion": 0.8,
+          "agility": 0.7,
+          "wet": 0.65
+        },
+        {
+          "adhesion": 0.8,
+          "agility": 0.65,
+          "brittle": 0.6
+        },
+        {
+          "adhesion": 0.8,
+          "wet": 0.6,
+          "armor": 0.6
+        },
+        {
+          "adhesion": 0.75,
+          "agility": 0.55,
+          "damage_strength": 0.45,
+          "blind": 0.4
+        },
+        {
+          "adhesion": 0.85,
+          "agility": 0.75,
+          "heal_fraction": 0.6
+        },
+        {
+          "adhesion": 0.8,
+          "agility": 0.72,
+          "homing": 0.68
+        },
+        {
+          "adhesion": 0.8,
+          "agility": 0.72,
+          "extension": 0.68
+        },
+        {
+          "adhesion": 0.8,
+          "agility": 0.72,
+          "gravity": 0.68
+        },
+        {
+          "adhesion": 0.8,
+          "homing": 0.7,
+          "extension": 0.68
+        }
+      ]
+    },
+    {
+      "id": "dark_well_sludge",
+      "names": {
+        "zh_CN": "暗沉重质淤泥",
+        "en": "Dark-Well Corrosive Sludge"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "gravity": 0.8,
+          "blind": 0.75,
+          "flammable": 0.65
+        },
+        {
+          "gravity": 0.8,
+          "blind": 0.75,
+          "wet": 0.65
+        },
+        {
+          "gravity": 0.8,
+          "blind": 0.75,
+          "shock": 0.65
+        },
+        {
+          "gravity": 0.75,
+          "flammable": 0.65,
+          "wet": 0.65
+        },
+        {
+          "gravity": 0.75,
+          "brittle": 0.65,
+          "agility": 0.6
+        }
+      ]
+    },
+    {
+      "id": "iron_snare_resin",
+      "names": {
+        "zh_CN": "高粘锁紧树脂",
+        "en": "Snare-Lock Resin"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "adhesion": 0.8,
+          "contraction": 0.78,
+          "flammable": 0.65
+        },
+        {
+          "adhesion": 0.8,
+          "contraction": 0.78,
+          "agility": 0.65
+        },
+        {
+          "adhesion": 0.8,
+          "contraction": 0.78,
+          "gravity": 0.65
+        },
+        {
+          "adhesion": 0.8,
+          "contraction": 0.78,
+          "homing": 0.65
+        },
+        {
+          "adhesion": 0.8,
+          "contraction": 0.78,
+          "blind": 0.65
+        }
+      ]
+    },
+    {
+      "id": "frostbolt_arc_serum",
+      "names": {
+        "zh_CN": "冷导示踪电液",
+        "en": "Cryo-Tracer Electrolyte"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "homing": 0.8,
+          "frost": 0.8,
+          "shock": 0.7
+        },
+        {
+          "homing": 0.8,
+          "frost": 0.8,
+          "brittle": 0.7
+        },
+        {
+          "homing": 0.8,
+          "frost": 0.8,
+          "extension": 0.7
+        },
+        {
+          "homing": 0.8,
+          "frost": 0.8,
+          "flammable": 0.65
+        },
+        {
+          "homing": 0.7,
+          "frost": 0.7,
+          "agility": 0.65
+        }
+      ]
+    },
+    {
+      "id": "implosion_volt_mercury",
+      "names": {
+        "zh_CN": "缩压电爆液",
+        "en": "Implosion Arc Fluid"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "contraction": 0.8,
+          "shock": 0.75,
+          "gust": 0.75
+        },
+        {
+          "contraction": 0.8,
+          "shock": 0.75,
+          "homing": 0.65
+        },
+        {
+          "contraction": 0.8,
+          "gust": 0.75,
+          "gravity": 0.65
+        },
+        {
+          "contraction": 0.8,
+          "shock": 0.75,
+          "burning": 0.65
+        },
+        {
+          "contraction": 0.75,
+          "gust": 0.7,
+          "armor": 0.65
+        }
+      ]
+    },
+    {
+      "id": "eclipse_canopy_ink",
+      "names": {
+        "zh_CN": "广域遮光烟墨",
+        "en": "Wide-Field Blackout Ink"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "extension": 0.8,
+          "blind": 0.78,
+          "gravity": 0.7
+        },
+        {
+          "extension": 0.8,
+          "blind": 0.78,
+          "contraction": 0.65
+        },
+        {
+          "extension": 0.8,
+          "blind": 0.78,
+          "homing": 0.65
+        },
+        {
+          "extension": 0.8,
+          "blind": 0.78,
+          "frost": 0.65
+        },
+        {
+          "extension": 0.8,
+          "blind": 0.78,
+          "gust": 0.65
+        }
+      ]
+    },
+    {
+      "id": "shatterplate_vanguard",
+      "names": {
+        "zh_CN": "脆甲复合浆",
+        "en": "Shatterplate Composite"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "armor": 0.78,
+          "brittle": 0.78,
+          "damage_strength": 0.65
+        },
+        {
+          "armor": 0.78,
+          "brittle": 0.78,
+          "frost": 0.65
+        },
+        {
+          "armor": 0.78,
+          "brittle": 0.78,
+          "extension": 0.65
+        },
+        {
+          "armor": 0.78,
+          "brittle": 0.78,
+          "shock": 0.65
+        },
+        {
+          "armor": 0.78,
+          "brittle": 0.78,
+          "contraction": 0.65
+        }
+      ]
+    },
+    {
+      "id": "alchemical_wash_water",
+      "names": {
+        "zh_CN": "炼金漂洗水",
+        "en": "Alchemical Wash Water"
+      },
+      "tier": "low",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "damage_strength": 0.12,
+          "heal_fraction": 0.08,
+          "wet": 0.14,
+          "adhesion": 0.08
+        },
+        {
+          "damage_strength": 0.1,
+          "heal_fraction": 0.08,
+          "wet": 0.12,
+          "adhesion": 0.07,
+          "agility": 0.1
+        },
+        {
+          "damage_strength": 0.12,
+          "burning": 0.12,
+          "frost": 0.1,
+          "heal_fraction": 0.08
+        },
+        {
+          "damage_strength": 0.14,
+          "armor": 0.15,
+          "blind": 0.14,
+          "wet": 0.12
+        },
+        {
+          "damage_strength": 0.14,
+          "armor": 0.15,
+          "burning": 0.14,
+          "adhesion": 0.1
+        },
+        {
+          "damage_strength": 0.14,
+          "frost": 0.12,
+          "extension": 0.14,
+          "blind": 0.12
+        },
+        {
+          "damage_strength": 0.14,
+          "agility": 0.14,
+          "adhesion": 0.12,
+          "blind": 0.12
+        },
+        {
+          "armor": 0.15,
+          "blind": 0.14,
+          "adhesion": 0.12,
+          "agility": 0.12,
+          "burning": 0.12
+        },
+        {
+          "heal_fraction": 0.1,
+          "armor": 0.15,
+          "extension": 0.14,
+          "wet": 0.14,
+          "adhesion": 0.1
+        },
+        {
+          "damage_strength": 0.12,
+          "burning": 0.12,
+          "flammable": 0.12,
+          "agility": 0.12
+        },
+        {
+          "damage_strength": 0.15,
+          "heal_fraction": 0.1,
+          "extension": 0.15,
+          "blind": 0.15
+        },
+        {
+          "damage_strength": 0.14,
+          "armor": 0.14,
+          "extension": 0.14,
+          "blind": 0.14
+        }
+      ]
+    },
+    {
+      "id": "forgecore_slag_oil",
+      "names": {
+        "zh_CN": "炉心缩燃渣油",
+        "en": "Forgecore Slag Oil"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "burning": 0.8,
+          "contraction": 0.72,
+          "armor": 0.7
+        },
+        {
+          "burning": 0.8,
+          "contraction": 0.72,
+          "adhesion": 0.65
+        },
+        {
+          "burning": 0.8,
+          "contraction": 0.72,
+          "shock": 0.65
+        },
+        {
+          "burning": 0.8,
+          "contraction": 0.72,
+          "gust": 0.65
+        },
+        {
+          "burning": 0.78,
+          "gravity": 0.78,
+          "extension": 0.68
+        },
+        {
+          "burning": 0.78,
+          "gravity": 0.78,
+          "frost": 0.68
+        },
+        {
+          "burning": 0.78,
+          "gravity": 0.78,
+          "adhesion": 0.68
+        }
+      ]
+    },
+    {
+      "id": "bastion_horizon_gel",
+      "names": {
+        "zh_CN": "广域重压护浆",
+        "en": "Wide-Field Ballast Gel"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "extension": 0.8,
+          "armor": 0.75,
+          "gravity": 0.7
+        },
+        {
+          "extension": 0.8,
+          "armor": 0.75,
+          "brittle": 0.7
+        },
+        {
+          "extension": 0.8,
+          "armor": 0.75,
+          "gust": 0.7
+        },
+        {
+          "extension": 0.8,
+          "armor": 0.75,
+          "adhesion": 0.7
+        },
+        {
+          "extension": 0.8,
+          "armor": 0.75,
+          "wet": 0.68
+        }
+      ]
+    },
+    {
+      "id": "nighthawk_prism_ink",
+      "names": {
+        "zh_CN": "暗场制导烟墨",
+        "en": "Dark-Field Guidance Ink"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "homing": 0.8,
+          "blind": 0.75,
+          "gust": 0.7
+        },
+        {
+          "homing": 0.8,
+          "blind": 0.75,
+          "contraction": 0.7
+        },
+        {
+          "homing": 0.8,
+          "blind": 0.75,
+          "gravity": 0.7
+        },
+        {
+          "homing": 0.8,
+          "blind": 0.75,
+          "extension": 0.7
+        },
+        {
+          "homing": 0.8,
+          "blind": 0.75,
+          "shock": 0.68
+        }
+      ]
+    },
+    {
+      "id": "arc_naphtha_elixir",
+      "names": {
+        "zh_CN": "电弧石脑油",
+        "en": "Arc-Naphtha Fuel"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "shock": 0.82,
+          "flammable": 0.78,
+          "wet": 0.7
+        },
+        {
+          "shock": 0.82,
+          "flammable": 0.78,
+          "contraction": 0.7
+        },
+        {
+          "shock": 0.82,
+          "flammable": 0.78,
+          "armor": 0.7
+        },
+        {
+          "shock": 0.82,
+          "flammable": 0.78,
+          "brittle": 0.68
+        },
+        {
+          "shock": 0.82,
+          "flammable": 0.78,
+          "adhesion": 0.68
+        }
+      ]
+    },
+    {
+      "id": "rime_dancer_tonic",
+      "names": {
+        "zh_CN": "低温速导试液",
+        "en": "Cryo-Kinetic Reagent"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "agility": 0.8,
+          "frost": 0.78,
+          "brittle": 0.7
+        },
+        {
+          "agility": 0.8,
+          "frost": 0.78,
+          "contraction": 0.7
+        },
+        {
+          "agility": 0.8,
+          "frost": 0.78,
+          "shock": 0.7
+        },
+        {
+          "agility": 0.8,
+          "frost": 0.78,
+          "extension": 0.7
+        },
+        {
+          "agility": 0.8,
+          "frost": 0.78,
+          "blind": 0.68
+        }
+      ]
+    },
+    {
+      "id": "wither_seeker_venom",
+      "names": {
+        "zh_CN": "靶向脆蚀试剂",
+        "en": "Targeted Brittle Reagent"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "brittle": 0.8,
+          "blind": 0.75,
+          "homing": 0.72
+        },
+        {
+          "brittle": 0.8,
+          "blind": 0.75,
+          "agility": 0.7
+        },
+        {
+          "brittle": 0.8,
+          "blind": 0.75,
+          "adhesion": 0.7
+        },
+        {
+          "brittle": 0.8,
+          "blind": 0.75,
+          "burning": 0.7
+        },
+        {
+          "brittle": 0.8,
+          "blind": 0.75,
+          "contraction": 0.68
+        }
+      ]
+    },
+    {
+      "id": "tidal_rust_brine",
+      "names": {
+        "zh_CN": "潮蚀铁锈卤",
+        "en": "Tidal-Rust Brine"
+      },
+      "tier": "high",
+      "priority_bias": 0.0,
+      "anchors": [
+        {
+          "wet": 0.78,
+          "brittle": 0.78,
+          "adhesion": 0.7
+        },
+        {
+          "wet": 0.78,
+          "brittle": 0.78,
+          "contraction": 0.7
+        },
+        {
+          "wet": 0.78,
+          "brittle": 0.78,
+          "flammable": 0.7
+        },
+        {
+          "wet": 0.78,
+          "brittle": 0.78,
+          "gust": 0.7
+        },
+        {
+          "wet": 0.8,
+          "armor": 0.82,
+          "adhesion": 0.7
+        },
+        {
+          "wet": 0.8,
+          "armor": 0.82,
+          "shock": 0.7
+        },
+        {
+          "wet": 0.8,
+          "armor": 0.82,
+          "frost": 0.7
+        },
+        {
+          "wet": 0.8,
+          "armor": 0.82,
+          "flammable": 0.68
+        }
+      ]
+    }
+  ]
+}

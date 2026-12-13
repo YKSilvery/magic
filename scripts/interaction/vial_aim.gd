@@ -3,6 +3,9 @@ extends Node3D
 const Flight := preload("res://scripts/world/thrown_vial.gd")
 const PREVIEW_INTERVAL := 0.07
 const DOT_COUNT := 58
+const MAX_THROW_RANGE := 12.0
+const MIN_FLIGHT_TIME := 0.35
+const MAX_FLIGHT_TIME := 1.15
 
 var held: ItemInstance
 var seconds := 0.0
@@ -49,12 +52,23 @@ func launch_point(player: PlayerController) -> Vector3:
 	return player.global_position + Vector3.UP * (0.72 * player.get_body_height())
 
 func launch_velocity(player: PlayerController, aim: Vector3) -> Vector3:
-	var delta_pos := aim - player.global_position
-	var dir := Vector3(delta_pos.x, 0.0, delta_pos.z).normalized()
-	if dir.is_zero_approx():
-		dir = Vector3.FORWARD
-	var strength := clampf(inverse_lerp(GameConfig.JUMP_CHARGE_MIN, GameConfig.JUMP_CHARGE_MAX, seconds), 0.0, 1.0)
-	return dir * lerpf(2.4, 9.0, strength) + Vector3.UP * lerpf(2.4, 5.8, strength)
+	var start := launch_point(player)
+	var delta_xz := Vector3(aim.x - start.x, 0.0, aim.z - start.z)
+	var horiz_dist := delta_xz.length()
+	var target := aim
+	if horiz_dist > MAX_THROW_RANGE:
+		var dir := delta_xz / horiz_dist
+		target = Vector3(start.x + dir.x * MAX_THROW_RANGE, aim.y, start.z + dir.z * MAX_THROW_RANGE)
+		horiz_dist = MAX_THROW_RANGE
+	var dy := target.y - start.y
+	var flight_time := clampf(0.32 + horiz_dist * 0.068, MIN_FLIGHT_TIME, MAX_FLIGHT_TIME)
+	if dy > 0.0:
+		var min_climb_time := sqrt(dy * 2.0 / GameConfig.GRAVITY) + 0.22
+		flight_time = maxf(flight_time, min_climb_time)
+	var vx := (target.x - start.x) / flight_time
+	var vz := (target.z - start.z) / flight_time
+	var vy := (dy + 0.5 * GameConfig.GRAVITY * flight_time * flight_time) / flight_time
+	return Vector3(vx, vy, vz)
 
 func refresh(delta: float, player: PlayerController, aim: Vector3, world: WorldController) -> void:
 	seconds = minf(seconds + delta, GameConfig.JUMP_CHARGE_MAX)
@@ -74,7 +88,7 @@ func refresh(delta: float, player: PlayerController, aim: Vector3, world: WorldC
 			var normal: Vector3 = hit.normal
 			if normal.is_zero_approx():
 				normal = Vector3.UP
-			var radius := held.get_def().shatter_radius
+			var radius := Flight.splash_radius(held)
 			landing.global_transform = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * radius), hit.position + normal * 0.04)
 			landing.show()
 			break
@@ -98,4 +112,10 @@ func release(inventory: Inventory, player: PlayerController, aim: Vector3, world
 	var projectile := Flight.new()
 	parent.add_child(projectile)
 	projectile.launch(vessel, start, velocity, world)
+	if is_inside_tree():
+		get_tree().call_group("shared_enemy_network", "broadcast_projectile_visual", "thrown_vial", {
+			"item_id": vessel.item_id,
+			"start": start,
+			"velocity": velocity,
+		})
 	return true

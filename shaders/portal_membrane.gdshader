@@ -2,6 +2,9 @@ shader_type spatial;
 render_mode unshaded, cull_disabled;
 
 global uniform float sim_time;
+uniform vec4 deep_color : source_color = vec4(0.025, 0.38, 0.78, 1.0);
+uniform vec4 shimmer_color : source_color = vec4(0.12, 0.72, 0.94, 1.0);
+uniform vec4 rim_color : source_color = vec4(0.55, 0.95, 1.0, 1.0);
 
 void vertex() {
 	VERTEX.z += 0.025 * sin(UV.y * 8.0 - sim_time * 1.8) * sin(UV.x * 3.14159);
@@ -18,7 +21,7 @@ void fragment() {
 	float rim = 1.0 - smoothstep(0.0, 0.072, edge);
 	float wave = sin(p.x * 6.0 + sin(p.y * 9.0 - sim_time) + p.y * 14.0 - sim_time * 2.0);
 	float shimmer = smoothstep(0.58, 1.0, wave);
-	ALBEDO = mix(vec3(0.025, 0.38, 0.78), vec3(0.12, 0.72, 0.94), shimmer * 0.55);
-	ALBEDO = mix(ALBEDO, vec3(0.55, 0.95, 1.0), rim);
+	ALBEDO = mix(deep_color.rgb, shimmer_color.rgb, shimmer * 0.55);
+	ALBEDO = mix(ALBEDO, rim_color.rgb, rim);
 	ALPHA = 0.54 + rim * 0.40 + shimmer * 0.06;
 }

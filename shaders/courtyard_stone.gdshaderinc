@@ -44,14 +44,16 @@ vec3 court_paving(vec2 world_xz, vec3 uv, vec4 page, vec3 sample_data) {
 		stone = mix(stone, tip ? lit : root, grass ? 0.89 : 0.80);
 	}
 
-	// Four surviving lengths of an inset mineral ring, close to the altar.
-	vec2 relative = world_xz - page.xy;
-	vec2 courtyard_axis_x = vec2(cos(page.w), sin(page.w));
-	vec2 local = vec2(dot(relative, courtyard_axis_x), dot(relative, vec2(-courtyard_axis_x.y, courtyard_axis_x.x)));
-	vec2 p = abs(local - vec2(0.0, -1.5));
-	float radius = max(max(p.x, p.y), (p.x + p.y) * 0.707107);
-	if (!joint && min(p.x, p.y) > 0.60 && abs(radius - 3.08) < 0.069) {
-		stone = mix(stone, vec3(0.253, 0.315, 0.294), 0.72);
+	// Four surviving lengths of an inset mineral ring, close to the courtyard altar.
+	if (abs(page.w) < 10.0) {
+		vec2 relative = world_xz - page.xy;
+		vec2 courtyard_axis_x = vec2(cos(page.w), sin(page.w));
+		vec2 local = vec2(dot(relative, courtyard_axis_x), dot(relative, vec2(-courtyard_axis_x.y, courtyard_axis_x.x)));
+		vec2 p = abs(local - vec2(0.0, -1.5));
+		float radius = max(max(p.x, p.y), (p.x + p.y) * 0.707107);
+		if (!joint && min(p.x, p.y) > 0.60 && abs(radius - 3.08) < 0.069) {
+			stone = mix(stone, vec3(0.253, 0.315, 0.294), 0.72);
+		}
 	}
 	return stone;
 }

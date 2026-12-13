@@ -243,10 +243,10 @@ func _extend_spikes(animated: bool) -> void:
 	tween.tween_property(blades, "scale:y", 0.35, 0.25)
 
 func get_hover_info(_detailed: bool) -> Dictionary:
-	return {"title": "古代穿刺机关" if kind == "spikes" else "古代弹板", "body": "机关已触发，可用锤力拆解。", "accent": Color("#c5b584")}
+	return {"title": "古代穿刺机关" if kind == "spikes" else "古代弹板", "body": "机关已触发，可用镐拆解。", "accent": Color("#c5b584")}
 
 func get_interaction_responses(_context: Dictionary) -> Dictionary:
-	return {"hammer": 1.0} if revealed and not spent and not is_collapsed_disabled else {}
+	return {"pick": 1.0} if revealed and not spent and not is_collapsed_disabled else {}
 
 func play_harvest_contact(hit_from: Vector3) -> void:
 	# Only revealed, salvageable mechanisms accept this contact.

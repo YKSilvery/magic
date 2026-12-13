@@ -21,6 +21,19 @@ func _ready() -> void:
 func is_replica() -> bool:
 	return get_parent().active() and not multiplayer.is_server()
 
+func clear_pending_without_refund() -> void:
+	_pending.clear()
+	_incoming_state.clear()
+	_last_state.clear()
+	if _replica_warping:
+		if _warp != null:
+			_warp.reset()
+		var session := get_parent()
+		if session != null and session.game != null and session.game.persistent_base != null:
+			session.game.persistent_base.set_door_locked(false)
+			session.game.persistent_base.set_entry_open_immediate()
+	_replica_warping = false
+
 func _process(delta: float) -> void:
 	var session := get_parent()
 	var game = session.game
@@ -39,12 +52,13 @@ func _process(delta: float) -> void:
 		if _replica_warping:
 			_warp.reset()
 			game.persistent_base.set_door_locked(false)
+			game.persistent_base.set_entry_open_immediate()
 		_replica_warping = false
 		for id in _pending.keys():
 			_receive_result(id, false, "与主机的连接已断开。")
 		return
 	if is_replica():
-		if not game.is_generating_world and not _incoming_state.is_empty() and not _applying_state:
+		if not game.is_generating_world and not game.in_prep_lab and not game.prep_lab_return_pending and not session._world_transfer_pending and not _incoming_state.is_empty() and not _applying_state:
 			_apply_remote_state()
 		return
 	for peer in _last_request_by_peer.keys():
@@ -68,6 +82,9 @@ func _state() -> Dictionary:
 func _publish() -> void:
 	var session := get_parent()
 	if not session.active() or not multiplayer.is_server():
+		return
+	var game = session.game
+	if game.is_generating_world or game.in_prep_lab or game.prep_lab_return_pending:
 		return
 	var state := _state()
 	if state.is_empty() or state == _last_state:
@@ -136,6 +153,7 @@ func _apply_remote_state() -> void:
 		game.player.reset_position(Vector3(0, 0.15, 0.8))
 	if was_warping and not _replica_warping:
 		RenderingServer.global_shader_parameter_set("warp_phase", 0.0)
+		base.play_entry_opening()
 		if changed_world or old_layer == 2:
 			_warp.warp_completed.emit(game.world_controller.get_current_world_id())
 	_applying_state = false
@@ -152,15 +170,18 @@ func request_fuel(max_units: int, callback: Callable) -> void:
 	var inventory: Inventory = get_parent().game.inventory
 	var originals := {}
 	for vessel in inventory.get_containers(true):
-		originals[vessel] = float(vessel.contents.get("fuel", 0.0))
+		if vessel.is_warp_fuel():
+			originals[vessel] = ItemInstance.new(vessel.item_id, vessel.count, vessel.durability, vessel.contents, vessel.states)
 	var moved := inventory.consume_fuel_units(max_units)
 	if moved <= 0.0:
 		return
 	var drawn := {}
-	for vessel in originals:
-		var amount := float(originals[vessel]) - float(vessel.contents.get("fuel", 0.0))
+	for vessel: ItemInstance in originals:
+		var portion: ItemInstance = originals[vessel]
+		var amount := portion.get_contents_total_units() - vessel.get_contents_total_units()
 		if amount > 0.0:
-			drawn[vessel] = amount
+			portion.contents = portion.get_drink_sample(amount)
+			drawn[vessel] = portion
 	_submit("fuel", moved, callback, drawn)
 
 func request_repair(callback: Callable) -> void:
@@ -207,8 +228,13 @@ func _perform(action: String, amount: float, peer: int) -> Dictionary:
 	match action:
 		"warp":
 			for member in get_parent().ready_peers:
-				if not game.cargo_tracker.is_player_inside_ship(_actor(int(member))):
-					return {"ok": false, "reason": "等待所有队友进入飞船后才能启动跃迁。"}
+				var m_actor := _actor(int(member))
+				if not is_instance_valid(m_actor):
+					continue
+				if m_actor.has_method("is_alive") and not bool(m_actor.call("is_alive")):
+					continue
+				if not game.cargo_tracker.is_player_inside_ship(m_actor):
+					return {"ok": false, "reason": "等待所有存活队友进入飞船后才能启动跃迁。"}
 			return warp.start_warp()
 		"fuel":
 			if is_finite(amount) and amount > 0.0 and amount <= 10000.0 and not base.is_device_broken("warp_core"):
@@ -250,14 +276,12 @@ func _return_reservation(pending: Dictionary) -> void:
 				game.interaction_controller.spawn_physical_item(item, game.player.global_position)
 	elif pending.action == "fuel":
 		for vessel: ItemInstance in reserved:
-			var remaining := float(reserved[vessel])
+			var portion: ItemInstance = reserved[vessel]
 			if inventory.owns_instance(vessel):
-				remaining -= float(vessel.add_mixture({"fuel": remaining}).get("fuel", 0.0))
-			if remaining > 0.0:
+				portion.transfer_to(vessel, INF)
+			while portion.get_contents_total_units() > 0.0:
 				var bottle := ItemInstance.new("glass_vial")
-				while remaining > 0.0:
-					bottle.add_mixture({"fuel": remaining})
-					remaining -= bottle.get_contents_total_units()
-					game.interaction_controller.spawn_physical_item(bottle, game.player.global_position)
-					bottle = ItemInstance.new("glass_vial")
+				if portion.transfer_to(bottle, INF).is_empty():
+					break
+				game.interaction_controller.spawn_physical_item(bottle, game.player.global_position)
 		inventory.inventory_changed.emit()

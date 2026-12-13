@@ -16,7 +16,9 @@ var arrow_scale: float = 0.13
 var active: bool = false
 var _elapsed: float = 0.0
 var _arrow_mesh: ArrayMesh
+var _shadow_mesh: ArrayMesh
 var _arrow_material: StandardMaterial3D
+var _shadow_material: StandardMaterial3D
 var _arrows: Dictionary = {} # PhysicalItem -> MeshInstance3D
 var _phases: Dictionary = {} # PhysicalItem -> float
 
@@ -25,15 +27,29 @@ func _ready() -> void:
 
 func _ensure_resources() -> void:
 	if _arrow_mesh == null:
-		_arrow_mesh = _build_downward_arrow_mesh()
+		_arrow_mesh = _build_downward_arrow_mesh(Vector2.ZERO, 0.0)
+	if _shadow_mesh == null:
+		# 2D billboard-space black drop-shadow slightly behind & offset down-right
+		_shadow_mesh = _build_downward_arrow_mesh(Vector2(0.055, -0.055), 0.045)
 	if _arrow_material == null:
 		_arrow_material = StandardMaterial3D.new()
 		_arrow_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		_arrow_material.albedo_color = Color(1.0, 1.0, 1.0, 1.0)
 		_arrow_material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 		_arrow_material.no_depth_test = true
+		_arrow_material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 		_arrow_material.render_priority = 10
 		_arrow_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if _shadow_material == null:
+		_shadow_material = StandardMaterial3D.new()
+		_shadow_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_shadow_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_shadow_material.albedo_color = Color(0.0, 0.0, 0.0, 0.76)
+		_shadow_material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		_shadow_material.no_depth_test = true
+		_shadow_material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		_shadow_material.render_priority = 9
+		_shadow_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 func set_beacons_active(enabled: bool) -> void:
 	if active == enabled:
@@ -108,6 +124,12 @@ func _sync_and_update_arrows() -> void:
 			arrow.material_override = _arrow_material
 			arrow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			arrow.scale = Vector3.ONE * arrow_scale
+			var shadow := MeshInstance3D.new()
+			shadow.name = "Shadow"
+			shadow.mesh = _shadow_mesh
+			shadow.material_override = _shadow_material
+			shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			arrow.add_child(shadow)
 			add_child(arrow)
 			_arrows[pi] = arrow
 			_phases[pi] = fmod(float(absi(pi.get_instance_id()) % 97) * 0.6180339, TAU)
@@ -126,22 +148,25 @@ func _clear_all_arrows() -> void:
 	_arrows.clear()
 	_phases.clear()
 
-static func _build_downward_arrow_mesh() -> ArrayMesh:
+static func _build_downward_arrow_mesh(offset_xy: Vector2 = Vector2.ZERO, expand: float = 0.0) -> ArrayMesh:
 	# Compact, crisp downward-pointing arrow in XY plane (tip at y=0, short shaft y=0.42..0.78)
+	var ox := offset_xy.x
+	var oy := offset_xy.y
+	var e := maxf(0.0, expand)
 	var verts := PackedVector3Array([
 		# Compact vertical shaft (2 triangles, length 0.36)
-		Vector3(-0.09, 0.42, 0.0),
-		Vector3(0.09, 0.42, 0.0),
-		Vector3(0.09, 0.78, 0.0),
+		Vector3(-0.09 - e + ox, 0.42 - e + oy, 0.0),
+		Vector3(0.09 + e + ox, 0.42 - e + oy, 0.0),
+		Vector3(0.09 + e + ox, 0.78 + e + oy, 0.0),
 
-		Vector3(-0.09, 0.42, 0.0),
-		Vector3(0.09, 0.78, 0.0),
-		Vector3(-0.09, 0.78, 0.0),
+		Vector3(-0.09 - e + ox, 0.42 - e + oy, 0.0),
+		Vector3(0.09 + e + ox, 0.78 + e + oy, 0.0),
+		Vector3(-0.09 - e + ox, 0.78 + e + oy, 0.0),
 
 		# Crisp downward arrowhead triangle
-		Vector3(-0.30, 0.45, 0.0),
-		Vector3(0.30, 0.45, 0.0),
-		Vector3(0.0, 0.0, 0.0),
+		Vector3(-0.30 - e * 1.45 + ox, 0.45 + e * 0.75 + oy, 0.0),
+		Vector3(0.30 + e * 1.45 + ox, 0.45 + e * 0.75 + oy, 0.0),
+		Vector3(0.0 + ox, 0.0 - e * 1.45 + oy, 0.0),
 	])
 	var norms := PackedVector3Array()
 	norms.resize(verts.size())

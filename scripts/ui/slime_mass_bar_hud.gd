@@ -1,12 +1,15 @@
 class_name SlimeMassBarHUD
 extends Control
 
-const _UIPanelStyle = preload("res://scripts/ui/ui_panel_style.gd")
+const _UIPanelStyle = preload("res://scripts/ui/hud_legacy_style.gd")
 
 const PX: int = 4
 const BADGE_ICON_SIZE := 36
 const BADGE_SPACING := 46
-const BAR_HEIGHT_UNITS: int = 7
+const BADGE_WIGGLE_FPS := 36.0
+const BADGE_WIGGLE_MAX_OFFSET := Vector2.ONE
+const SINKING_BADGE := "sinking"
+const BAR_HEIGHT_UNITS := 7
 const BAR_MIN_OUTLINE_UNITS: int = 12
 const BAR_MAX_INNER_UNITS: int = 126
 const MASS_LINEAR_KNEE_KG: float = 120.0
@@ -39,24 +42,33 @@ func _ready() -> void:
 	add_child(_status_tip)
 	_status_tip.hide()
 	for id: String in SlimeStats.StatusEffects.DISPLAY:
-		var badge := TextureRect.new()
-		badge.texture = _UIPanelStyle.Icons.get_icon(SlimeStats.StatusEffects.DISPLAY[id][2])
-		badge.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		badge.size = Vector2.ONE * BADGE_ICON_SIZE
-		var frame := Panel.new()
-		frame.show_behind_parent = true
-		frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		frame.position = Vector2(-3,-3)
-		frame.size = Vector2.ONE * (BADGE_ICON_SIZE + 6)
-		frame.add_theme_stylebox_override("panel", _UIPanelStyle.make_chamfer_panel(2, 2, _UIPanelStyle.INK, _UIPanelStyle.CREAM, 0, 0))
-		badge.add_child(frame)
-		badge.mouse_filter = Control.MOUSE_FILTER_STOP
-		badge.mouse_entered.connect(_show_status.bind(id))
-		badge.mouse_exited.connect(_hide_status.bind(id))
-		add_child(badge)
-		_badges[id] = badge
+		_add_status_badge(id, SlimeStats.StatusEffects.DISPLAY[id][2])
+	_add_status_badge(SINKING_BADGE, "buff_sinking")
 	visibility_changed.connect(func(): _hide_status(_hovered_status))
 	_sync_immediate()
+
+func _add_status_badge(id: String, icon_id: String) -> void:
+	# Keep the hover target and tooltip anchor fixed as the badge moves.
+	var slot := Control.new()
+	slot.size = Vector2.ONE * BADGE_ICON_SIZE
+	slot.mouse_filter = Control.MOUSE_FILTER_STOP
+	slot.mouse_entered.connect(_show_status.bind(id))
+	slot.mouse_exited.connect(_hide_status.bind(id))
+	add_child(slot)
+	var badge := TextureRect.new()
+	badge.texture = _UIPanelStyle.Icons.get_icon(icon_id)
+	badge.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	badge.size = Vector2.ONE * BADGE_ICON_SIZE
+	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var frame := Panel.new()
+	frame.show_behind_parent = true
+	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	frame.position = Vector2(-3, -3)
+	frame.size = Vector2.ONE * (BADGE_ICON_SIZE + 6)
+	frame.add_theme_stylebox_override("panel", _UIPanelStyle.make_chamfer_panel(2, 2, _UIPanelStyle.INK, _UIPanelStyle.CREAM, 0, 0))
+	badge.add_child(frame)
+	slot.add_child(badge)
+	_badges[id] = badge
 
 func _show_status(id: String) -> void:
 	_hovered_status = id
@@ -69,22 +81,32 @@ func _hide_status(id: String) -> void:
 
 func _refresh_badges() -> void:
 	var x := 0
+	var will_sink := slime_stats != null and not slime_stats.is_dead and inventory != null \
+		and slime_stats.get_relative_water_density(inventory.get_water_effective_mass()) >= 1.0
 	for id: String in _badges:
 		var badge: TextureRect = _badges[id]
-		var strength := slime_stats.effects.get_strength(id) if slime_stats != null else 0.0
+		var slot := badge.get_parent() as Control
+		var strength := float(will_sink) if id == SINKING_BADGE else (slime_stats.effects.get_strength(id) if slime_stats != null else 0.0)
 		badge.visible = strength > 0.0
+		slot.visible = badge.visible
 		badge.modulate.a = lerpf(0.22, 1.0, clampf(strength, 0.0, 1.0))
 		if not badge.visible:
+			badge.position = Vector2.ZERO
 			_hide_status(id)
 			continue
-		badge.position = Vector2(x + 3, (BAR_HEIGHT_UNITS + 2) * PX)
+		slot.position = Vector2(x + 3, (BAR_HEIGHT_UNITS + 2) * PX)
 		x += BADGE_SPACING
 		if _hovered_status == id:
-			var info: Array = SlimeStats.StatusEffects.DISPLAY[id]
-			_status_tip.text = "%s · %d%%\n%s" % [info[0], ceili(strength * 100.0), info[1]]
+			if id == SINKING_BADGE:
+				_status_tip.text = "负重\n你会沉入水底。"
+			else:
+				var info: Array = SlimeStats.StatusEffects.DISPLAY[id]
+				_status_tip.text = "%s · %d%%\n%s" % [info[0], ceili(strength * 100.0), info[1]]
 			if id in [SlimeStats.StatusEffects.WET, SlimeStats.StatusEffects.FLAMMABLE]:
 				_status_tip.text += "\n当前燃烧时长 ×%.2f" % slime_stats.effects.get_burn_duration(1.0)
-			_status_tip.position = badge.position + Vector2(0, BADGE_ICON_SIZE + 6)
+			elif id in [SlimeStats.StatusEffects.BRITTLE, SlimeStats.StatusEffects.ARMOR]:
+				_status_tip.text += "\n当前受伤害倍率 ×%.2f" % slime_stats.effects.get_damage_taken_multiplier()
+			_status_tip.position = slot.position + Vector2(0, BADGE_ICON_SIZE + 6)
 			_status_tip.reset_size()
 			_status_tip.show()
 
@@ -129,6 +151,7 @@ func _on_mass_changed(new_mass: float, old_mass: float) -> void:
 	if new_mass < old_mass - 0.05:
 		_damage_flash = 1.0
 		_ghost_mass = maxf(_ghost_mass, old_mass)
+	_refresh_badges()
 	queue_redraw()
 
 func _on_main_hand_changed(_item: ItemInstance) -> void:
@@ -155,7 +178,7 @@ func get_current_max_carry_mass() -> float:
 		return maxf(slime_stats.get_max_carry_mass(), 0.0)
 	return GameConfig.SLIME_INITIAL_MASS * GameConfig.SLIME_MAX_CARRY_RATIO
 
-# Carry weight occupies a fraction [0, 1] of the mass bar itself,
+# The carry overlay uses a fraction of the current mass fill,
 # because the player's Slime mass directly defines the carry-weight limit.
 func get_carry_ratio() -> float:
 	var wmax := get_current_max_carry_mass()
@@ -192,6 +215,7 @@ func _process(delta: float) -> void:
 	if not visible:
 		return
 	_pulse_time += delta
+	_animate_status_badges()
 	var target_mass := get_current_mass()
 	var target_carry := get_carry_ratio()
 	var dirty := false
@@ -225,10 +249,42 @@ func _process(delta: float) -> void:
 	if dirty:
 		queue_redraw()
 
+func _animate_status_badges() -> void:
+	if slime_stats == null:
+		return
+	var sample := floori(_pulse_time * BADGE_WIGGLE_FPS)
+	for id: String in SlimeStats.StatusEffects.DISPLAY:
+		var badge := _badges[id] as TextureRect
+		if not badge.visible:
+			continue
+		var strength := slime_stats.effects.get_strength(id)
+		var amplitude := smoothstep(0.55, 1.0, strength)
+		# Take a new XY sample at each animation step without touching the game's RNG.
+		var noise := hash(Vector2i(sample, badge.get_parent().get_index()))
+		var offset := Vector2(noise & 255, (noise >> 8) & 255) / 127.5 - Vector2.ONE
+		badge.position = (offset * BADGE_WIGGLE_MAX_OFFSET * amplitude).round()
+
 func _draw_px(gx: int, gy: int, gw: int, gh: int, col: Color) -> void:
 	if gw <= 0 or gh <= 0:
 		return
 	draw_rect(Rect2(float(gx * PX), float(gy * PX), float(gw * PX), float(gh * PX)), col, true)
+
+func _draw_carry_overlay(carry_units: int, field_color: Color) -> void:
+	var height := BAR_HEIGHT_UNITS - 2
+	var edge := 1 if carry_units >= 3 else 0
+	var stripe_color := Color("#f2b95c")
+	_draw_px(1, 1, carry_units, height, field_color)
+	# The border and stair steps share the health bar's pixel grid.
+	if edge > 0:
+		for row in range(1, height - 1):
+			for stripe in range(posmod(-row, 4) - 4, carry_units - edge, 4):
+				var start := maxi(stripe, edge)
+				var end := mini(stripe + 2, carry_units - edge)
+				_draw_px(1 + start, 1 + row, end - start, 1, stripe_color)
+		_draw_px(1, 2, 1, height - 2, stripe_color)
+		_draw_px(carry_units, 2, 1, height - 2, stripe_color)
+	_draw_px(1 + edge, 1, carry_units - 2 * edge, 1, Color("#ffd78a"))
+	_draw_px(1 + edge, height, carry_units - 2 * edge, 1, Color("#cf9346"))
 
 func _draw() -> void:
 	var m := _display_mass
@@ -243,7 +299,7 @@ func _draw() -> void:
 	var bx := 0
 	var by := 0
 	var bw: int = outline_inner_u + 2 # +1 left border, +1 right border
-	var bh: int = BAR_HEIGHT_UNITS # 7 units (inner height = 5 units)
+	var bh: int = BAR_HEIGHT_UNITS
 
 	# Outer dark shadow for contrast over bright world terrain
 	_draw_px(bx + 1, by + bh, bw - 2, 1, shadow_col)
@@ -266,9 +322,9 @@ func _draw() -> void:
 		if m > 160.0:
 			mass_mid = Color("#abccd0")
 		if low_mass:
-			mass_top = Color(1.0, 0.86, 0.82, 0.98)
-			mass_mid = Color(0.96, 0.68, 0.62, 0.98).lerp(Color("#dc8870"), 0.25 + 0.25 * sin(_pulse_time * 7.0))
-			mass_bot = Color(0.78, 0.44, 0.40, 0.98)
+			mass_top = Color("#ffc1ab")
+			mass_mid = Color("#e26859").lerp(Color("#f08a77"), 0.5 + 0.5 * sin(_pulse_time * 7.0))
+			mass_bot = Color("#ad493f")
 		if _damage_flash > 0.01:
 			mass_mid = mass_mid.lerp(Color(1.0, 0.42, 0.36, 1.0), _damage_flash * 0.7)
 
@@ -276,17 +332,11 @@ func _draw() -> void:
 		_draw_px(bx + 1, by + 2, inner_u, bh - 4, mass_mid)
 		_draw_px(bx + 1, by + bh - 2, inner_u, 1, mass_bot)
 
-	# The occupied portion spans the full height of the same mass scale.
-	if carry_u > 0:
-		var load_t := smoothstep(0.72, 1.0, _display_carry_ratio)
-		var load_color := _UIPanelStyle.GOLD.lerp(Color("#df8065"), load_t)
-		var warning := _damage_flash
-		if low_mass:
-			warning = maxf(warning, 0.35 + 0.2 * sin(_pulse_time * 7.0))
-		load_color = load_color.lerp(Color("#e17b6c"), warning)
-		_draw_px(bx + 1, by + 1, carry_u, 1, load_color.lightened(0.25))
-		_draw_px(bx + 1, by + 2, carry_u, bh - 4, load_color)
-		_draw_px(bx + 1, by + bh - 2, carry_u, 1, load_color.darkened(0.2))
+		if carry_u > 0:
+			var carry_field := Color("#775533").lerp(Color("#9c4337"), _damage_flash)
+			if low_mass:
+				carry_field = mass_mid.lerp(Color("#541e25"), 0.56)
+			_draw_carry_overlay(carry_u, carry_field)
 
 	# Subtle 25 kg scale notches along bottom inner edge so unbounded mass growth is readable
 	var tick_kg := 25.0

@@ -11,14 +11,19 @@ signal open_core_requested()
 signal portal_repair_offered(portal: PortalRuin)
 signal open_crafting_requested(station: PhysicalItem)
 signal open_brewing_requested(station: PhysicalItem)
+signal open_distiller_requested(station: PhysicalItem)
 signal open_research_requested(altar: Node3D)
+signal waystone_lantern_interacted(lantern: Node3D)
+signal lab_station_interacted(station_type: String)
 signal interaction_interrupted(reason: String)
 
 const Fixture := preload("res://scripts/world/world_fixture.gd")
 const PortalRuin := preload("res://scripts/world/portal_ruin.gd")
 const TreasureChest = preload("res://scripts/world/treasure_chest.gd")
 
-const HARVEST_ATTACK_INTERVAL := 0.55
+const MeleeSweep := preload("res://scripts/interaction/melee_sweep.gd")
+
+const HARVEST_ATTACK_INTERVAL := GameConfig.HAND_STRIKE_INTERVAL
 const HARVEST_ATTACK_DAMAGE := InteractionResolver.BASE_CONTACT_POWER
 
 var player: PlayerController
@@ -31,6 +36,8 @@ var collapse_controller: CollapseController
 
 var active_target: Node3D = null
 var active_kind: String = "" # "harvest", "chop_prop", "alchemy", "core"
+var _melee_cooldown := 0.0
+var _melee_weapon: ItemInstance
 var _harvest_cooldown: float = 0.0
 
 func _ready() -> void:
@@ -65,6 +72,10 @@ func setup(
 		warp_controller.warp_countdown_started.connect(_on_warp_started)
 
 func _process(delta: float) -> void:
+	_melee_cooldown = maxf(0.0, _melee_cooldown - delta)
+	if active_kind == "melee":
+		_update_melee()
+		return
 	if _harvest_cooldown > 0.0:
 		_harvest_cooldown = maxf(0.0, _harvest_cooldown - delta)
 	if active_kind.is_empty():
@@ -119,7 +130,66 @@ func _process(delta: float) -> void:
 	elif active_kind == "contact" and player.state == PlayerController.MoveState.IDLE and _harvest_cooldown <= 0.0:
 		_perform_contact(active_target)
 
+func _is_broken_weapon(held: ItemInstance) -> bool:
+	return held != null and held.get_def() != null and held.get_def().category == "weapon" and held.is_broken()
+
+func can_command_melee() -> bool:
+	var held := inventory.get_main_hand_item() if inventory != null else null
+	if held == null:
+		return true
+	var definition := held.get_def()
+	return definition != null and (definition.is_melee() or definition.is_wand())
+
+func command_melee(target: Node3D) -> void:
+	var held := inventory.get_main_hand_item() if inventory != null else null
+	if not can_command_melee():
+		return
+	if held != null and held.is_broken():
+		status_message.emit("主手武器已损坏，无法攻击")
+		return
+	if slime_stats.is_dead or slime_stats.effects.is_paralyzed() or warp_controller.is_warping or Fixture.disabled(target):
+		return
+	player.stop_movement()
+	active_kind = "melee"
+	active_target = target
+	_melee_weapon = held
+	_update_melee()
+
+func _update_melee() -> void:
+	var target := active_target
+	if not is_instance_valid(target) or target.is_queued_for_deletion() or not target.is_in_group("interactables") or Fixture.disabled(target):
+		clear_active()
+		return
+	var held := inventory.get_main_hand_item()
+	if held != _melee_weapon or (held != null and held.is_broken()):
+		clear_active()
+		return
+	if player.state in [PlayerController.MoveState.CHARGING, PlayerController.MoveState.AIRBORNE] or player.is_paralyzed():
+		return
+	var profile := MeleeSweep.make_profile(held)
+	var offset := target.global_position - player.global_position
+	if Vector2(offset.x, offset.z).length() > float(profile.reach):
+		if player._pending_interact_target != target:
+			player.command_interact_with(target, float(profile.reach))
+		return
+	if not MeleeSweep.within_vertical_reach(offset.y):
+		clear_active()
+		return
+	player.stop_movement()
+	if _melee_cooldown > 0.0:
+		return
+	_melee_cooldown = MeleeSweep.INTERVAL
+	if float(profile.units) > 0.0:
+		held.take_weapon_charge(float(profile.units))
+		inventory.inventory_changed.emit()
+	var hit_count := MeleeSweep.perform(player, target, profile)
+	if hit_count > 0 and held != null and held.get_def().is_melee():
+		_apply_tool_wear(held, MeleeSweep.SWING_WEAR)
+
 func clear_active() -> void:
+	if active_kind == "melee" and player != null and player._pending_interact_target == active_target:
+		player.stop_movement()
+	_melee_weapon = null
 	active_target = null
 	active_kind = ""
 
@@ -149,6 +219,11 @@ func _perform_harvest_attack(rn: ResourceNode) -> void:
 	if rn == null or not is_instance_valid(rn) or not rn.is_harvestable():
 		clear_active()
 		return
+	var held := inventory.get_main_hand_item() if inventory != null else null
+	if _is_broken_weapon(held):
+		clear_active()
+		status_message.emit("主手武器已损坏，无法攻击")
+		return
 	var slack := 0.65 if active_kind == "harvest" and active_target == rn else 0.0
 	if not _check_harvest_reach(rn, slack):
 		return
@@ -156,9 +231,23 @@ func _perform_harvest_attack(rn: ResourceNode) -> void:
 	if player != null:
 		player.play_attack_lunge(rn.global_position)
 	if _request_shared_harvest(rn, "resource"):
+		_apply_plant_recoil(rn.item_id)
 		return
 	var res: Variant = _strike_with_main_hand(rn, {"impact": HARVEST_ATTACK_DAMAGE})
+	_apply_plant_recoil(rn.item_id)
 	_finish_resource_attack(rn, res)
+
+func _apply_plant_recoil(item_id: String) -> void:
+	if player == null:
+		return
+	match item_id:
+		ResourceNode.ADHESIVE_FRUIT:
+			InteractionResolver.resolve(player, {"adhesion": 0.20}, {"source": "魔黏草"})
+		ResourceNode.EXTENSION_LEAF:
+			var direction := randf_range(0.0, TAU)
+			var speed := randf_range(2.5, 5.0)
+			var lift := randf_range(6.5, 10.0)
+			player.launch_from_plant(Vector3(cos(direction) * speed, lift, sin(direction) * speed))
 
 func _finish_resource_attack(rn: ResourceNode, res: Variant) -> void:
 	if not res is Dictionary:
@@ -170,18 +259,25 @@ func _finish_resource_attack(rn: ResourceNode, res: Variant) -> void:
 		InteractionResolver.apply_damage_points(player, recoil, {"direct": true, "source": res.contact_source})
 	harvest_attack_performed.emit(rn, res)
 	if bool(res.get("depleted", false)):
+		var extra: Dictionary = res.get("extra_drops", {})
+		for id in extra:
+			spawn_harvest_loot(id, int(extra[id]), rn.global_position)
 		clear_active()
 
 func _perform_prop_attack(prop: HarvestableProp) -> void:
 	if prop == null or not is_instance_valid(prop) or prop.is_depleted or prop.is_collapsed_disabled:
 		clear_active()
 		return
+	var held := inventory.get_main_hand_item() if inventory != null else null
+	if _is_broken_weapon(held):
+		clear_active()
+		status_message.emit("主手武器已损坏，无法攻击")
+		return
 	_harvest_cooldown = HARVEST_ATTACK_INTERVAL
 	if player != null:
 		player.play_attack_lunge(prop.global_position)
 	if _request_shared_harvest(prop, "prop"):
 		return
-	var held := inventory.get_main_hand_item() if inventory != null else null
 	var res := prop.apply_tool_attack(HARVEST_ATTACK_DAMAGE, held, player.global_position if player != null else Vector3.ZERO)
 	_finish_prop_attack(prop, res, held)
 
@@ -210,13 +306,17 @@ func _perform_fallen_log_attack(log_node: FallenTreeLog) -> void:
 	if log_node == null or not is_instance_valid(log_node) or log_node.is_depleted or log_node.is_falling or log_node.is_collapsed_disabled:
 		clear_active()
 		return
+	var held := inventory.get_main_hand_item() if inventory != null else null
+	if _is_broken_weapon(held):
+		clear_active()
+		status_message.emit("主手武器已损坏，无法攻击")
+		return
 	_harvest_cooldown = HARVEST_ATTACK_INTERVAL
 	var mid_pos := log_node.global_position + log_node.fall_dir * (log_node.log_length * 0.45)
 	if player != null:
 		player.play_attack_lunge(mid_pos)
 	if _request_shared_harvest(log_node, "log"):
 		return
-	var held := inventory.get_main_hand_item() if inventory != null else null
 	var res := log_node.apply_tool_attack(HARVEST_ATTACK_DAMAGE, held, player.global_position if player != null else Vector3.ZERO)
 	_finish_log_attack(log_node, res, held, mid_pos)
 
@@ -282,6 +382,9 @@ func apply_shared_harvest(target: Node3D, hit_from: Vector3, stated_tool: ItemIn
 
 func _strike_with_main_hand(target: Node3D, fallback_actions: Dictionary = {}) -> Variant:
 	var held := inventory.get_main_hand_item() if inventory != null else null
+	if _is_broken_weapon(held):
+		status_message.emit("主手武器已损坏，无法攻击")
+		return null
 	var had_coating := held != null and held.surface_channels.has("coating")
 	var hit_from := player.global_position if player != null else Vector3.ZERO
 	var result: Variant = InteractionResolver.strike(target, held, hit_from, HARVEST_ATTACK_DAMAGE, fallback_actions)
@@ -294,6 +397,11 @@ func _strike_with_main_hand(target: Node3D, fallback_actions: Dictionary = {}) -
 	return result
 
 func _perform_contact(target: Node3D) -> void:
+	var held := inventory.get_main_hand_item() if inventory != null else null
+	if _is_broken_weapon(held):
+		clear_active()
+		status_message.emit("主手武器已损坏，无法攻击")
+		return
 	clear_active()
 	_harvest_cooldown = HARVEST_ATTACK_INTERVAL
 	player.play_attack_lunge(target.global_position)
@@ -303,9 +411,13 @@ func _perform_contact(target: Node3D) -> void:
 func _apply_tool_wear(held: ItemInstance, wear: float) -> void:
 	if held != null and inventory != null and wear > 0.0:
 		var def := held.get_def()
+		var scaled_wear := wear * (def.tool_wear_scale if def != null else 1.0)
+		if scaled_wear <= 0.0:
+			return
 		var label := def.display_name if def != null else held.item_id
-		if inventory.damage_instance(held, wear):
+		if inventory.damage_instance(held, scaled_wear):
 			status_message.emit("%s耐久耗尽损坏了！" % label)
+		inventory.wear_active_tool_belt(maxf(0.5, scaled_wear * Inventory.TOOL_BELT_WEAR_RATIO))
 
 func apply_physical_rect_impact(
 		rect_origin: Vector3,
@@ -340,8 +452,7 @@ func apply_physical_rect_impact(
 func interrupt(reason: String) -> void:
 	if active_kind.is_empty():
 		return
-	active_target = null
-	active_kind = ""
+	clear_active()
 	interaction_interrupted.emit(reason)
 	if not reason.is_empty():
 		status_message.emit(reason)
@@ -357,7 +468,7 @@ func _on_warp_started(_dur: float, _fuel: int, _l: float) -> void:
 	interrupt("跃迁倒计时已锁定，交互已关闭")
 
 func _on_interact_target_reached(target: Node3D) -> void:
-	if slime_stats.is_dead:
+	if slime_stats.is_dead or slime_stats.effects.is_paralyzed():
 		return
 	if warp_controller.is_warping:
 		status_message.emit("跃迁倒计时中，无法交互或搬运货物")
@@ -366,6 +477,11 @@ func _on_interact_target_reached(target: Node3D) -> void:
 	if Fixture.disabled(target):
 		clear_active()
 		status_message.emit("该物体已褪色，无法交互")
+		return
+	if active_kind == "melee" and active_target == target:
+		return
+	if target.is_in_group("enemies") and can_command_melee():
+		command_melee(target)
 		return
 	if target is PortalRuin:
 		clear_active()
@@ -376,6 +492,8 @@ func _on_interact_target_reached(target: Node3D) -> void:
 		return
 	if target is TreasureChest:
 		clear_active()
+		if target.is_open:
+			return
 		if not _request_shared_harvest(target, "chest"):
 			target.open_chest()
 		return
@@ -421,12 +539,23 @@ func _on_interact_target_reached(target: Node3D) -> void:
 			_perform_fallen_log_attack(log_node)
 		return
 
-	# 3. Ship Devices
+	# 3. Ship Devices & Prep Lab Stations
 	if target.has_meta("interact_type"):
 		var itype := String(target.get_meta("interact_type"))
+		if itype in ["lab_departure", "lab_color_pod", "lab_coop_terminal", "lab_briefing"]:
+			clear_active()
+			lab_station_interacted.emit(itype)
+			return
 		if itype == "cognition_altar":
 			clear_active()
 			open_research_requested.emit(target)
+			return
+		if itype == "waystone_lantern":
+			clear_active()
+			if target.has_method("is_collapsed") and bool(target.call("is_collapsed")):
+				status_message.emit("该石灯已褪色，无法交互")
+				return
+			waystone_lantern_interacted.emit(target)
 			return
 		if itype == "warp_core":
 			active_target = target
@@ -449,6 +578,8 @@ func _pickup_physical_item(pi: PhysicalItem) -> void:
 	if def != null and not def.can_pick_up:
 		if def.is_brewing_station:
 			open_brewing_requested.emit(pi)
+		elif def.is_distiller_station:
+			open_distiller_requested.emit(pi)
 		elif def.station_tier > 0:
 			open_crafting_requested.emit(pi)
 		else:
@@ -460,7 +591,7 @@ func _pickup_physical_item(pi: PhysicalItem) -> void:
 
 	# Inventory observers run synchronously and can try to pick this node up again.
 	pi.is_claimed = true
-	if pi.has_instance_data() or (def != null and (def.is_container or def.is_mortar_tool or def.max_stack <= 1)):
+	if pi.has_instance_data() or (def != null and (def.is_mortar_tool or def.max_stack <= 1)):
 		var inst := pi.to_item_instance()
 		if not inventory.add_instance(inst):
 			pi.is_claimed = false
@@ -508,7 +639,7 @@ func spawn_physical_item(inst: ItemInstance, origin: Vector3, throw_dir: Vector3
 		spawn_pos.x = clampf(spawn_pos.x, -GameConfig.SHIP_HALF_W + 0.55, GameConfig.SHIP_HALF_W - 0.55)
 		spawn_pos.z = clampf(spawn_pos.z, -GameConfig.SHIP_HALF_D + 0.55, GameConfig.SHIP_HALF_D - 0.55)
 
-	if def.station_tier > 0 or def.is_brewing_station:
+	if def.station_tier > 0 or def.is_brewing_station or def.is_distiller_station:
 		spawn_pos = _station_drop_position(pi, origin, offset.normalized())
 	pi.global_position = _inset_drop_position(pi, spawn_pos)
 	if throw_dir.length() > 0.05:

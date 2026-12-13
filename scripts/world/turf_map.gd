@@ -209,43 +209,96 @@ func set_stone_floors(courts: Array) -> void:
 	if courts.is_empty():
 		return
 	var spacing := diameter / grid_res
-	var half_page := ceilf(courts[0].RESERVE_HALF.length() + 3.0 * spacing)
+	var max_reserve := 0.0
+	for site in courts:
+		max_reserve = maxf(max_reserve, site.RESERVE_HALF.length())
+	var half_page := ceilf(max_reserve + 3.0 * spacing)
 	_page_span = half_page * 2.0
+	var size := Vector2i.ONE * roundi(_page_span * STONE_PIXELS_PER_METRE)
 	var lookup_size := ceili(diameter / PAGE_INDEX_CELL)
 	_stone_index = Image.create_empty(lookup_size, lookup_size, false, Image.FORMAT_RGBAF)
+
+	var large_sites: Array = []
+	var small_sites: Array = []
+	var max_small_reserve := 0.0
 	for site in courts:
+		var site_half: float = site.RESERVE_HALF.length() + 3.0 * spacing + PAGE_INDEX_CELL
+		if site_half * 2.0 <= _page_span * 0.5:
+			small_sites.append(site)
+			max_small_reserve = maxf(max_small_reserve, site.RESERVE_HALF.length())
+		else:
+			large_sites.append(site)
+
+	var cell_owner: Dictionary = {}
+
+	# Full-page sites (Large Courtyards, or all sites when page_span is already compact).
+	for site in large_sites:
 		var page_origin: Vector2 = site.origin - Vector2.ONE * half_page
-		var page := _bake_stone_page(site, page_origin, spacing)
+		var pixels := PackedByteArray()
+		pixels.resize(3 * size.x * size.y)
+		var site_half := ceilf(site.RESERVE_HALF.length() + 3.0 * spacing)
+		var touched := _bake_stone_site_into(pixels, size, site, page_origin, spacing, site_half)
 		var layer := _stone_pages.size()
-		_stone_pages.append(page)
+		_stone_pages.append(Image.create_from_data(size.x, size.y, false, Image.FORMAT_RGB8, pixels))
 		_stone_origins.append(page_origin)
-		var lo := Vector2i(((page_origin + Vector2.ONE * radius) / PAGE_INDEX_CELL).floor()).max(Vector2i.ZERO)
-		var hi := Vector2i(((page_origin + Vector2.ONE * (_page_span + radius)) / PAGE_INDEX_CELL).ceil()).min(Vector2i.ONE * lookup_size)
-		var info := Color(site.origin.x, site.origin.y, layer + 1, site.frame.get_rotation())
-		for z in range(lo.y, hi.y):
-			for x in range(lo.x, hi.x):
-				var old := _stone_index.get_pixel(x, z)
-				var at := (Vector2(x, z) + Vector2.ONE * 0.5) * PAGE_INDEX_CELL - Vector2.ONE * radius
-				# Adjacent lookup pages can overlap in empty grass. Give the
-				# cell to the nearest reserved rectangle, including long corners.
-				if old.b > 0.0:
-					var previous = courts[roundi(old.b) - 1]
-					var old_edge: Vector2 = (previous.inverse * at).abs() - previous.RESERVE_HALF
-					var new_edge: Vector2 = (site.inverse * at).abs() - site.RESERVE_HALF
-					if maxf(old_edge.x, old_edge.y) <= maxf(new_edge.x, new_edge.y):
-						continue
-				_stone_index.set_pixel(x, z, info)
+		_write_stone_index_cells(site, site.origin, touched, layer, lookup_size, cell_owner)
+
+	# Pack smaller sites (Small Ruins, Trap Pits) into shared atlas pages to keep VRAM light.
+	if not small_sites.is_empty():
+		var half_slot := ceilf(max_small_reserve + 2.5 * spacing + PAGE_INDEX_CELL)
+		var slot_span := half_slot * 2.0
+		var cols := maxi(1, floori(_page_span / slot_span))
+		var per_page := cols * cols
+		var idx := 0
+		while idx < small_sites.size():
+			var pixels := PackedByteArray()
+			pixels.resize(3 * size.x * size.y)
+			var layer := _stone_pages.size()
+			var batch_end := mini(idx + per_page, small_sites.size())
+			for slot in range(batch_end - idx):
+				var site = small_sites[idx + slot]
+				var sx := slot % cols
+				var sz := slot / cols
+				var slot_center := Vector2((float(sx) + 0.5) * slot_span, (float(sz) + 0.5) * slot_span)
+				var page_origin: Vector2 = site.origin - slot_center
+				var page_center := page_origin + Vector2.ONE * half_page
+				var site_half := ceilf(site.RESERVE_HALF.length() + 2.5 * spacing)
+				var touched := _bake_stone_site_into(pixels, size, site, page_origin, spacing, site_half)
+				_write_stone_index_cells(site, page_center, touched, layer, lookup_size, cell_owner)
+			_stone_pages.append(Image.create_from_data(size.x, size.y, false, Image.FORMAT_RGB8, pixels))
+			_stone_origins.append(Vector2.ZERO)
+			idx = batch_end
+
 	_stone_atlas = _stone_pages[0]
 	_stone_origin = _stone_origins[0]
 	_stone_texture = Texture2DArray.new()
 	_stone_texture.create_from_images(_stone_pages)
 	_stone_lookup = ImageTexture.create_from_image(_stone_index)
 
-func _bake_stone_page(courtyard, page_origin: Vector2, spacing: float) -> Image:
+func _write_stone_index_cells(site, page_center: Vector2, touched: Dictionary, layer: int, lookup_size: int, cell_owner: Dictionary) -> void:
+	var is_courtyard: bool = site.get("is_courtyard") if site.get("is_courtyard") != null else true
+	var yaw_val: float = site.frame.get_rotation() if is_courtyard else 100.0
+	var info := Color(page_center.x, page_center.y, layer + 1, yaw_val)
+	for key: Vector2i in touched:
+		if key.x < 0 or key.x >= lookup_size or key.y < 0 or key.y >= lookup_size:
+			continue
+		if cell_owner.has(key):
+			var previous = cell_owner[key]
+			var at := (Vector2(key) + Vector2.ONE * 0.5) * PAGE_INDEX_CELL - Vector2.ONE * radius
+			var old_edge: Vector2 = (previous.inverse * at).abs() - previous.RESERVE_HALF
+			var new_edge: Vector2 = (site.inverse * at).abs() - site.RESERVE_HALF
+			if maxf(old_edge.x, old_edge.y) <= maxf(new_edge.x, new_edge.y):
+				continue
+		cell_owner[key] = site
+		_stone_index.set_pixel(key.x, key.y, info)
+
+func _bake_stone_site_into(pixels: PackedByteArray, size: Vector2i, courtyard, page_origin: Vector2, spacing: float, site_half: float) -> Dictionary:
 	var solid := {}
+	var touched := {}
 	var bounds := Rect2i()
-	var lo := Vector2i(((page_origin + Vector2.ONE * radius) / spacing).floor()).max(Vector2i.ZERO)
-	var hi := Vector2i(((page_origin + Vector2.ONE * (_page_span + radius)) / spacing).ceil()).min(Vector2i.ONE * grid_res)
+	var lo := Vector2i(((courtyard.origin - Vector2.ONE * site_half + Vector2.ONE * radius) / spacing).floor()).max(Vector2i.ZERO)
+	var hi := Vector2i(((courtyard.origin + Vector2.ONE * site_half + Vector2.ONE * radius) / spacing).ceil()).min(Vector2i.ONE * grid_res)
+	var pad := Vector2.ONE * (spacing * 1.6)
 	for z in range(lo.y, hi.y):
 		for x in range(lo.x, hi.x):
 			var cell := Vector2i(x, z)
@@ -253,11 +306,15 @@ func _bake_stone_page(courtyard, page_origin: Vector2, spacing: float) -> Image:
 			if _type_grid[z * grid_res + x] == TurfType.WATER or not courtyard.is_precinct(courtyard.inverse * center):
 				continue
 			solid[cell] = true
+			var idx_lo := Vector2i(((center - pad + Vector2.ONE * radius) / PAGE_INDEX_CELL).floor())
+			var idx_hi := Vector2i(((center + pad + Vector2.ONE * radius) / PAGE_INDEX_CELL).floor())
+			for iz in range(idx_lo.y, idx_hi.y + 1):
+				for ix in range(idx_lo.x, idx_hi.x + 1):
+					touched[Vector2i(ix, iz)] = true
 			var rect := Rect2i(cell, Vector2i.ONE)
 			bounds = rect if solid.size() == 1 else bounds.merge(rect)
-	var size := Vector2i.ONE * roundi(_page_span * STONE_PIXELS_PER_METRE)
 	if solid.is_empty():
-		return Image.create_empty(size.x, size.y, false, Image.FORMAT_RGB8)
+		return touched
 	# Two rows of ghost sites close every boundary slab, including islets.
 	bounds = bounds.grow(2)
 	var sites := PackedVector2Array()
@@ -283,8 +340,6 @@ func _bake_stone_page(courtyard, page_origin: Vector2, spacing: float) -> Image:
 		for v in 3:
 			corners[triples[t + v]].append(corner)
 
-	var pixels := PackedByteArray()
-	pixels.resize(3 * size.x * size.y)
 	var field := FastNoiseLite.new()
 	field.seed = world_seed ^ 0xFA17
 	field.frequency = 0.11
@@ -295,6 +350,7 @@ func _bake_stone_page(courtyard, page_origin: Vector2, spacing: float) -> Image:
 	chip.seed = world_seed ^ 0xD97
 	chip.frequency = 2.4
 	chip.fractal_type = FastNoiseLite.FRACTAL_NONE
+	var is_courtyard: bool = courtyard.get("is_courtyard") if courtyard.get("is_courtyard") != null else true
 	var colonies: Array[Dictionary] = []
 	for key: Vector2i in solid:
 		var cell := key - bounds.position
@@ -318,12 +374,19 @@ func _bake_stone_page(courtyard, page_origin: Vector2, spacing: float) -> Image:
 		var owner := 1 + posmod(key.x * 17 + key.y * 53, 254)
 		_fill_stone_polygon(pixels, size, outline, tone, owner)
 		var local: Vector2 = courtyard.inverse * site
-		# Foot traffic preserves the altar, the main entrance and the nave.
-		if local.distance_squared_to(courtyard.ALTAR) > 25.0 and absf(local.x) > 2.8:
-			var moisture := field.get_noise_2dv(site * 1.6 + Vector2(21, 75))
-			var exposed := smoothstep(10.0, 22.0, local.length())
-			if rng.randf() < clampf(0.067 + 0.125 * exposed + 0.86 * moisture, 0.0, 0.66):
-				colonies.append({"perimeter": outline, "grassy": rng.randf() < 0.30 + 0.14 * exposed})
+		if is_courtyard:
+			# Foot traffic preserves the altar, the main entrance and the nave.
+			if local.distance_squared_to(courtyard.ALTAR) > 25.0 and absf(local.x) > 2.8:
+				var moisture := field.get_noise_2dv(site * 1.6 + Vector2(21, 75))
+				var exposed := smoothstep(10.0, 22.0, local.length())
+				if rng.randf() < clampf(0.067 + 0.125 * exposed + 0.86 * moisture, 0.0, 0.66):
+					colonies.append({"perimeter": outline, "grassy": rng.randf() < 0.30 + 0.14 * exposed})
+		else:
+			if local.length() > 2.3:
+				var moisture := field.get_noise_2dv(site * 1.6 + Vector2(21, 75))
+				var exposed := smoothstep(2.5, 5.5, local.length())
+				if rng.randf() < clampf(0.08 + 0.16 * exposed + 0.72 * moisture, 0.0, 0.62):
+					colonies.append({"perimeter": outline, "grassy": rng.randf() < 0.34 + 0.16 * exposed})
 		var wholly_paved := true
 		for dz in range(-1, 2):
 			for dx in range(-1, 2):
@@ -335,7 +398,7 @@ func _bake_stone_page(courtyard, page_origin: Vector2, spacing: float) -> Image:
 	# banks of a joint. The stone mask still clips every protruding tip.
 	for colony in colonies:
 		grow_stone_joint(pixels, size, colony.perimeter, colony.grassy, spacing * STONE_PIXELS_PER_METRE, page_origin, chip, rng)
-	return Image.create_from_data(size.x, size.y, false, Image.FORMAT_RGB8, pixels)
+	return touched
 
 # Half-open pixel-centre scan conversion makes both sides of a shared edge
 # meet exactly, including concave notches formed by the fine breakup.
@@ -447,9 +510,11 @@ func stone_sample(point: Vector2) -> Color:
 	if _stone_index != null:
 		var cell := Vector2i(((point + Vector2.ONE * radius) / PAGE_INDEX_CELL).floor())
 		if Rect2i(Vector2i.ZERO, _stone_index.get_size()).has_point(cell):
-			var page := roundi(_stone_index.get_pixelv(cell).b) - 1
+			var info := _stone_index.get_pixelv(cell)
+			var page := roundi(info.b) - 1
 			if page >= 0:
-				var pixel := Vector2i(((point - _stone_origins[page]) * STONE_PIXELS_PER_METRE).floor())
+				var page_origin := Vector2(info.r, info.g) - Vector2.ONE * (_page_span * 0.5)
+				var pixel := Vector2i(((point - page_origin) * STONE_PIXELS_PER_METRE).floor())
 				if Rect2i(Vector2i.ZERO, _stone_pages[page].get_size()).has_point(pixel):
 					return _stone_pages[page].get_pixelv(pixel)
 	return Color(0, 0, 0)
@@ -696,8 +761,25 @@ func build_stepped_terrain_mesh(
 		height_fn: Callable = Callable(),
 		excluded_cells: Dictionary = {}) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
+	var arrays := build_stepped_terrain_arrays(x0, z0, size_x, size_z, step_height, height_fn, excluded_cells)
+	if not arrays.is_empty():
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+# Thread-safe pure CPU array builder for stepped terrain geometry.
+# Reads only immutable turf/pond/rim/stone fields and writes only to local containers,
+# so multiple chunks can execute concurrently via WorkerThreadPool.
+func build_stepped_terrain_arrays(
+		x0: float,
+		z0: float,
+		size_x: float,
+		size_z: float,
+		step_height: float = 0.06,
+		height_fn: Callable = Callable(),
+		excluded_cells: Dictionary = {},
+		ground_heights: PackedFloat32Array = PackedFloat32Array()) -> Array:
 	if _type_grid.is_empty() or grid_res <= 0:
-		return mesh
+		return []
 
 	var step := diameter / float(grid_res)
 	var tx_start := clampi(int(floor(((x0 + radius) / diameter) * float(grid_res))), 0, grid_res)
@@ -705,7 +787,7 @@ func build_stepped_terrain_mesh(
 	var tz_start := clampi(int(floor(((z0 + radius) / diameter) * float(grid_res))), 0, grid_res)
 	var tz_end := clampi(int(floor(((z0 + size_z + radius) / diameter) * float(grid_res))), 0, grid_res)
 	if tx_end <= tx_start or tz_end <= tz_start:
-		return mesh
+		return []
 
 	var sh := maxf(step_height, 0.0)
 	const SUB: int = MICRO_DIVISIONS
@@ -877,17 +959,17 @@ func build_stepped_terrain_mesh(
 							_emit_edge_fringe_tufts(verts, norms, cols, indices,
 								gp0, gp1, Vector3(0.0, 0.0, 1.0), n_parent, gcol, w_mid_x, z0 + mz0)
 
-	if height_fn.is_valid():
-		_conform_to_ground(verts, norms, x0, z0, height_fn, Rect2i(tx_start, tz_start, tx_end - tx_start, tz_end - tz_start))
+	if not ground_heights.is_empty() or height_fn.is_valid():
+		_conform_to_ground(verts, norms, x0, z0, height_fn, Rect2i(tx_start, tz_start, tx_end - tx_start, tz_end - tz_start), ground_heights)
+	if verts.is_empty():
+		return []
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = norms
 	arrays[Mesh.ARRAY_COLOR] = cols
 	arrays[Mesh.ARRAY_INDEX] = indices
-	if not verts.is_empty():
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	return mesh
+	return arrays
 
 func _has_subdivisions(tx: int, tz: int) -> bool:
 	if tx < 0 or tz < 0 or tx >= grid_res or tz >= grid_res:
@@ -959,48 +1041,74 @@ func _shore_corner_offsets(verts: PackedVector3Array, norms: PackedVector3Array,
 	return offsets
 
 func _conform_to_ground(verts: PackedVector3Array, norms: PackedVector3Array,
-		x0: float, z0: float, height_fn: Callable, tiles: Rect2i) -> void:
+		x0: float, z0: float, height_fn: Callable, tiles: Rect2i,
+		ground_heights: PackedFloat32Array = PackedFloat32Array()) -> void:
 	# Project the final geometry, including overhanging grass tips and wall feet.
 	# Use a world-space key so equal vertices share their height and normal
 	# across chunks and between the coarse and fine mesh patches.
 	const PRECISION := 32768.0
 	const DELTA := 0.46
-	var cache := {}
-	var positions := {}
-	var tile_spacing := diameter / grid_res
-	var micro_spacing := diameter / (MICRO_DIVISIONS * grid_res)
-	var bounds := Rect2(Vector2(tiles.position) * tile_spacing - Vector2.ONE * radius,
+	var use_direct_heights := not ground_heights.is_empty()
+	var gr := grid_res
+	var gr_f := float(gr)
+	var gr_m1 := gr - 1
+	var stride := gr + 1
+	var rad := radius
+	var inv_sp := gr_f / diameter
+	var rim_r2 := rim.inner_radius * rim.inner_radius
+	var tile_spacing := diameter / gr
+	var micro_spacing := diameter / (MICRO_DIVISIONS * gr)
+	var inv_micro := 1.0 / micro_spacing
+	var cache: Dictionary = {}
+	var positions: Dictionary = {}
+	var bounds := Rect2(Vector2(tiles.position) * tile_spacing - Vector2.ONE * rad,
 			Vector2(tiles.size) * tile_spacing).grow(tile_spacing)
 	var near_pond := false
+	var local_basin_centers := PackedVector2Array()
+	var local_basin_r2 := PackedFloat32Array()
 	if ponds != null:
 		for basin in ponds.basins:
 			var nearest := basin.center.clamp(bounds.position, bounds.end)
+			var reach := maxf(basin.axes.x, basin.axes.y) * 2.2 + tile_spacing * 2.0
 			# Include the full distorted shore and the deformed bed-cell apron.
-			if nearest.distance_to(basin.center) <= maxf(basin.axes.x, basin.axes.y) * 2.2 + tile_spacing * 2.0:
+			if nearest.distance_to(basin.center) <= reach:
 				near_pond = true
-				break
+				local_basin_centers.append(basin.center)
+				local_basin_r2.append(reach * reach)
 	var has_stone := false
 	for page_origin in _stone_origins:
 		if bounds.intersects(Rect2(page_origin, Vector2.ONE * _page_span)):
 			has_stone = true
 			break
 	var offsets := _shore_corner_offsets(verts, norms, Vector2(x0, z0), micro_spacing, tiles) if near_pond else {}
+	var pond_blocks = ponds.blocks if near_pond else null
+	var local_basin_count := local_basin_centers.size()
+	var inv_prec := 1.0 / PRECISION
+	var two_delta := 2.0 * DELTA
 	for i in range(verts.size()):
 		var pos := verts[i]
-		var key := Vector2i(roundi((pos.x + x0) * PRECISION), roundi((pos.z + z0) * PRECISION))
+		var qx := roundi((pos.x + x0) * PRECISION)
+		var qz := roundi((pos.z + z0) * PRECISION)
+		var key := (qx << 32) | (qz & 0xFFFFFFFF)
 		var point: Vector2
 		var field: Vector4
 		if cache.has(key):
 			point = positions[key]
 			field = cache[key]
 		else:
-			point = Vector2(key) / PRECISION
+			point = Vector2(float(qx) * inv_prec, float(qz) * inv_prec)
 			var lip := 1.0
+			var point_near_pond := false
 			if near_pond:
+				for bi in range(local_basin_count):
+					if point.distance_squared_to(local_basin_centers[bi]) <= local_basin_r2[bi]:
+						point_near_pond = true
+						break
+			if point_near_pond:
 				var fraction := ponds.fraction_at(point.x, point.y)
-				var bank_contact := smoothstep(0.0, 0.35, ponds.blocks.bank_distance(point)) if fraction < 1.6 else 1.0
+				var bank_contact := smoothstep(0.0, 0.35, pond_blocks.bank_distance(point)) if fraction < 1.6 else 1.0
 				if fraction > 0.78 and fraction < 1.8:
-					var lattice := (point + Vector2.ONE * radius) / micro_spacing
+					var lattice := (point + Vector2.ONE * rad) * inv_micro
 					var cell := Vector2i(lattice.floor())
 					var f := lattice - Vector2(cell)
 					# Interpolate the same corner offsets for grass tips attached
@@ -1012,24 +1120,140 @@ func _conform_to_ground(verts: PackedVector3Array, norms: PackedVector3Array,
 					point += nw.lerp(ne, f.x).lerp(sw.lerp(se, f.x), f.y) * bank_contact
 					fraction = ponds.fraction_at(point.x, point.y)
 				lip = smoothstep(0.98, 1.27, fraction) * bank_contact
-				point = ponds.blocks.map_point(point)
+				point = pond_blocks.map_point(point)
 			# A stone slab replaces the turf lip on both sides of a shared
 			# vertex, including dirt micro-cells beside a fully paved tile.
 			# Otherwise their recessed edges leave an open vertical seam.
 			if has_stone and stone_sample(point).g > 0.0:
 				lip = 0.0
-			if point.length_squared() > rim.inner_radius * rim.inner_radius:
+			if point.length_squared() > rim_r2:
 				lip *= smoothstep(0.0, 0.65, rim.blocks.bank_distance(point))
 				point = rim.blocks.map_point(point)
-			var bed := float(height_fn.call(point.x, point.y))
-			var dx := float(height_fn.call(point.x - DELTA, point.y)) - float(height_fn.call(point.x + DELTA, point.y))
-			var dz := float(height_fn.call(point.x, point.y - DELTA)) - float(height_fn.call(point.x, point.y + DELTA))
+			var px := point.x
+			var pz := point.y
+			var bed: float
+			var dx: float
+			var dz: float
+			if use_direct_heights:
+				if point_near_pond:
+					var l0: Vector2 = pond_blocks.logical_at(point)
+					var gx0 := clampf(l0.x, 0.0, gr_f)
+					var gz0 := clampf(l0.y, 0.0, gr_f)
+					var ix0 := mini(floori(gx0), gr_m1)
+					var iz0 := mini(floori(gz0), gr_m1)
+					var u0 := gx0 - float(ix0)
+					var v0 := gz0 - float(iz0)
+					var a0 := iz0 * stride + ix0
+					var h0 := ground_heights[a0]
+					var opp0 := ground_heights[a0 + stride + 1]
+					bed = (h0 * (1.0 - u0) + ground_heights[a0 + 1] * (u0 - v0) + opp0 * v0) if u0 >= v0 else (h0 * (1.0 - v0) + ground_heights[a0 + stride] * (v0 - u0) + opp0 * u0)
+
+					var l1: Vector2 = pond_blocks.logical_at(Vector2(px - DELTA, pz))
+					var gx1 := clampf(l1.x, 0.0, gr_f)
+					var gz1 := clampf(l1.y, 0.0, gr_f)
+					var ix1 := mini(floori(gx1), gr_m1)
+					var iz1 := mini(floori(gz1), gr_m1)
+					var u1 := gx1 - float(ix1)
+					var v1 := gz1 - float(iz1)
+					var a1 := iz1 * stride + ix1
+					var h1 := ground_heights[a1]
+					var opp1 := ground_heights[a1 + stride + 1]
+					var h_xm := (h1 * (1.0 - u1) + ground_heights[a1 + 1] * (u1 - v1) + opp1 * v1) if u1 >= v1 else (h1 * (1.0 - v1) + ground_heights[a1 + stride] * (v1 - u1) + opp1 * u1)
+
+					var l2: Vector2 = pond_blocks.logical_at(Vector2(px + DELTA, pz))
+					var gx2 := clampf(l2.x, 0.0, gr_f)
+					var gz2 := clampf(l2.y, 0.0, gr_f)
+					var ix2 := mini(floori(gx2), gr_m1)
+					var iz2 := mini(floori(gz2), gr_m1)
+					var u2 := gx2 - float(ix2)
+					var v2 := gz2 - float(iz2)
+					var a2 := iz2 * stride + ix2
+					var h2 := ground_heights[a2]
+					var opp2 := ground_heights[a2 + stride + 1]
+					var h_xp := (h2 * (1.0 - u2) + ground_heights[a2 + 1] * (u2 - v2) + opp2 * v2) if u2 >= v2 else (h2 * (1.0 - v2) + ground_heights[a2 + stride] * (v2 - u2) + opp2 * u2)
+
+					var l3: Vector2 = pond_blocks.logical_at(Vector2(px, pz - DELTA))
+					var gx3 := clampf(l3.x, 0.0, gr_f)
+					var gz3 := clampf(l3.y, 0.0, gr_f)
+					var ix3 := mini(floori(gx3), gr_m1)
+					var iz3 := mini(floori(gz3), gr_m1)
+					var u3 := gx3 - float(ix3)
+					var v3 := gz3 - float(iz3)
+					var a3 := iz3 * stride + ix3
+					var h3 := ground_heights[a3]
+					var opp3 := ground_heights[a3 + stride + 1]
+					var h_zm := (h3 * (1.0 - u3) + ground_heights[a3 + 1] * (u3 - v3) + opp3 * v3) if u3 >= v3 else (h3 * (1.0 - v3) + ground_heights[a3 + stride] * (v3 - u3) + opp3 * u3)
+
+					var l4: Vector2 = pond_blocks.logical_at(Vector2(px, pz + DELTA))
+					var gx4 := clampf(l4.x, 0.0, gr_f)
+					var gz4 := clampf(l4.y, 0.0, gr_f)
+					var ix4 := mini(floori(gx4), gr_m1)
+					var iz4 := mini(floori(gz4), gr_m1)
+					var u4 := gx4 - float(ix4)
+					var v4 := gz4 - float(iz4)
+					var a4 := iz4 * stride + ix4
+					var h4 := ground_heights[a4]
+					var opp4 := ground_heights[a4 + stride + 1]
+					var h_zp := (h4 * (1.0 - u4) + ground_heights[a4 + 1] * (u4 - v4) + opp4 * v4) if u4 >= v4 else (h4 * (1.0 - v4) + ground_heights[a4 + stride] * (v4 - u4) + opp4 * u4)
+
+					dx = h_xm - h_xp
+					dz = h_zm - h_zp
+				else:
+					var gx0 := clampf((px + rad) * inv_sp, 0.0, gr_f)
+					var gz0 := clampf((pz + rad) * inv_sp, 0.0, gr_f)
+					var ix0 := mini(floori(gx0), gr_m1)
+					var iz0 := mini(floori(gz0), gr_m1)
+					var u0 := gx0 - float(ix0)
+					var v0 := gz0 - float(iz0)
+					var a0 := iz0 * stride + ix0
+					var h0 := ground_heights[a0]
+					var opp0 := ground_heights[a0 + stride + 1]
+					bed = (h0 * (1.0 - u0) + ground_heights[a0 + 1] * (u0 - v0) + opp0 * v0) if u0 >= v0 else (h0 * (1.0 - v0) + ground_heights[a0 + stride] * (v0 - u0) + opp0 * u0)
+
+					var gx1 := clampf((px - DELTA + rad) * inv_sp, 0.0, gr_f)
+					var ix1 := mini(floori(gx1), gr_m1)
+					var u1 := gx1 - float(ix1)
+					var a1 := iz0 * stride + ix1
+					var h1 := ground_heights[a1]
+					var opp1 := ground_heights[a1 + stride + 1]
+					var h_xm := (h1 * (1.0 - u1) + ground_heights[a1 + 1] * (u1 - v0) + opp1 * v0) if u1 >= v0 else (h1 * (1.0 - v0) + ground_heights[a1 + stride] * (v0 - u1) + opp1 * u1)
+
+					var gx2 := clampf((px + DELTA + rad) * inv_sp, 0.0, gr_f)
+					var ix2 := mini(floori(gx2), gr_m1)
+					var u2 := gx2 - float(ix2)
+					var a2 := iz0 * stride + ix2
+					var h2 := ground_heights[a2]
+					var opp2 := ground_heights[a2 + stride + 1]
+					var h_xp := (h2 * (1.0 - u2) + ground_heights[a2 + 1] * (u2 - v0) + opp2 * v0) if u2 >= v0 else (h2 * (1.0 - v0) + ground_heights[a2 + stride] * (v0 - u2) + opp2 * u2)
+
+					var gz3 := clampf((pz - DELTA + rad) * inv_sp, 0.0, gr_f)
+					var iz3 := mini(floori(gz3), gr_m1)
+					var v3 := gz3 - float(iz3)
+					var a3 := iz3 * stride + ix0
+					var h3 := ground_heights[a3]
+					var opp3 := ground_heights[a3 + stride + 1]
+					var h_zm := (h3 * (1.0 - u0) + ground_heights[a3 + 1] * (u0 - v3) + opp3 * v3) if u0 >= v3 else (h3 * (1.0 - v3) + ground_heights[a3 + stride] * (v3 - u0) + opp3 * u0)
+
+					var gz4 := clampf((pz + DELTA + rad) * inv_sp, 0.0, gr_f)
+					var iz4 := mini(floori(gz4), gr_m1)
+					var v4 := gz4 - float(iz4)
+					var a4 := iz4 * stride + ix0
+					var h4 := ground_heights[a4]
+					var opp4 := ground_heights[a4 + stride + 1]
+					var h_zp := (h4 * (1.0 - u0) + ground_heights[a4 + 1] * (u0 - v4) + opp4 * v4) if u0 >= v4 else (h4 * (1.0 - v4) + ground_heights[a4 + stride] * (v4 - u0) + opp4 * u0)
+
+					dx = h_xm - h_xp
+					dz = h_zm - h_zp
+			else:
+				bed = float(height_fn.call(px, pz))
+				dx = float(height_fn.call(px - DELTA, pz)) - float(height_fn.call(px + DELTA, pz))
+				dz = float(height_fn.call(px, pz - DELTA)) - float(height_fn.call(px, pz + DELTA))
 			field = Vector4(bed, lip, dx, dz)
 			positions[key] = point
 			cache[key] = field
 		verts[i] = Vector3(point.x - x0, field.x + pos.y * field.y, point.y - z0)
 		if norms[i].y > 0.5:
-			norms[i] = Vector3(field.z, 2.0 * DELTA, field.w).normalized()
+			norms[i] = Vector3(field.z, two_delta, field.w).normalized()
 
 func _meadow_sample(x: float, z: float, field: FastNoiseLite, detail: FastNoiseLite) -> float:
 	var sample_value := 0.80 * field.get_noise_2d(x, z) + 0.20 * detail.get_noise_2d(x, z)
@@ -1252,4 +1476,6 @@ static func create_default_material_preset(p_is_world_a: bool = true) -> ShaderM
 	mat.set_shader_parameter("side_wall_light_wrap", 0.68)
 	mat.set_shader_parameter("grass_color_ramp", wrap_gradient_texture(create_default_grass_gradient(p_is_world_a)))
 	mat.set_shader_parameter("dirt_color_ramp", wrap_gradient_texture(create_default_dirt_gradient(p_is_world_a)))
+	mat.set_shader_parameter("sand_dark_color", Color(0.32, 0.23, 0.13, 1.0) if p_is_world_a else Color(0.42, 0.47, 0.57, 1.0))
+	mat.set_shader_parameter("sand_light_color", Color(0.72, 0.61, 0.42, 1.0) if p_is_world_a else Color(0.67, 0.72, 0.80, 1.0))
 	return mat

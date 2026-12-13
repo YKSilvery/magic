@@ -17,6 +17,10 @@ var boundary_aabb: AABB = AABB(
 )
 
 var extra_equipment_mass: float = 0.0 # Future extension hook
+var bonus_max_payload_kg: float = 0.0 # Future extension hook (e.g., cognition crystal ship upgrades)
+
+func get_max_payload_kg() -> float:
+	return maxf(0.0, GameConfig.SHIP_BASE_MAX_PAYLOAD_KG + bonus_max_payload_kg)
 
 func is_point_inside_ship(pos: Vector3) -> bool:
 	return interior_aabb.has_point(pos - ship_center)
@@ -93,7 +97,10 @@ func compute_payload(slime_stats: SlimeStats, inventory: Inventory, core_fuel_un
 			aboard_count += 1
 	var cargo_mass: float = scan["inside_mass"]
 	var core_fuel_mass := maxf(core_fuel_units, 0.0) * GameConfig.FUEL_MASS_PER_UNIT
-	var total_L := body_mass + carried_mass + cargo_mass + core_fuel_mass + extra_equipment_mass
+	var used_payload_kg := carried_mass + cargo_mass + core_fuel_mass + extra_equipment_mass
+	var max_payload_kg := get_max_payload_kg()
+	var is_overloaded := used_payload_kg > max_payload_kg + 0.0001
+	var total_L := body_mass + used_payload_kg
 	var required_F := int(ceil(GameConfig.WARP_BASE_FUEL + total_L / GameConfig.WARP_PAYLOAD_DIVISOR))
 
 	return {
@@ -104,6 +111,9 @@ func compute_payload(slime_stats: SlimeStats, inventory: Inventory, core_fuel_un
 		"core_fuel_units": core_fuel_units,
 		"core_fuel_mass": core_fuel_mass,
 		"extra_mass": extra_equipment_mass,
+		"used_payload_kg": used_payload_kg,
+		"max_payload_kg": max_payload_kg,
+		"is_overloaded": is_overloaded,
 		"total_L": total_L,
 		"required_F": required_F,
 		"inside_items": scan["inside"],

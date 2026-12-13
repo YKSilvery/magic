@@ -1,16 +1,17 @@
 extends RefCounted
 
-const IDS := ["mat_gel", "mat_moss", "mat_resin", "mat_crystal", "mat_wood", "mat_bubble_fruit"]
+const IDS := ["mat_gel", "mat_moss", "mat_resin", "mat_crystal", "mat_wood", "mat_bubble_fruit", "mat_adhesive_fruit", "mat_extension_leaf", "mat_flame_petal", "mat_night_frost_fruit", "mat_ink_sac", "mat_reef_shell"]
+const NIGHT_FROST_FRUIT_SCALE := 1.25
 static var meshes := {}
 static var material: ShaderMaterial
 var surface := SurfaceTool.new()
 
-static func build(root: Node3D, id: String, picked := false) -> MeshInstance3D:
-	var key := id + str(picked)
+static func build(root: Node3D, id: String, picked := false, variant := "") -> MeshInstance3D:
+	var key := id + "_" + str(picked) + "_" + variant
 	if not meshes.has(key):
 		var art = new()
 		art.surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-		art.shape(id, picked)
+		art.shape(id, picked, variant)
 		meshes[key] = art.surface.commit()
 	if material == null:
 		material = ShaderMaterial.new()
@@ -23,6 +24,8 @@ static func build(root: Node3D, id: String, picked := false) -> MeshInstance3D:
 	root.add_child(part)
 	if picked:
 		part.scale = Vector3.ONE * 0.38
+	if id == "mat_night_frost_fruit":
+		part.scale *= NIGHT_FROST_FRUIT_SCALE
 	return part
 
 # Revolved polygon sections, with an optional lean and flattened cross-section.
@@ -55,11 +58,17 @@ const ROUND := [[0, 0], [0.08, 0.56], [0.23, 0.87], [0.48, 1], [0.72, 0.88], [0.
 const LEAF := [[0, 0], [0.33, 0.78], [0.53, 1], [0.83, 0.45], [1, 0]]
 const TWIG := [[0, 1], [0.9, 0.82], [1, 0.55]]
 
-func shape(id: String, picked: bool) -> void:
+func shape(id: String, picked: bool, variant: String = "") -> void:
 	match id:
 		"mat_moss": moss(picked)
 		"mat_gel": gel(picked)
 		"mat_bubble_fruit": bubble_fruit(picked)
+		"mat_adhesive_fruit": adhesive_grass(picked)
+		"mat_extension_leaf": extension_shrub(picked)
+		"mat_flame_petal": flame_flower(picked, variant == "closed")
+		"mat_night_frost_fruit": night_frost_fruit(picked, variant != "closed")
+		"mat_ink_sac": ink_sac(picked)
+		"mat_reef_shell": reef_shell(picked)
 		"mat_crystal": crystal(picked)
 		"mat_resin": resin(picked)
 		"mat_wood": deadwood(picked)
@@ -250,3 +259,217 @@ func _broken_limb(heel: Vector3, tip: Vector3, radius: float, phase: float) -> v
 			var lift := (middle[i] - heel.lerp(tip, 0.53)).normalized() * radius * 0.025
 			var ridge := middle[i].lerp(middle[j], 0.36) + lift
 			triangle(foot[i].lerp(middle[i], 0.35) + lift, ridge.lerp(lip[i] + lift, 0.65), ridge, Color("#a08360"))
+
+func adhesive_grass(picked: bool) -> void:
+	var count := 1 if picked else 7
+	for i in count:
+		var outward := radial(float(i) * 2.4)
+		var height := 0.46 + 0.15 * cos(i * 1.5)
+		var foot := outward * 0.12
+		var lean := outward * 0.38
+		var tip := foot + lean + Vector3.UP * height
+		if picked:
+			tip = Vector3.ZERO
+		else:
+			form(foot, height, LEAF, Color("#648f40"), 5, lean, Vector2(0.082, 0.04), i)
+		form(tip, 0.22, ROUND, Color("#b8bb43"), 8, Vector3.UP * 0.02, Vector2(0.11, 0.10))
+		form(tip - outward * 0.08 + Vector3.UP * 0.12, 0.064, ROUND,
+			Color("#edf38e"), 6, Vector3.ZERO, Vector2(0.038, 0.034))
+
+func extension_shrub(picked: bool) -> void:
+	if picked:
+		const S := 1.55
+		form(Vector3.ZERO, 0.24 * S, LEAF, Color("#a572d6"), 6, Vector3(0.34 * S, 0, 0),
+			Vector2(0.12 * S, 0.12 * S))
+		return
+	const S := 1.5
+	for i in 8:
+		var angle := float(i) * 2.4
+		var branch := radial(angle)
+		var crown := (branch * (0.24 + 0.15 * sin(i)) + Vector3.UP * (0.56 + 0.18 * cos(i))) * S
+		form(Vector3.ZERO, crown.y, TWIG, Color("#573c65"), 6, branch * crown.length() * 0.40, Vector2(0.055 * S, 0.055 * S))
+		for j in 4:
+			var spread := radial(angle + float(j) * 1.52)
+			var tint := Color("#8b5fb5").lightened(float(j) * 0.09)
+			form(crown + spread * (0.015 * S), (0.15 + 0.08 * j) * S, LEAF, tint, 5,
+				spread * (0.28 * S), Vector2(0.14 * S, 0.065 * S), angle + j)
+
+func flame_flower(picked: bool, closed: bool = false) -> void:
+	if picked:
+		# Fiery layered flame petals with a warm glowing ember heart.
+		form(Vector3(0.0, 0.02, 0.0), 0.14, TWIG, Color("#3a2724"), 5, Vector3(0.02, 0.0, 0.0), Vector2(0.045, 0.045))
+		for i in 3:
+			var ang := float(i) * TAU / 3.0 + 0.35
+			var out := radial(ang)
+			var tint := Color("#e8421e") if i == 0 else (Color("#ff6b2b") if i == 1 else Color("#ff9c38"))
+			form(Vector3(0.0, 0.09, 0.0) + out * 0.04, 0.44 - float(i) * 0.04, LEAF, tint, 6,
+				out * 0.24, Vector2(0.18, 0.08), -ang + PI * 0.5)
+		form(Vector3(0.0, 0.13, 0.0), 0.28, LEAF, Color("#ffe37a"), 6, Vector3(0.03, 0.0, 0.0), Vector2(0.10, 0.07))
+		return
+
+	# Wild 火焰花: charred dark-green basal rosette + sturdy dark stem.
+	for i in 6:
+		var ang := float(i) * TAU / 6.0 + 0.2
+		var dir := radial(ang)
+		var leaf_lean := 0.24 if closed else 0.36
+		form(dir * 0.06, 0.20, LEAF, Color("#2b3429") if closed else Color("#323d30"), 5, dir * leaf_lean, Vector2(0.11, 0.045), -ang + PI * 0.5)
+
+	# Primary tall dark stem
+	var crown := Vector3(0.02, 0.58 if closed else 0.62, -0.01)
+	form(Vector3.ZERO, crown.y, TWIG, Color("#3b2824"), 7, Vector3(crown.x, 0.0, crown.z), Vector2(0.055, 0.055))
+	# Calyx cup
+	form(crown - Vector3.UP * 0.04, 0.12, ROUND, Color("#4d2c24"), 7, Vector3.ZERO, Vector2(0.14, 0.14))
+
+	if closed:
+		# Nighttime closed bud: petals folded tightly inward into a dark charred crimson bud enclosing the ember core.
+		for i in 6:
+			var ang := float(i) * TAU / 6.0
+			var dir := radial(ang)
+			form(crown + dir * 0.055, 0.34, LEAF, Color("#5a1d19"), 6, -dir * 0.055, Vector2(0.115, 0.055), -ang + PI * 0.5)
+		for i in 4:
+			var ang := float(i) * TAU / 4.0 + 0.35
+			var dir := radial(ang)
+			form(crown + Vector3.UP * 0.05 + dir * 0.03, 0.30, LEAF, Color("#7c271d"), 5, -dir * 0.03, Vector2(0.08, 0.045), -ang + PI * 0.5)
+		form(crown + Vector3.UP * 0.03, 0.30, ROUND, Color("#451816"), 7, Vector3.ZERO, Vector2(0.095, 0.095))
+		# Secondary smaller closed side bud
+		var cbud_base := Vector3(-0.08, 0.02, 0.06)
+		var cbud_top := Vector3(-0.24, 0.39, 0.16)
+		form(cbud_base, cbud_top.y - cbud_base.y, TWIG, Color("#3b2824"), 6, Vector3(cbud_top.x - cbud_base.x, 0.0, cbud_top.z - cbud_base.z), Vector2(0.036, 0.036))
+		for i in 4:
+			var ang := float(i) * TAU / 4.0 + 0.25
+			var dir := radial(ang)
+			form(cbud_top + dir * 0.03, 0.21, LEAF, Color("#63201a"), 5, -dir * 0.03, Vector2(0.068, 0.038), -ang + PI * 0.5)
+		return
+
+	# Outer blazing crimson-orange petals (6)
+	for i in 6:
+		var ang := float(i) * TAU / 6.0
+		var dir := radial(ang)
+		form(crown + dir * 0.04, 0.36, LEAF, Color("#d9361c"), 6, dir * 0.34, Vector2(0.145, 0.055), -ang + PI * 0.5)
+
+	# Middle bright fiery-orange petals (6, offset)
+	for i in 6:
+		var ang := float(i) * TAU / 6.0 + PI / 6.0
+		var dir := radial(ang)
+		form(crown + Vector3.UP * 0.04 + dir * 0.03, 0.40, LEAF, Color("#ff6826"), 6, dir * 0.22, Vector2(0.12, 0.05), -ang + PI * 0.5)
+
+	# Inner golden-yellow flame tongue petals (4) + ember core
+	for i in 4:
+		var ang := float(i) * TAU / 4.0 + 0.4
+		var dir := radial(ang)
+		form(crown + Vector3.UP * 0.08 + dir * 0.02, 0.34, LEAF, Color("#ffb636"), 5, dir * 0.11, Vector2(0.085, 0.045), -ang + PI * 0.5)
+	form(crown + Vector3.UP * 0.12, 0.24, ROUND, Color("#fff099"), 8, Vector3.ZERO, Vector2(0.085, 0.085))
+
+	# Secondary smaller side flame bud
+	var bud_base := Vector3(-0.08, 0.02, 0.06)
+	var bud_top := Vector3(-0.26, 0.42, 0.18)
+	form(bud_base, bud_top.y - bud_base.y, TWIG, Color("#3b2824"), 6, Vector3(bud_top.x - bud_base.x, 0.0, bud_top.z - bud_base.z), Vector2(0.036, 0.036))
+	for i in 4:
+		var ang := float(i) * TAU / 4.0 + 0.3
+		var dir := radial(ang)
+		form(bud_top + dir * 0.02, 0.24, LEAF, Color("#ff5e24"), 5, dir * 0.14, Vector2(0.085, 0.04), -ang + PI * 0.5)
+	form(bud_top + Vector3.UP * 0.06, 0.16, ROUND, Color("#ffd966"), 7, Vector3.ZERO, Vector2(0.055, 0.055))
+
+func night_frost_fruit(picked: bool, blooming: bool = true) -> void:
+	if picked:
+		# Faceted icy cyan berry cluster with frosty white crystal flecks and dark indigo calyx.
+		form(Vector3(0.0, 0.02, 0.0), 0.12, ROUND, Color("#24314f"), 6, Vector3.ZERO, Vector2(0.14, 0.14))
+		for i in 3:
+			var ang := float(i) * TAU / 3.0 + 0.25
+			var out := radial(ang)
+			var berry_col := Color("#7ce2ff") if i == 0 else (Color("#9cf0ff") if i == 1 else Color("#5bc6f0"))
+			form(Vector3(0.0, 0.10, 0.0) + out * 0.095, 0.26 + float(i % 2) * 0.04, ROUND, berry_col, 6, out * 0.02, Vector2(0.125, 0.12))
+			form(Vector3(0.0, 0.24, 0.0) + out * 0.12, 0.13, LEAF, Color("#eefaff"), 4, out * 0.08, Vector2(0.04, 0.03), -ang + PI * 0.5)
+		form(Vector3(0.0, 0.18, 0.0), 0.24, ROUND, Color("#c8f7ff"), 6, Vector3.ZERO, Vector2(0.11, 0.11))
+		return
+
+	# Wild 夜霜果: frost-blue crystalline basal rosette + slender dark frost-rimmed stem.
+	for i in 6:
+		var ang := float(i) * TAU / 6.0 + 0.15
+		var dir := radial(ang)
+		var leaf_col := Color("#467094") if blooming else Color("#3a4e63")
+		var lean_len := 0.34 if blooming else 0.22
+		form(dir * 0.05, 0.22, LEAF, leaf_col, 5, dir * lean_len, Vector2(0.105, 0.042), -ang + PI * 0.5)
+
+	var crown := Vector3(-0.02, 0.60 if blooming else 0.54, 0.02)
+	form(Vector3.ZERO, crown.y, TWIG, Color("#26354d"), 6, Vector3(crown.x, 0.0, crown.z), Vector2(0.046, 0.046))
+	form(crown - Vector3.UP * 0.04, 0.12, ROUND, Color("#345070"), 6, Vector3.ZERO, Vector2(0.13, 0.13))
+
+	if not blooming:
+		# Daytime closed state: tightly closed pale-slate/frost-blue bud without exposed berries.
+		for i in 5:
+			var ang := float(i) * TAU / 5.0
+			var dir := radial(ang)
+			form(crown + dir * 0.05, 0.30, LEAF, Color("#5b7691"), 5, -dir * 0.05, Vector2(0.10, 0.048), -ang + PI * 0.5)
+		form(crown + Vector3.UP * 0.04, 0.26, ROUND, Color("#7d9cb8"), 6, Vector3.ZERO, Vector2(0.085, 0.085))
+		var sbud_base := Vector3(0.07, 0.02, -0.05)
+		var sbud_top := Vector3(0.22, 0.36, -0.14)
+		form(sbud_base, sbud_top.y - sbud_base.y, TWIG, Color("#26354d"), 5, Vector3(sbud_top.x - sbud_base.x, 0.0, sbud_top.z - sbud_base.z), Vector2(0.032, 0.032))
+		for i in 4:
+			var ang := float(i) * TAU / 4.0 + 0.2
+			var dir := radial(ang)
+			form(sbud_top + dir * 0.028, 0.18, LEAF, Color("#56708a"), 5, -dir * 0.028, Vector2(0.06, 0.035), -ang + PI * 0.5)
+		return
+
+	# Nighttime blooming state: crystalline calyx bracts + 4 glowing pale-cyan/ice-white frost berries.
+	for i in 5:
+		var ang := float(i) * TAU / 5.0
+		var dir := radial(ang)
+		form(crown + dir * 0.04, 0.30, LEAF, Color("#68bee8"), 5, dir * 0.28, Vector2(0.115, 0.045), -ang + PI * 0.5)
+	for i in 4:
+		var ang := float(i) * TAU / 4.0 + 0.35
+		var dir := radial(ang)
+		var berry_pos := crown + Vector3.UP * (0.06 + float(i % 2) * 0.05) + dir * 0.115
+		var bcol := Color("#8ce8ff") if i % 2 == 0 else Color("#d2f8ff")
+		form(berry_pos, 0.21, ROUND, bcol, 6, Vector3.ZERO, Vector2(0.095, 0.092))
+		form(berry_pos + Vector3.UP * 0.16, 0.10, LEAF, Color("#f2fcff"), 4, dir * 0.04, Vector2(0.035, 0.028), -ang + PI * 0.5)
+	# Central ice-white crystal crown berry
+	form(crown + Vector3.UP * 0.14, 0.22, ROUND, Color("#e4fbff"), 6, Vector3.ZERO, Vector2(0.085, 0.085))
+
+	# Secondary slender side sprig with a suspended frost berry
+	var sprig_base := Vector3(0.08, 0.02, -0.05)
+	var sprig_top := Vector3(0.25, 0.42, -0.16)
+	form(sprig_base, sprig_top.y - sprig_base.y, TWIG, Color("#26354d"), 5, Vector3(sprig_top.x - sprig_base.x, 0.0, sprig_top.z - sprig_base.z), Vector2(0.032, 0.032))
+	for i in 3:
+		var ang := float(i) * TAU / 3.0 + 0.4
+		var dir := radial(ang)
+		form(sprig_top + dir * 0.02, 0.18, LEAF, Color("#70c8f0"), 4, dir * 0.13, Vector2(0.065, 0.032), -ang + PI * 0.5)
+	form(sprig_top + Vector3.UP * 0.05, 0.18, ROUND, Color("#b8f3ff"), 6, Vector3.ZERO, Vector2(0.08, 0.08))
+
+func ink_sac(picked: bool) -> void:
+	if picked:
+		form(Vector3(0.0, 0.04, 0.0), 0.34, ROUND, Color("#3a1f58"), 10, Vector3.ZERO, Vector2(0.18, 0.17))
+		form(Vector3(0.06, 0.19, -0.05), 0.10, ROUND, Color("#9a6cd4"), 6, Vector3.ZERO, Vector2(0.06, 0.055))
+		form(Vector3(-0.07, 0.10, 0.06), 0.18, ROUND, Color("#241138"), 8, Vector3.ZERO, Vector2(0.10, 0.095))
+		return
+	# Wild 幽墨囊簇: dark violet-black underwater sacs anchored by swaying fronds.
+	for i in 5:
+		var ang := float(i) * TAU / 5.0 + 0.25
+		var outward := radial(ang)
+		var foot := outward * 0.15
+		var stem_h := 0.26 + 0.10 * sin(float(i) * 1.7)
+		var lean := outward * 0.16
+		form(foot, stem_h, TWIG, Color("#231433"), 5, lean, Vector2(0.042, 0.042))
+		var pod_center := foot + lean + Vector3.UP * stem_h
+		var pod_col := Color("#3a1f58") if i % 2 == 0 else Color("#29143f")
+		form(pod_center, 0.34, ROUND, pod_col, 10, Vector3.ZERO, Vector2(0.165, 0.155))
+		form(pod_center + Vector3.UP * 0.19 - outward * 0.09, 0.09, ROUND, Color("#a57ae0"), 6, Vector3.ZERO, Vector2(0.055, 0.05))
+		form(foot + outward * 0.06, 0.22, LEAF, Color("#32204a"), 4, outward * 0.22, Vector2(0.07, 0.03), -ang + PI * 0.5)
+	form(Vector3(0.0, 0.14, 0.0), 0.38, ROUND, Color("#1f0f30"), 10, Vector3.ZERO, Vector2(0.19, 0.18))
+
+func reef_shell(picked: bool) -> void:
+	if picked:
+		form(Vector3(0.0, 0.02, 0.0), 0.22, ROUND, Color("#567f94"), 8, Vector3(0.04, 0.0, 0.0), Vector2(0.22, 0.16))
+		form(Vector3(-0.04, 0.12, 0.02), 0.18, LEAF, Color("#88b5c9"), 6, Vector3(0.12, 0.0, -0.05), Vector2(0.14, 0.08), 0.3)
+		form(Vector3(0.05, 0.09, -0.04), 0.14, LEAF, Color("#3b5d70"), 5, Vector3(-0.08, 0.0, 0.08), Vector2(0.11, 0.07), -0.6)
+		return
+	# Wild 礁甲珊瑚: layered calcified blue-slate armor plates rising from a rocky coral base.
+	form(Vector3.ZERO, 0.28, ROUND, Color("#385666"), 8, Vector3.ZERO, Vector2(0.46, 0.42))
+	for i in 7:
+		var ang := float(i) * TAU / 7.0 + 0.2
+		var dir := radial(ang)
+		var plate_h := 0.46 + 0.14 * cos(float(i) * 1.9)
+		var plate_col := Color("#5c879c") if i % 2 == 0 else Color("#7aa9bd")
+		form(dir * 0.14 + Vector3.UP * 0.08, plate_h, LEAF, plate_col, 6, dir * 0.26, Vector2(0.22, 0.075), -ang + PI * 0.5)
+		form(dir * 0.22 + Vector3.UP * 0.04, plate_h * 0.55, LEAF, Color("#a7d1e0"), 5, dir * 0.32, Vector2(0.12, 0.05), -ang + PI * 0.5)
+	form(Vector3(0.0, 0.24, 0.0), 0.44, LEAF, Color("#8dbacc"), 6, Vector3(0.05, 0.0, -0.04), Vector2(0.20, 0.09), 0.4)

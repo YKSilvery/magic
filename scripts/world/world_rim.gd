@@ -80,6 +80,7 @@ func inset_point(p: Vector2, margin: float) -> Vector2:
 func build(parent: Node3D, ground: Callable, cliff_material: Material) -> void:
 	var wall := StaticBody3D.new()
 	wall.name = "CircularBoundary"
+	wall.add_to_group("world_air_wall")
 	wall.collision_layer = 2
 	wall.collision_mask = 0
 	parent.add_child(wall)

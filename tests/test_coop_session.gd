@@ -1,11 +1,56 @@
 extends SceneTree
 
+const Loot := preload("res://scripts/data/hunt_loot.gd")
 const PORT := 29337
 const HOST_SEED := 779340
 const CLIENT_SEED := 826351
 const GAME := preload("res://scenes/main.tscn")
 
 var failed := false
+
+class LootSpy extends Node:
+	var drops := {}
+	func spawn_burst_loot(id: String, count: int, _pos: Vector3) -> void:
+		drops[id] = int(drops.get(id, 0)) + count
+
+var spy := LootSpy.new()
+
+func setup_hunt(game: GameRoot, host: bool) -> Array:
+	# Fixed synthetic targets keep both peers in interest range. Leave hit,
+	# death and item replication live, but disable wandering and retaliation.
+	root.add_child(spy)
+	spy.add_to_group("world_loot_spawners")
+	var parent := game.world_controller._current_world_node.get_node("Props")
+	var pillar := AncientLaserPillar.new()
+	pillar.position = Vector3(7, 1, 1)
+	parent.add_child(pillar)
+	if host:
+		pillar.awaken_by_mechanism()
+	pillar.set_physics_process(false)
+	var frog := GiantFrog.new()
+	frog.position = Vector3(7, 1, 3)
+	parent.add_child(frog)
+	frog.setup()
+	frog.set_physics_process(false)
+	if host:
+		var bat := FrostBat.new()
+		bat.position = Vector3(7, 2, 5)
+		parent.add_child(bat)
+		bat.set_physics_process(false)
+	var tiger := preload("res://scripts/world/tiger_beetle.gd").new()
+	tiger.position = Vector3(6, 1, -2)
+	parent.add_child(tiger)
+	tiger.setup()
+	tiger.set_physics_process(false)
+	return [pillar, frog, tiger]
+
+func count_items(id: String) -> int:
+	var total := 0
+	for body in get_nodes_in_group("physical_items"):
+		if body.item_id == id and not body.is_queued_for_deletion():
+			total += body.count
+	return total
+
 
 func _initialize() -> void:
 	run.call_deferred()
@@ -36,6 +81,7 @@ func run() -> void:
 		return
 
 	if host:
+		RecipeUnlockManager.claim_first_win("giant_spore_flower")
 		session.host_game(PORT)
 		if not check(await wait_for(func(): return session.active(), 5.0), "Host opens a listening session"):
 			quit(1)
@@ -52,13 +98,20 @@ func run_host(game: GameRoot, session: Node) -> void:
 		"Host observes a ready client and creates its avatar"):
 		return
 	check(game.world_controller.get_world_seed() == HOST_SEED, "Host retains its world seed")
+	RecipeUnlockManager.claim_first_win("ancient_patroller")
 	var client: Node3D = session.avatars.values()[0]
+	setup_hunt(game, true)
 	check(await wait_for(func(): return client.held_item.item_id == "ancient_wand", 12.0), "Host sees the equipped client wand")
 	check(await wait_for(func(): return client.held_item.item_id.is_empty(), 12.0), "Host sees the client return to empty hand")
 	check(client is CollisionObject3D and client.is_in_group("network_players"), "Remote player is a collidable world actor")
-	await create_timer(1.0).timeout
-	InteractionResolver.apply_sample(client, {"mat_gel": 1.0}, 1.0, {"source": "法杖飞弹"})
-	check(await wait_for(func(): return session.ready_peers.is_empty() and session.avatars.is_empty(), 20.0),
+	check(await wait_for(func(): return absf(client.body_mass - 60.0) < 0.01, 20.0), "Host sees the injured client before healing")
+	check(await wait_for(func(): return spy.drops.has("mat_night_frost_fruit") and spy.drops.has("mat_moss") and spy.drops.has("mat_parts") and spy.drops.has("mat_tiger_elytron"), 15.0), "Host resolves all four client kills")
+	print("Host drops ", spy.drops)
+	for id in ["mat_parts", "mat_crystal", "mat_moss", "mat_bubble_fruit", "mat_night_frost_fruit", "mat_tiger_elytron"]:
+		check(count_items(id) == int(spy.drops.get(id, -1)), "Host physical count matches one payout for " + id)
+	var applied := InteractionResolver.apply_sample(client, {"mat_gel": 1.0}, 1.0, {"source": "法杖飞弹"})
+	check(is_equal_approx(float(applied.get("heal_fraction", 0)), 0.04), "Host submits a 4 kg healing dose")
+	check(await wait_for(func(): return session.ready_peers.is_empty() and session.avatars.is_empty(), 35.0),
 		"Host clears the avatar and readiness state after the client disconnects")
 	await process_frame
 	check(not is_instance_valid(client) or not client.is_inside_tree(), "Disconnected avatar leaves the world tree")
@@ -69,13 +122,49 @@ func run_client(game: GameRoot, session: Node) -> void:
 			and game.world_controller.get_world_seed() == HOST_SEED and session.avatars.has(1))
 	), "Client adopts the host seed and observes the host avatar"):
 		return
+	var targets := setup_hunt(game, false)
+	var expect_control := OS.get_cmdline_user_args().has("--expect-host-control")
+	check(Loot.trial_enabled() == (not expect_control), "Client follows the host hunt table")
 	game.inventory.add_item("ancient_wand", 1)
 	game.inventory.equip_to_main_hand_from_stack(game.inventory.stacks.size() - 1)
 	await create_timer(1.0).timeout
 	game.inventory.unequip_main_hand()
+	check(RecipeUnlockManager.is_unlocked("mortar_spore_toxin"), "Late join receives earlier first wins")
+	check(RecipeUnlockManager.is_unlocked("craft_refined_pick") and RecipeUnlockManager.is_unlocked("craft_refined_axe"), "Live first win unlocks the full bundle on client")
+	if not check(await wait_for(func(): return get_first_node_in_group("frost_bats") != null and targets[0].mode != AncientLaserPillar.Mode.SEALED, 10.0), "Client sees dynamic frost bat and active pillar"):
+		return
+	targets.append(get_first_node_in_group("frost_bats"))
+	for target in targets:
+		for i in 2:
+			InteractionResolver.apply_damage_points(target, 500, {"source": "法杖飞弹"})
+	check(await wait_for(func(): return targets.all(func(n): return not is_instance_valid(n)), 10.0), "Client removes all four defeated targets")
 	game.slime_stats.set_mass_direct(60.0)
-	check(await wait_for(func(): return game.slime_stats.mass > 63.9, 15.0),
-		"Client receives the host healing dose through its avatar")
+	# Recovery takes two game seconds. World damage can arrive between ticks,
+	# so measure the dose and actual positive deltas independently of losses.
+	var stats := game.slime_stats
+	var changes := {"gained": 0.0, "lost": 0.0}
+	var track := func(now: float, before: float):
+		changes.gained += maxf(now - before, 0.0)
+		changes.lost += maxf(before - now, 0.0)
+	stats.mass_changed.connect(track)
+	var received := func():
+		var pending := stats.effects.get_strength("recovery") * GameConfig.SLIME_INITIAL_MASS
+		return is_equal_approx(changes.gained + pending, 4.0)
+	check(await wait_for(received, 12.0), "Client receives the host healing dose through its avatar")
+	check(await wait_for(func(): return is_equal_approx(changes.gained, 4.0), 12.0), "Client heals exactly 4 kg")
+	stats.mass_changed.disconnect(track)
+	print("Client recovery ", changes)
+	check(is_equal_approx(stats.mass, 64.0 - changes.lost), "Final mass accounts for healing and world damage")
+	check(spy.drops.is_empty(), "Replica emits no local enemy drops")
+	for id in ["mat_parts", "mat_crystal", "mat_moss", "mat_bubble_fruit", "mat_night_frost_fruit", "mat_tiger_elytron"]:
+		print("Client ", id, " ", count_items(id))
+	check(count_items("mat_tiger_elytron") == 2 and RecipeUnlockManager.is_unlocked("craft_mod_tiger_accel"), "Client receives two wing cases and the shared first-win recipe")
+	var table := Loot.CONTROL if expect_control else Loot.TRIAL
+	for kind in table:
+		for id in table[kind]:
+			var bounds: Vector2i = table[kind][id]
+			var count := count_items(id)
+			check(count >= bounds.x and count <= bounds.y, "Client receives one payout for " + id)
 	if session.has_method("leave_game"):
 		session.leave_game()
 	else:
@@ -83,3 +172,4 @@ func run_client(game: GameRoot, session: Node) -> void:
 		root.multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	check(await wait_for(func(): return not session.active() and session.avatars.is_empty(), 3.0),
 		"Client clears its session and avatars when leaving")
+	check(Loot.use_control == OS.get_cmdline_user_args().has("--hunt-baseline"), "Leaving restores local hunt settings")

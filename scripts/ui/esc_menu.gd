@@ -6,10 +6,17 @@ const _UIPanelStyle = preload("res://scripts/ui/ui_panel_style.gd")
 signal closed()
 signal restart_requested()
 signal settings_changed()
+signal save_requested()
+signal load_save_requested(save_id: String)
+signal delete_save_requested(save_id: String)
+signal return_to_lab_requested()
+signal quit_requested()
 
 const Icons = preload("res://scripts/ui/pixel_icons.gd")
+const SaveManagerScript := preload("res://scripts/persistence/save_manager.gd")
 
 const SETTINGS_PATH := "user://settings.cfg"
+const DEFAULT_NICKNAME := "史莱姆"
 
 var audio_synth: AudioSynth
 var camera_rig: CameraRig
@@ -19,12 +26,24 @@ var sfx_muted: bool = false
 var fullscreen_enabled: bool = true
 var camera_rotate_mult: float = 1.0
 var always_detailed_tooltip: bool = false
+var player_nickname: String = DEFAULT_NICKNAME
 
+var _body_scroll: ScrollContainer
+var _nickname_input := LineEdit.new()
 var _room_address := LineEdit.new()
+var _room_port := LineEdit.new()
 var _host_button := Button.new()
 var _join_button := Button.new()
 var _leave_button := Button.new()
 var _restart_button: Button
+var _return_lab_button: Button
+var _in_prep_lab: bool = false
+
+var _save_manager: SaveManagerScript = null
+var _current_save_id: String = ""
+var _save_now_button: Button
+var _saves_status_lbl: Label
+var _saves_list_box: VBoxContainer
 
 var _vol_slider: HSlider
 var _vol_val_lbl: Label
@@ -43,6 +62,9 @@ func _ready() -> void:
 	_UIPanelStyle.frame(self)
 	_build_ui()
 	_load_settings()
+	_update_panel_height()
+	if get_viewport() != null and not get_viewport().size_changed.is_connected(_update_panel_height):
+		get_viewport().size_changed.connect(_update_panel_height)
 
 func setup(p_audio: AudioSynth, p_cam: CameraRig) -> void:
 	audio_synth = p_audio
@@ -51,12 +73,78 @@ func setup(p_audio: AudioSynth, p_cam: CameraRig) -> void:
 	_sync_ui_from_state()
 
 func open_panel() -> void:
+	_update_panel_height()
 	_update_room_buttons()
 	_sync_ui_from_state()
+	refresh_saves(_current_save_id)
 	visible = true
+
+func focus_coop_section() -> void:
+	open_panel()
+	if _body_scroll != null:
+		call_deferred("_scroll_body_to_bottom")
+	if _room_address != null and _room_address.editable:
+		_room_address.grab_focus()
+		_room_address.select_all()
+
+func _scroll_body_to_bottom() -> void:
+	if _body_scroll == null:
+		return
+	var vbar := _body_scroll.get_v_scroll_bar()
+	if vbar != null:
+		_body_scroll.scroll_vertical = int(ceil(vbar.max_value))
+
+func _update_panel_height() -> void:
+	var viewport_h: float = 720.0
+	if get_viewport() != null:
+		var rect := get_viewport().get_visible_rect()
+		if rect.size.y > 0.0:
+			viewport_h = rect.size.y
+	var max_h: float = maxf(320.0, minf(620.0, viewport_h - 60.0))
+	custom_minimum_size = Vector2(620.0, max_h)
+	size.y = max_h
+
+func get_player_nickname() -> String:
+	if _nickname_input != null and not _nickname_input.text.is_empty():
+		player_nickname = _sanitize_nickname(_nickname_input.text)
+	return _sanitize_nickname(player_nickname)
+
+func _sanitize_nickname(raw: String) -> String:
+	var cleaned := raw.strip_edges()
+	if cleaned.length() > 16:
+		cleaned = cleaned.substr(0, 16)
+	if cleaned.is_empty():
+		return DEFAULT_NICKNAME
+	return cleaned
+
+func _commit_nickname(notify_session: bool = true) -> void:
+	if _is_syncing_ui:
+		return
+	var raw := _nickname_input.text if _nickname_input != null else player_nickname
+	var nick := _sanitize_nickname(raw)
+	player_nickname = nick
+	if _nickname_input != null and _nickname_input.text != nick:
+		_nickname_input.text = nick
+	_save_settings()
+	if notify_session:
+		var session := _session()
+		if session != null and session.has_method("notify_local_nickname"):
+			session.notify_local_nickname(nick)
+
+func set_in_prep_lab(in_lab: bool) -> void:
+	_in_prep_lab = in_lab
+	if is_inside_tree():
+		_update_room_buttons()
+
+func set_save_context(p_save_manager: SaveManagerScript, p_current_save_id: String = "") -> void:
+	_save_manager = p_save_manager
+	_current_save_id = p_current_save_id
+	if is_inside_tree():
+		refresh_saves(_current_save_id)
 
 func close_panel() -> void:
 	if visible:
+		_commit_nickname(true)
 		visible = false
 		closed.emit()
 
@@ -84,12 +172,10 @@ func _settings_group(parent: VBoxContainer, title: String, icon_id: String) -> V
 	rows.add_child(caption)
 	var icon := TextureRect.new()
 	icon.texture = Icons.get_symbol(icon_id)
-	icon.custom_minimum_size = Vector2(24, 24)
-	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.custom_minimum_size = Vector2(32, 32)
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
 	caption.add_child(icon)
-	caption.add_child(_label(title, 18, _UIPanelStyle.MINT))
-	rows.add_child(HSeparator.new())
+	caption.add_child(_label(title, 18, _UIPanelStyle.MUTED))
 	return rows
 
 func _setting_row(group: VBoxContainer, label_text: String) -> HBoxContainer:
@@ -129,10 +215,14 @@ func _toggle(row: HBoxContainer, callback: Callable) -> CheckButton:
 
 func _build_ui() -> void:
 	var margin := MarginContainer.new()
+	margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	for side in ["left","right","top","bottom"]:
 		margin.add_theme_constant_override("margin_" + side, 18)
 	add_child(margin)
 	var content := VBoxContainer.new()
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	content.add_theme_constant_override("separation", 12)
 	margin.add_child(content)
 	var header := HBoxContainer.new()
@@ -151,12 +241,42 @@ func _build_ui() -> void:
 	close_button.tooltip_text = "返回游戏"
 	close_button.pressed.connect(close_panel)
 	header.add_child(close_button)
-	var sound := _settings_group(content, "声音", "audio")
+	_UIPanelStyle.pin_close(close_button, self)
+
+	_body_scroll = ScrollContainer.new()
+	_body_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_body_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_body_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_body_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content.add_child(_body_scroll)
+
+	var body := VBoxContainer.new()
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 10)
+	_body_scroll.add_child(body)
+
+	var profile := _settings_group(body, "玩家档案", "settings")
+	var nick_row := _setting_row(profile, "玩家昵称")
+	_nickname_input.max_length = 16
+	_nickname_input.placeholder_text = "输入你的昵称"
+	_nickname_input.text = DEFAULT_NICKNAME
+	_nickname_input.custom_minimum_size.x = 220
+	_nickname_input.tooltip_text = "多人联机聊天与头顶显示的玩家昵称（最多 16 个字符）"
+	_nickname_input.text_submitted.connect(func(_t: String):
+		_commit_nickname(true)
+		_nickname_input.release_focus()
+	)
+	_nickname_input.focus_exited.connect(func():
+		_commit_nickname(true)
+	)
+	nick_row.add_child(_nickname_input)
+
+	var sound := _settings_group(body, "声音", "audio")
 	var volume := _setting_row(sound, "主音量")
 	_vol_slider = _slider(volume, 0.0, 100.0, 5.0, _on_volume_changed)
 	_vol_val_lbl = _value_label(volume)
 	_mute_chk = _toggle(_setting_row(sound, "静音所有音效"), _on_mute_toggled)
-	var view := _settings_group(content, "画面与操作", "display")
+	var view := _settings_group(body, "画面与操作", "display")
 	var mode := _setting_row(view, "显示模式")
 	_display_opt = OptionButton.new()
 	_display_opt.add_item("窗口模式", 0)
@@ -168,17 +288,47 @@ func _build_ui() -> void:
 	_cam_slider = _slider(camera, 0.5, 2.0, 0.1, _on_cam_speed_changed)
 	_cam_val_lbl = _value_label(camera)
 	_detail_chk = _toggle(_setting_row(view, "默认展开悬浮详情"), _on_detail_toggled)
-	var room := _setting_row(content, "局域网联机")
-	_room_address.placeholder_text = "房主 IP 地址"
+	var saves_group := _settings_group(body, "存档管理", "settings")
+	var save_bar := HBoxContainer.new()
+	save_bar.add_theme_constant_override("separation", 8)
+	saves_group.add_child(save_bar)
+	_save_now_button = Button.new()
+	_save_now_button.text = "立即存档"
+	_save_now_button.pressed.connect(func(): save_requested.emit())
+	save_bar.add_child(_save_now_button)
+	_saves_status_lbl = _label("每 90 秒自动存档", 16, _UIPanelStyle.MUTED)
+	_saves_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	save_bar.add_child(_saves_status_lbl)
+	var saves_scroll := ScrollContainer.new()
+	saves_scroll.custom_minimum_size = Vector2(0, 124)
+	saves_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	saves_group.add_child(saves_scroll)
+	_saves_list_box = VBoxContainer.new()
+	_saves_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_saves_list_box.add_theme_constant_override("separation", 6)
+	saves_scroll.add_child(_saves_list_box)
+
+	var room := _setting_row(body, "多人联机")
+	_room_address.placeholder_text = "IP / 域名（支持 IP:端口）"
 	_room_address.text = "127.0.0.1"
-	_room_address.custom_minimum_size.x = 140
+	_room_address.custom_minimum_size.x = 170
+	_room_address.tooltip_text = "输入房主公网/局域网 IP 或域名，也可直接粘贴 IP:端口"
 	room.add_child(_room_address)
+	var colon_lbl := _label(":", 18, _UIPanelStyle.MUTED)
+	room.add_child(colon_lbl)
+	_room_port.placeholder_text = "端口"
+	_room_port.text = "24861"
+	_room_port.custom_minimum_size.x = 76
+	_room_port.max_length = 5
+	_room_port.tooltip_text = "UDP 端口（1–65535，默认 24861）"
+	room.add_child(_room_port)
 	for entry in [[_host_button, "创建"], [_join_button, "加入"], [_leave_button, "离开"]]:
 		var button: Button = entry[0]
 		button.text = entry[1]
 		room.add_child(button)
 		button.pressed.connect(_room_action.bind(button))
-	_join_button.tooltip_text = "以新角色加入房主的世界"
+	_host_button.tooltip_text = "以指定 UDP 端口创建联机房间"
+	_join_button.tooltip_text = "连接房主 IP 与端口并加入世界"
 	var footer := HBoxContainer.new()
 	footer.add_theme_constant_override("separation", 8)
 	content.add_child(footer)
@@ -190,11 +340,22 @@ func _build_ui() -> void:
 		restart_requested.emit()
 	)
 	footer.add_child(restart)
+	var return_lab := Button.new()
+	_return_lab_button = return_lab
+	return_lab.text = "返回准备实验室（自动存档）"
+	return_lab.pressed.connect(func():
+		close_panel()
+		return_to_lab_requested.emit()
+	)
+	footer.add_child(return_lab)
 	var exit_button := Button.new()
 	exit_button.text = "退出游戏"
 	exit_button.pressed.connect(func():
 		_save_settings()
-		get_tree().quit()
+		if quit_requested.get_connections().size() > 0:
+			quit_requested.emit()
+		else:
+			get_tree().quit()
 	)
 	footer.add_child(exit_button)
 	footer.add_spacer(false)
@@ -225,6 +386,8 @@ func _sync_ui_from_state() -> void:
 	if _detail_chk != null:
 		_detail_chk.button_pressed = always_detailed_tooltip
 		_detail_chk.text = "开" if always_detailed_tooltip else "关"
+	if _nickname_input != null:
+		_nickname_input.text = _sanitize_nickname(player_nickname)
 	_is_syncing_ui = false
 
 func _on_volume_changed(val: float) -> void:
@@ -287,18 +450,36 @@ func _apply_settings(save_to_disk: bool) -> void:
 func _load_settings() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SETTINGS_PATH) != OK:
+		player_nickname = DEFAULT_NICKNAME
+		if _nickname_input != null:
+			_nickname_input.text = player_nickname
 		return
 	master_volume = clampf(float(cfg.get_value("audio", "master_volume", 0.8)), 0.0, 1.0)
 	sfx_muted = bool(cfg.get_value("audio", "muted", false))
 	camera_rotate_mult = clampf(float(cfg.get_value("camera", "rotate_speed_mult", 1.0)), 0.5, 2.0)
 	always_detailed_tooltip = bool(cfg.get_value("ui", "always_detailed_tooltip", false))
+	player_nickname = _sanitize_nickname(String(cfg.get_value("profile", "nickname", DEFAULT_NICKNAME)))
+	if _nickname_input != null:
+		_nickname_input.text = player_nickname
+	var saved_addr := String(cfg.get_value("network", "last_address", "")).strip_edges()
+	if not saved_addr.is_empty():
+		_room_address.text = saved_addr
+	var saved_port := int(cfg.get_value("network", "last_port", 24861))
+	if saved_port >= 1 and saved_port <= 65535:
+		_room_port.text = str(saved_port)
 
 func _save_settings() -> void:
 	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS_PATH)
 	cfg.set_value("audio", "master_volume", master_volume)
 	cfg.set_value("audio", "muted", sfx_muted)
 	cfg.set_value("camera", "rotate_speed_mult", camera_rotate_mult)
 	cfg.set_value("ui", "always_detailed_tooltip", always_detailed_tooltip)
+	cfg.set_value("profile", "nickname", get_player_nickname())
+	var ep := _parse_endpoint(_room_address.text, _room_port.text)
+	if bool(ep.get("ok", false)):
+		cfg.set_value("network", "last_address", String(ep.get("host", "127.0.0.1")))
+		cfg.set_value("network", "last_port", int(ep.get("port", 24861)))
 	cfg.save(SETTINGS_PATH)
 
 func _session() -> Node:
@@ -307,27 +488,139 @@ func _session() -> Node:
 func _update_room_buttons() -> void:
 	var session := _session()
 	var connected: bool = session != null and session.has_room()
+	var is_client: bool = connected and not multiplayer.is_server()
 	_host_button.disabled = connected
 	_join_button.disabled = connected
 	_leave_button.disabled = not connected
 	_room_address.editable = not connected
+	_room_port.editable = not connected
 	if _restart_button != null:
 		_restart_button.disabled = connected
+	if _return_lab_button != null:
+		_return_lab_button.visible = not _in_prep_lab and not is_client
+		_return_lab_button.disabled = _in_prep_lab or is_client
+	if _save_now_button != null:
+		_save_now_button.disabled = is_client or _in_prep_lab
+		if _in_prep_lab:
+			_save_now_button.tooltip_text = "准备实验室无需存档"
+		else:
+			_save_now_button.tooltip_text = "联机客户端由房主统一存档" if is_client else "立即保存当前世界进度"
+	if _saves_status_lbl != null:
+		if _in_prep_lab:
+			_saves_status_lbl.text = "当前位于准备实验室"
+		elif is_client:
+			_saves_status_lbl.text = "联机客户端（由房主存档）"
+		elif connected:
+			_saves_status_lbl.text = "联机房主 · 每 90 秒自动存档"
+		else:
+			_saves_status_lbl.text = "每 90 秒自动存档"
+
+func refresh_saves(p_current_save_id: String = "") -> void:
+	if not p_current_save_id.is_empty():
+		_current_save_id = p_current_save_id
+	if _saves_list_box == null:
+		return
+	for child in _saves_list_box.get_children():
+		child.queue_free()
+	var sm: SaveManagerScript = _save_manager if _save_manager != null else SaveManagerScript.new()
+	var saves := sm.list_saves()
+	var session := _session()
+	var connected: bool = session != null and session.has_room()
+	if saves.is_empty():
+		_saves_list_box.add_child(_label("暂无本地存档", 16, _UIPanelStyle.MUTED))
+		return
+	for meta in saves:
+		var sid := String(meta.get("save_id", ""))
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		_saves_list_box.add_child(row)
+
+		var badge := ""
+		if sid == _current_save_id:
+			badge += "[当前] "
+		if bool(meta.get("is_coop_host", false)):
+			badge += "[联机] "
+		var title_txt := "%s%s · 第%d层\n%s" % [
+			badge,
+			String(meta.get("display_name", sid)),
+			int(meta.get("layer", 1)),
+			String(meta.get("saved_at_text", "")),
+		]
+		var info := _label(title_txt, 15, _UIPanelStyle.GOLD if sid == _current_save_id else _UIPanelStyle.CREAM)
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(info)
+
+		var load_btn := Button.new()
+		load_btn.text = "读取"
+		load_btn.disabled = connected
+		load_btn.tooltip_text = "请先离开联机房间再读取存档" if connected else "读取此存档"
+		load_btn.pressed.connect(func():
+			close_panel()
+			load_save_requested.emit(sid)
+		)
+		row.add_child(load_btn)
+
+		var del_btn := Button.new()
+		del_btn.text = "删除"
+		del_btn.pressed.connect(func():
+			delete_save_requested.emit(sid)
+		)
+		row.add_child(del_btn)
+
+func _parse_endpoint(raw_address: String, raw_port: String) -> Dictionary:
+	var host := raw_address.strip_edges()
+	var port_str := raw_port.strip_edges()
+	# Support pasting "host:port" or "[ipv6]:port" directly into the address field.
+	if host.begins_with("["):
+		var close_idx := host.find("]")
+		if close_idx > 1:
+			var rest := host.substr(close_idx + 1)
+			host = host.substr(1, close_idx - 1).strip_edges()
+			if rest.begins_with(":") and rest.length() > 1:
+				port_str = rest.substr(1).strip_edges()
+	elif host.count(":") == 1:
+		var parts := host.split(":", false, 1)
+		if parts.size() == 2 and parts[1].strip_edges().is_valid_int():
+			host = parts[0].strip_edges()
+			port_str = parts[1].strip_edges()
+
+	var port := 24861
+	if not port_str.is_empty():
+		if not port_str.is_valid_int():
+			return {"ok": false, "error": "端口号无效（需为 1–65535 的数字）"}
+		port = int(port_str)
+		if port < 1 or port > 65535:
+			return {"ok": false, "error": "端口号超出范围（需为 1–65535）"}
+	if host.is_empty():
+		host = "127.0.0.1"
+	return {"ok": true, "host": host, "port": port}
 
 func _room_action(button: Button) -> void:
 	var session := _session()
 	if session == null:
 		return
 	if button == _leave_button:
-		session.leave_game()
+		session.leave_game(true)
+		close_panel()
 	else:
+		var ep := _parse_endpoint(_room_address.text, _room_port.text)
+		if not bool(ep.get("ok", false)):
+			session.game.hud.show_toast(String(ep.get("error", "地址或端口格式有误")))
+			return
+		var host := String(ep["host"])
+		var port := int(ep["port"])
+		_room_address.text = host
+		_room_port.text = str(port)
+		_save_settings()
 		var result: Error
 		if button == _host_button:
-			result = session.host_game()
+			result = session.host_game(port)
 		else:
-			result = session.join_game(_room_address.text)
+			result = session.join_game(host, port)
 		if result != OK:
 			session.game.hud.show_toast("无法打开房间：" + error_string(result))
 		else:
+			if button == _join_button:
+				session.game.hud.show_toast("正在连接 %s:%d ..." % [host, port])
 			close_panel()
 	_update_room_buttons()

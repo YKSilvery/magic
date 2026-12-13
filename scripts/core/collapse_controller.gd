@@ -100,11 +100,14 @@ func _process(delta: float) -> void:
 			slime_stats.set_in_collapse(false)
 		return
 
+	var is_mp_client := multiplayer != null and multiplayer.has_multiplayer_peer() and not multiplayer.is_server()
+
 	for fixture in get_tree().get_nodes_in_group(Fixture.GROUP):
 		fixture.set_collapsed_state(is_position_collapsed(fixture.global_position))
 
-	for enemy in get_tree().get_nodes_in_group("collapse_enemies"):
-		enemy.advance_collapse(dt, is_position_collapsed(enemy.global_position))
+	if not is_mp_client:
+		for enemy in get_tree().get_nodes_in_group("collapse_enemies"):
+			enemy.advance_collapse(dt, is_position_collapsed(enemy.global_position))
 
 	# Items stored inside the Slime are sheltered. Its equipped item is exposed.
 	var dur_loss := GameConfig.COLLAPSE_DURABILITY_DPS * dt
@@ -117,12 +120,13 @@ func _process(delta: float) -> void:
 			if inventory != null and not slime_stats.is_dead:
 				inventory.apply_durability_decay(dur_loss)
 
-	# 3. Physical items (outside or inside ship) in collapse zone lose durability
-	for node in get_tree().get_nodes_in_group("physical_items"):
-		if node is PhysicalItem:
-			var pi := node as PhysicalItem
-			if is_instance_valid(pi) and not pi.is_claimed and is_position_collapsed(pi.global_position):
-				pi.apply_durability_decay(dur_loss)
+	# 3. Physical items (outside or inside ship) in collapse zone lose durability (host-authoritative in MP)
+	if not is_mp_client:
+		for node in get_tree().get_nodes_in_group("physical_items"):
+			if node is PhysicalItem:
+				var pi := node as PhysicalItem
+				if is_instance_valid(pi) and not pi.is_claimed and is_position_collapsed(pi.global_position):
+					pi.apply_durability_decay(dur_loss)
 
 	# 4. Ship devices in collapse zone lose durability
 	if persistent_base != null:

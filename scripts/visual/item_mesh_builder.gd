@@ -87,8 +87,73 @@ static func build_item_visual(item_id: String, scale_factor: float = 1.0) -> Nod
 			_add_mesh(root, c1, Vector3(0, 0.25, 0), Vector3.ZERO, main_mat)
 			var s2 := SphereMesh.new(); s2.radius = 0.08; s2.height = 0.16
 			_add_mesh(root, s2, Vector3(0.11, 0.08, 0.06), Vector3.ZERO, main_mat)
-		"mat_bubble_fruit":
+		"mat_bubble_fruit", "mat_adhesive_fruit", "mat_extension_leaf", "mat_flame_petal", "mat_night_frost_fruit", "mat_ink_sac", "mat_reef_shell":
 			preload("res://scripts/world/magic_resource_art.gd").build(root, item_id, true)
+		"mat_float_sac":
+			var sac_mat := make_toon_alpha_material(Color(col.r, col.g, col.b, 0.56), col, 0.22, 0.65, 0.48)
+			var sac_body := SphereMesh.new(); sac_body.radius = 0.16; sac_body.height = 0.28
+			_add_mesh(root, sac_body, Vector3(0, 0.14, 0), Vector3.ZERO, sac_mat)
+			var shadow_proxy := MeshInstance3D.new()
+			shadow_proxy.name = "FloatSacShadowProxy"
+			var sp_mesh := SphereMesh.new(); sp_mesh.radius = 0.15; sp_mesh.height = 0.26
+			shadow_proxy.mesh = sp_mesh
+			shadow_proxy.position = Vector3(0, 0.14, 0)
+			shadow_proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			root.add_child(shadow_proxy)
+			var inner_mat := make_toon_alpha_material(Color(0.86, 0.98, 1.0, 0.38), Color(0.86, 0.98, 1.0), 0.28, 0.45, 0.30)
+			var inner_bubble := SphereMesh.new(); inner_bubble.radius = 0.095; inner_bubble.height = 0.16
+			_add_mesh(root, inner_bubble, Vector3(-0.02, 0.16, 0.02), Vector3.ZERO, inner_mat)
+			var stem_mat := make_toon_material(Color("#4c8e99"), Color.BLACK, 0.0, 0.20, 0.15)
+			var neck := CylinderMesh.new(); neck.top_radius = 0.032; neck.bottom_radius = 0.055; neck.height = 0.055
+			_add_mesh(root, neck, Vector3(0, 0.285, 0), Vector3.ZERO, stem_mat)
+			var tie_band := TorusMesh.new(); tie_band.inner_radius = 0.024; tie_band.outer_radius = 0.044
+			_add_mesh(root, tie_band, Vector3(0, 0.28, 0), Vector3.ZERO, make_toon_material(Color("#366b78"), Color.BLACK, 0.0, 0.18, 0.12))
+			var stem_tip := CylinderMesh.new(); stem_tip.top_radius = 0.014; stem_tip.bottom_radius = 0.026; stem_tip.height = 0.065
+			_add_mesh(root, stem_tip, Vector3(0.015, 0.335, 0), Vector3(0.0, 0.0, -0.32), stem_mat)
+		"mat_tiger_elytron":
+			var wing := SphereMesh.new()
+			wing.radius = 0.115
+			wing.height = 0.36
+			var wing_mat := make_toon_material(col, Color.BLACK, 0.0, 0.65)
+			var band := make_toon_material(Color("#ffb53c"), Color("#d5751c"), 0.18)
+			var shell := MeshInstance3D.new()
+			shell.mesh = wing
+			shell.material_override = wing_mat
+			shell.position.y = 0.074
+			shell.rotation.x = PI * 0.5
+			shell.scale.z = 0.48
+			root.add_child(shell)
+			for i in [-1, 0, 1]:
+				var bar := BoxMesh.new()
+				bar.size = Vector3(0.19 if i == 0 else 0.165, 0.028, 0.024)
+				_add_mesh(root, bar, Vector3(0, 0.116 - absf(i) * 0.006, i * 0.075), Vector3(0, -0.45, 0), band)
+		"mat_spore_sac":
+			var pod_mat := make_toon_material(col, Color("#6e1a2e"), 0.14, 0.34, 0.26)
+			var pod_dark := make_toon_material(Color("#7a2238"), Color.BLACK, 0.0, 0.20, 0.18)
+			var pore_mat := make_toon_material(Color("#f4cf7a"), Color("#f4b856"), 0.58, 0.42, 0.30)
+			var stem_mat := make_toon_material(Color("#4f5d38"), Color.BLACK, 0.0, 0.14, 0.12)
+			var pod_body := SphereMesh.new(); pod_body.radius = 0.155; pod_body.height = 0.27
+			_add_mesh(root, pod_body, Vector3(0, 0.14, 0), Vector3.ZERO, pod_mat)
+			var pod_base := SphereMesh.new(); pod_base.radius = 0.135; pod_base.height = 0.14
+			_add_mesh(root, pod_base, Vector3(0, 0.075, 0), Vector3.ZERO, pod_dark)
+			var pore_positions := [
+				Vector3(0.115, 0.175, 0.065),
+				Vector3(-0.11, 0.165, 0.075),
+				Vector3(0.025, 0.195, -0.12),
+				Vector3(-0.085, 0.115, -0.105),
+				Vector3(0.095, 0.105, -0.075),
+				Vector3(-0.015, 0.135, 0.138),
+			]
+			for i in range(pore_positions.size()):
+				var pore := SphereMesh.new()
+				var pr := 0.028 if (i % 2 == 0) else 0.022
+				pore.radius = pr
+				pore.height = pr * 1.6
+				_add_mesh(root, pore, pore_positions[i], Vector3.ZERO, pore_mat)
+			var calyx := CylinderMesh.new(); calyx.top_radius = 0.036; calyx.bottom_radius = 0.072; calyx.height = 0.055
+			_add_mesh(root, calyx, Vector3(0, 0.275, 0), Vector3.ZERO, stem_mat)
+			var stalk := CylinderMesh.new(); stalk.top_radius = 0.016; stalk.bottom_radius = 0.026; stalk.height = 0.075
+			_add_mesh(root, stalk, Vector3(0.014, 0.33, 0.0), Vector3(0.0, 0.0, -0.28), stem_mat)
 		"mat_gel":
 			main_mat = make_toon_material(col, col, 0.24, 0.48, 0.28)
 			var berry := SphereMesh.new(); berry.radius = 0.17; berry.height = 0.30
@@ -143,7 +208,7 @@ static func build_item_visual(item_id: String, scale_factor: float = 1.0) -> Nod
 			var cap_b := CylinderMesh.new(); cap_b.top_radius = 0.11; cap_b.bottom_radius = 0.11; cap_b.height = 0.05
 			_add_mesh(root, cap_b, Vector3(0, 0.03, 0), Vector3.ZERO, cap_mat)
 			_add_mesh(root, cap_b, Vector3(0, 0.29, 0), Vector3.ZERO, cap_mat)
-		"potion_jump", "potion_heal", "bubble_water", "magic_glycerin", "glass_vial":
+		"potion_jump", "potion_heal", "bubble_water", "adhesion_juice", "extension_juice", "burning_juice", "frost_juice", "blind_juice", "armor_juice", "armor_elixir", "crystal_slurry", "crystal_thorn_liquid", "frost_shard_mixture", "flame_oil", "shadow_corrosion_liquid", "spore_toxin", "concentrated_spore_elixir", "magic_glycerin", "glass_vial", "cracked_glass_vial":
 			var glass_mat := make_toon_alpha_material(Color(0.75, 0.92, 1.0, 0.45), Color.BLACK, 0.0, 0.70, 0.45)
 			var body := SphereMesh.new(); body.radius = 0.14; body.height = 0.26
 			_add_mesh(root, body, Vector3(0, 0.13, 0), Vector3.ZERO, glass_mat)
@@ -161,11 +226,111 @@ static func build_item_visual(item_id: String, scale_factor: float = 1.0) -> Nod
 			var cork_mat := make_toon_material(Color(0.62, 0.44, 0.26), Color.BLACK, 0.0, 0.10, 0.10)
 			var cork := CylinderMesh.new(); cork.top_radius = 0.05; cork.bottom_radius = 0.042; cork.height = 0.07
 			_add_mesh(root, cork, Vector3(0, 0.37, 0), Vector3.ZERO, cork_mat)
-			if item_id != "glass_vial":
+			if item_id == "cracked_glass_vial":
+				apply_crack_overlay(root, 0)
+			elif item_id != "glass_vial":
 				main_mat = make_toon_material(col, col, 0.38, 0.45, 0.25)
 				var liq := SphereMesh.new(); liq.radius = 0.115; liq.height = 0.20
 				_add_mesh(root, liq, Vector3(0, 0.11, 0), Vector3.ZERO, main_mat)
-		"wood_bowl", "reinforced_bowl", "stone_mortar":
+		"resin_flask":
+			var glass_mat := make_toon_alpha_material(Color(0.80, 0.93, 0.98, 0.45), Color.BLACK, 0.0, 0.70, 0.45)
+			var resin_mat := make_toon_material(Color("#d9a252"), Color("#d9a252"), 0.12, 0.48, 0.28)
+			var resin_dark := make_toon_material(Color("#b37a32"), Color.BLACK, 0.0, 0.36, 0.22)
+			var body := SphereMesh.new(); body.radius = 0.165; body.height = 0.29
+			_add_mesh(root, body, Vector3(0, 0.145, 0), Vector3.ZERO, glass_mat)
+			var shadow_proxy := MeshInstance3D.new()
+			shadow_proxy.name = "BottleShadowProxy"
+			var sp_mesh := SphereMesh.new(); sp_mesh.radius = 0.16; sp_mesh.height = 0.28
+			shadow_proxy.mesh = sp_mesh
+			shadow_proxy.position = Vector3(0, 0.145, 0)
+			shadow_proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			root.add_child(shadow_proxy)
+			# Flared wide neck
+			var neck := CylinderMesh.new(); neck.top_radius = 0.088; neck.bottom_radius = 0.068; neck.height = 0.13
+			_add_mesh(root, neck, Vector3(0, 0.305, 0), Vector3.ZERO, glass_mat)
+			# Amber resin shoulder collar, belly reinforcing band, and base rim
+			var shoulder_ring := TorusMesh.new(); shoulder_ring.inner_radius = 0.064; shoulder_ring.outer_radius = 0.095
+			_add_mesh(root, shoulder_ring, Vector3(0, 0.255, 0), Vector3.ZERO, resin_mat)
+			var belly_band := TorusMesh.new(); belly_band.inner_radius = 0.148; belly_band.outer_radius = 0.174
+			_add_mesh(root, belly_band, Vector3(0, 0.145, 0), Vector3.ZERO, resin_dark)
+			var base_rim := CylinderMesh.new(); base_rim.top_radius = 0.122; base_rim.bottom_radius = 0.135; base_rim.height = 0.036
+			_add_mesh(root, base_rim, Vector3(0, 0.018, 0), Vector3.ZERO, resin_dark)
+			# Warm wide cork
+			var cork_mat := make_toon_material(Color(0.68, 0.46, 0.25), Color.BLACK, 0.0, 0.10, 0.10)
+			var cork := CylinderMesh.new(); cork.top_radius = 0.076; cork.bottom_radius = 0.064; cork.height = 0.075
+			_add_mesh(root, cork, Vector3(0, 0.39, 0), Vector3.ZERO, cork_mat)
+		"reef_flask":
+			var glass_mat := make_toon_alpha_material(Color(0.72, 0.92, 0.96, 0.46), Color.BLACK, 0.0, 0.72, 0.46)
+			var reef_mat := make_toon_material(Color("#5fa8a6"), Color("#5fa8a6"), 0.08, 0.42, 0.30)
+			var reef_dark := make_toon_material(Color("#3b787a"), Color.BLACK, 0.0, 0.32, 0.22)
+			var brass_mat := make_toon_material(Color("#d4a45a"), Color("#d4a45a"), 0.08, 0.60, 0.34)
+			var coral_mat := make_toon_material(Color("#d97b66"), Color.BLACK, 0.0, 0.28, 0.20)
+			# Larger pressure-vessel glass bulb
+			var body := SphereMesh.new(); body.radius = 0.185; body.height = 0.32
+			_add_mesh(root, body, Vector3(0, 0.165, 0), Vector3.ZERO, glass_mat)
+			var shadow_proxy := MeshInstance3D.new()
+			shadow_proxy.name = "BottleShadowProxy"
+			var sp_mesh := SphereMesh.new(); sp_mesh.radius = 0.18; sp_mesh.height = 0.31
+			shadow_proxy.mesh = sp_mesh
+			shadow_proxy.position = Vector3(0, 0.165, 0)
+			shadow_proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			root.add_child(shadow_proxy)
+			# Stout reinforced neck
+			var neck := CylinderMesh.new(); neck.top_radius = 0.078; neck.bottom_radius = 0.088; neck.height = 0.11
+			_add_mesh(root, neck, Vector3(0, 0.335, 0), Vector3.ZERO, glass_mat)
+			# Teal reef-shell base cradle, equatorial pressure band, protective ribs, and shoulder collar
+			var base_cradle := CylinderMesh.new(); base_cradle.top_radius = 0.155; base_cradle.bottom_radius = 0.175; base_cradle.height = 0.048
+			_add_mesh(root, base_cradle, Vector3(0, 0.024, 0), Vector3.ZERO, reef_dark)
+			var eq_band := TorusMesh.new(); eq_band.inner_radius = 0.166; eq_band.outer_radius = 0.198
+			_add_mesh(root, eq_band, Vector3(0, 0.165, 0), Vector3.ZERO, reef_mat)
+			var shoulder_collar := TorusMesh.new(); shoulder_collar.inner_radius = 0.078; shoulder_collar.outer_radius = 0.118
+			_add_mesh(root, shoulder_collar, Vector3(0, 0.295, 0), Vector3.ZERO, reef_mat)
+			for i in range(4):
+				var angle := float(i) * PI * 0.5 + PI * 0.25
+				var rib := CylinderMesh.new(); rib.top_radius = 0.018; rib.bottom_radius = 0.022; rib.height = 0.23
+				_add_mesh(root, rib, Vector3(cos(angle) * 0.172, 0.165, sin(angle) * 0.172), Vector3.ZERO, reef_dark)
+			# Brass rim + metallic/coral-capped stopper
+			var brass_rim := TorusMesh.new(); brass_rim.inner_radius = 0.068; brass_rim.outer_radius = 0.094
+			_add_mesh(root, brass_rim, Vector3(0, 0.388, 0), Vector3.ZERO, brass_mat)
+			var stopper := CylinderMesh.new(); stopper.top_radius = 0.068; stopper.bottom_radius = 0.058; stopper.height = 0.072
+			_add_mesh(root, stopper, Vector3(0, 0.422, 0), Vector3.ZERO, brass_mat)
+			var cap := CylinderMesh.new(); cap.top_radius = 0.052; cap.bottom_radius = 0.062; cap.height = 0.024
+			_add_mesh(root, cap, Vector3(0, 0.464, 0), Vector3.ZERO, coral_mat)
+		"float_raft":
+			var wood_mat := make_toon_material(col, Color.BLACK, 0.0, 0.12, 0.14)
+			var wood_dark := make_toon_material(col.darkened(0.20), Color.BLACK, 0.0, 0.10, 0.12)
+			var rope_mat := make_toon_material(Color("#9689bf"), Color.BLACK, 0.0, 0.12, 0.14)
+			var sac_mat := make_toon_alpha_material(Color(0.56, 0.85, 0.90, 0.68), Color("#8fd8e6"), 0.25, 0.62, 0.42)
+			# Four lashed timber logs forming the raft deck
+			for lx in [-0.15, -0.05, 0.05, 0.15]:
+				var log_mesh := CylinderMesh.new()
+				log_mesh.top_radius = 0.044
+				log_mesh.bottom_radius = 0.046
+				log_mesh.height = 0.48
+				_add_mesh(root, log_mesh, Vector3(lx, 0.055, 0.0), Vector3(PI * 0.5, 0.0, 0.0), wood_mat if absf(lx) < 0.1 else wood_dark)
+			# Two cross-battens + fiber rope lashings
+			for lz in [-0.14, 0.14]:
+				var batten := BoxMesh.new()
+				batten.size = Vector3(0.40, 0.028, 0.048)
+				_add_mesh(root, batten, Vector3(0.0, 0.105, lz), Vector3.ZERO, wood_dark)
+				for rx in [-0.15, 0.15]:
+					var tie := TorusMesh.new()
+					tie.inner_radius = 0.036
+					tie.outer_radius = 0.052
+					_add_mesh(root, tie, Vector3(rx, 0.085, lz), Vector3(0.0, 0.0, PI * 0.5), rope_mat)
+			# Two side-mounted buoyant float sacs
+			for sx in [-0.23, 0.23]:
+				var sac := SphereMesh.new()
+				sac.radius = 0.085
+				sac.height = 0.24
+				_add_mesh(root, sac, Vector3(sx, 0.075, 0.0), Vector3(PI * 0.5, 0.0, 0.0), sac_mat)
+				var shadow_proxy := MeshInstance3D.new()
+				shadow_proxy.mesh = sac
+				shadow_proxy.position = Vector3(sx, 0.075, 0.0)
+				shadow_proxy.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+				shadow_proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+				root.add_child(shadow_proxy)
+		"wood_bowl", "stone_mortar":
 			main_mat = make_toon_material(col, Color.BLACK, 0.0, 0.18 if item_id == "stone_mortar" else 0.12, 0.16)
 			# Base disc
 			var base_m := CylinderMesh.new(); base_m.top_radius = 0.16; base_m.bottom_radius = 0.13; base_m.height = 0.05
@@ -177,10 +342,36 @@ static func build_item_visual(item_id: String, scale_factor: float = 1.0) -> Nod
 				var wall := BoxMesh.new(); wall.size = Vector3(0.11, 0.16, 0.035)
 				var pos := Vector3(cos(ang) * 0.165, 0.11, sin(ang) * 0.165)
 				_add_mesh(root, wall, pos, Vector3(0.0, -ang + PI * 0.5, 0.0), main_mat)
-			if item_id == "reinforced_bowl":
-				var band_mat := make_toon_material(Color(0.95, 0.68, 0.22), Color.BLACK, 0.0, 0.55, 0.28)
-				var band := TorusMesh.new(); band.inner_radius = 0.16; band.outer_radius = 0.195
-				_add_mesh(root, band, Vector3(0, 0.12, 0), Vector3.ZERO, band_mat)
+		"distiller":
+			var frame_mat := make_toon_material(Color("#475554"), Color.BLACK, 0.0, 0.35, 0.25)
+			var copper_mat := make_toon_material(Color("#c97e48"), Color.BLACK, 0.0, 0.58, 0.28)
+			var brass_mat := make_toon_material(Color("#dfb560"), Color.BLACK, 0.0, 0.62, 0.25)
+			var firebox_glow := Color("#ff8a36")
+			var glow_mat := make_toon_material(firebox_glow, firebox_glow, 0.72)
+			var glass_mat := make_toon_material(Color("#8be2f0"), Color("#56b8cc"), 0.28, 0.15, 0.12)
+			var base := BoxMesh.new(); base.size = Vector3(0.46, 0.07, 0.32)
+			_add_mesh(root, base, Vector3(0, 0.20, 0), Vector3.ZERO, frame_mat)
+			var leg := BoxMesh.new(); leg.size = Vector3(0.055, 0.18, 0.055)
+			for lx in [-0.18, 0.18]:
+				for lz in [-0.11, 0.11]:
+					_add_mesh(root, leg, Vector3(lx, 0.09, lz), Vector3.ZERO, frame_mat)
+			# Firebox beneath boiler
+			var firebox := CylinderMesh.new(); firebox.top_radius = 0.095; firebox.bottom_radius = 0.105; firebox.height = 0.11
+			_add_mesh(root, firebox, Vector3(-0.09, 0.28, 0.0), Vector3.ZERO, frame_mat)
+			var ember := SphereMesh.new(); ember.radius = 0.048; ember.height = 0.07
+			_add_mesh(root, ember, Vector3(-0.09, 0.27, 0.065), Vector3.ZERO, glow_mat)
+			# Copper boiler dome
+			var boiler := SphereMesh.new(); boiler.radius = 0.105; boiler.height = 0.20
+			_add_mesh(root, boiler, Vector3(-0.09, 0.40, 0.0), Vector3.ZERO, copper_mat)
+			var neck := CylinderMesh.new(); neck.top_radius = 0.036; neck.bottom_radius = 0.052; neck.height = 0.09
+			_add_mesh(root, neck, Vector3(-0.09, 0.51, 0.0), Vector3.ZERO, brass_mat)
+			# Condenser coil arm leading to receiving crystal flask
+			_rod(root, Vector3(-0.09, 0.545, 0.0), Vector3(0.03, 0.585, 0.0), 0.024, 0.022, copper_mat)
+			_rod(root, Vector3(0.03, 0.585, 0.0), Vector3(0.13, 0.44, 0.0), 0.022, 0.018, copper_mat)
+			var flask := SphereMesh.new(); flask.radius = 0.072; flask.height = 0.15
+			_add_mesh(root, flask, Vector3(0.13, 0.32, 0.0), Vector3.ZERO, glass_mat)
+			var collar := TorusMesh.new(); collar.inner_radius = 0.042; collar.outer_radius = 0.058
+			_add_mesh(root, collar, Vector3(0.13, 0.39, 0.0), Vector3.ZERO, brass_mat)
 		"simple_workbench", "alchemy_workbench":
 			main_mat = make_toon_material(col, Color.BLACK, 0.0, 0.12, 0.14)
 			var top := BoxMesh.new(); top.size = Vector3(0.44, 0.06, 0.30)
@@ -252,26 +443,25 @@ static func build_item_visual(item_id: String, scale_factor: float = 1.0) -> Nod
 					var at := fork - axis * (0.024 * i)
 					_rod(root, at, at + axis * 0.018, 0.034, 0.033, fiber)
 				_rod(root, fork, Vector3(0.19, 0.22, 0.012), 0.013, 0.005, fiber)
-		"crude_pick", "crude_hammer":
+		"crude_pick", "refined_pick":
+			var refined := item_id.begins_with("refined_")
 			var haft := make_toon_material(Color("#956b46"))
 			var binding := make_toon_material(Color("#c29762"))
-			var flint := make_toon_material(Color("#7c8887"))
-			var bright := make_toon_material(Color("#a5b1a5"))
+			var flint := make_toon_material(Color("#708b95") if refined else Color("#7c8887"))
+			var bright := make_toon_material(Color("#bacbd1") if refined else Color("#a5b1a5"))
 			var grip := Vector3(-0.085, 0.012, 0)
 			var joint := Vector3(0.045, 0.39, 0)
 			var axis := (joint - grip).normalized()
 			_rod(root, grip, joint + axis * 0.055, 0.031, 0.026, haft)
-			if item_id == "crude_pick":
-				var elbow := joint + Vector3(0.13, -0.018, 0)
-				_rod(root, joint - Vector3(0.13, 0.045, 0), joint, 0.014, 0.048, flint, 5)
-				_rod(root, joint, elbow, 0.054, 0.034, bright, 5)
-				_rod(root, elbow, elbow + Vector3(0.062, -0.096, 0), 0.034, 0.003, flint, 5)
-			else:
-				var cross := Vector3(0.96, -0.27, 0)
-				_rod(root, joint - cross * 0.132, joint + cross * 0.12, 0.093, 0.103, flint, 8)
-				_rod(root, joint + cross * 0.12, joint + cross * 0.14, 0.103, 0.082, bright, 8)
+			var elbow := joint + Vector3(0.13, -0.018, 0)
+			_rod(root, joint - Vector3(0.13, 0.045, 0), joint, 0.014, 0.048, flint, 5)
+			_rod(root, joint, elbow, 0.054, 0.034, bright, 5)
+			_rod(root, elbow, elbow + Vector3(0.062, -0.096, 0), 0.034, 0.003, flint, 5)
 			for offset in [-0.064, -0.032]:
 				_rod(root, joint + axis * offset, joint + axis * (offset + 0.022), 0.04, 0.04, binding)
+			if refined:
+				var crystal := make_toon_material(Color("#75d9bf"), Color("#42f2c4"), 0.25)
+				_block(root, joint + Vector3(0.0, 0.0, 0.047), Vector3(0.056, 0.056, 0.031), Vector3(0.0, 0.0, PI * 0.25), crystal)
 		"mat_fiber":
 			var fiber := make_toon_material(Color("#9989ab"))
 			var pale := make_toon_material(Color("#cab2d0"))
@@ -335,14 +525,15 @@ static func build_item_visual(item_id: String, scale_factor: float = 1.0) -> Nod
 				_rod(root, Vector3(-0.116, 0.049, z), Vector3(0.116, 0.049, z), 0.042, 0.042, parchment, 8)
 			_block(root, Vector3(0.018, 0.057, 0), Vector3(0.033, 0.009, 0.24), Vector3.ZERO, seal)
 			_rod(root, Vector3(0.012, 0.061, 0.02), Vector3(0.012, 0.076, 0.02), 0.037, 0.035, seal, 8)
-		"crude_axe":
+		"crude_axe", "refined_axe":
+			var refined := item_id == "refined_axe"
 			var axe_pivot := Node3D.new()
-			axe_pivot.name = "CrudeAxePivot"
+			axe_pivot.name = "AxePivot" if refined else "CrudeAxePivot"
 			axe_pivot.rotation = Vector3(0.0, 0.0, 0.24)
 			root.add_child(axe_pivot)
 
 			var wood_mat := make_toon_material(Color(0.56, 0.37, 0.21), Color.BLACK, 0.0, 0.10, 0.12)
-			var stone_mat := make_toon_material(Color(0.58, 0.60, 0.59), Color.BLACK, 0.0, 0.18, 0.16)
+			var stone_mat := make_toon_material(Color("#8298a7") if refined else Color(0.58, 0.60, 0.59), Color.BLACK, 0.0, 0.18, 0.16)
 			var edge_mat := make_toon_material(Color(0.70, 0.72, 0.71), Color.BLACK, 0.0, 0.35, 0.22)
 			var lash_mat := make_toon_material(Color(0.76, 0.50, 0.22), Color.BLACK, 0.0, 0.14, 0.14)
 
@@ -396,15 +587,187 @@ static func build_item_visual(item_id: String, scale_factor: float = 1.0) -> Nod
 			cross_lash.size = Vector3(0.105, 0.022, 0.078)
 			_add_mesh(axe_pivot, cross_lash, Vector3(0.005, 0.39, 0.0), Vector3(0.0, 0.0, 0.52), lash_mat)
 			_add_mesh(axe_pivot, cross_lash, Vector3(0.005, 0.39, 0.0), Vector3(0.0, 0.0, -0.52), lash_mat)
+			if refined:
+				var crystal := make_toon_material(Color("#75d9bf"), Color("#42f2c4"), 0.25)
+				_block(axe_pivot, Vector3(0.03, 0.39, 0.045), Vector3(0.056, 0.056, 0.026), Vector3(0.0, 0.0, PI * 0.25), crystal)
+		"mat_ancient_core":
+			var core_glow := make_toon_material(Color("#ffcf6e"), Color("#ff8f28"), 0.72, 0.55, 0.25)
+			var frame_mat := make_toon_material(Color("#5a5d54"), Color.BLACK, 0.0, 0.42, 0.22)
+			var bronze_mat := make_toon_material(Color("#a88b52"), Color.BLACK, 0.0, 0.52, 0.28)
+			var core_sphere := SphereMesh.new()
+			core_sphere.radius = 0.095
+			core_sphere.height = 0.20
+			core_sphere.radial_segments = 6
+			core_sphere.rings = 3
+			_add_mesh(root, core_sphere, Vector3(0.0, 0.14, 0.0), Vector3.ZERO, core_glow)
+			var ring_h := TorusMesh.new()
+			ring_h.inner_radius = 0.105
+			ring_h.outer_radius = 0.138
+			ring_h.rings = 10
+			ring_h.ring_segments = 6
+			_add_mesh(root, ring_h, Vector3(0.0, 0.14, 0.0), Vector3.ZERO, frame_mat)
+			_add_mesh(root, ring_h, Vector3(0.0, 0.14, 0.0), Vector3(PI * 0.5, 0.0, PI * 0.25), bronze_mat)
+			_block(root, Vector3(0.0, 0.265, 0.0), Vector3(0.045, 0.045, 0.045), Vector3(0.0, PI * 0.25, 0.0), bronze_mat)
+			_block(root, Vector3(0.0, 0.015, 0.0), Vector3(0.045, 0.045, 0.045), Vector3(0.0, PI * 0.25, 0.0), bronze_mat)
+		"mat_beetle_shell":
+			var shell_mat := make_toon_material(col, Color.BLACK, 0.0, 0.44, 0.28)
+			var ridge_mat := make_toon_material(col.lightened(0.14), Color.BLACK, 0.0, 0.36, 0.24)
+			var seam_mat := make_toon_material(col.darkened(0.32), Color.BLACK, 0.0, 0.16, 0.10)
+			var dome := SphereMesh.new()
+			dome.radius = 0.17
+			dome.height = 0.20
+			dome.radial_segments = 14
+			dome.rings = 8
+			_add_mesh(root, dome, Vector3(0.0, 0.10, 0.0), Vector3.ZERO, shell_mat)
+			var pronotum := SphereMesh.new()
+			pronotum.radius = 0.11
+			pronotum.height = 0.12
+			pronotum.radial_segments = 12
+			pronotum.rings = 6
+			_add_mesh(root, pronotum, Vector3(0.0, 0.08, -0.14), Vector3(0.18, 0.0, 0.0), ridge_mat)
+			_block(root, Vector3(0.0, 0.185, 0.02), Vector3(0.022, 0.032, 0.27), Vector3.ZERO, seam_mat)
+			_block(root, Vector3(0.0, 0.155, -0.05), Vector3(0.28, 0.024, 0.035), Vector3.ZERO, ridge_mat)
+			_block(root, Vector3(0.0, 0.135, 0.06), Vector3(0.26, 0.022, 0.032), Vector3.ZERO, ridge_mat)
+		"advanced_tool_belt":
+			var strap_mat := make_toon_material(Color("#55416e"), Color.BLACK, 0.0, 0.22, 0.16)
+			var shell_mat := make_toon_material(Color("#476251"), Color.BLACK, 0.0, 0.38, 0.22)
+			var trim_mat := make_toon_material(Color("#e6b85c"), Color.BLACK, 0.0, 0.60, 0.28)
+			var core_glow := Color("#ffae42")
+			var core_mat := make_toon_material(core_glow, core_glow, 0.65)
+			var strap := TorusMesh.new()
+			strap.inner_radius = 0.145
+			strap.outer_radius = 0.198
+			strap.rings = 16
+			strap.ring_segments = 8
+			_add_mesh(root, strap, Vector3(0.0, 0.10, 0.0), Vector3.ZERO, strap_mat)
+			# Ancient core centerpiece clasp
+			_block(root, Vector3(0.0, 0.10, 0.19), Vector3(0.10, 0.088, 0.04), Vector3.ZERO, trim_mat)
+			var gem := SphereMesh.new(); gem.radius = 0.032; gem.height = 0.064; gem.radial_segments = 6; gem.rings = 3
+			_add_mesh(root, gem, Vector3(0.0, 0.10, 0.215), Vector3.ZERO, core_mat)
+			# Four armored pouches representing 4 hotbar slots
+			for angle in [-1.4, -0.72, 0.72, 1.4]:
+				var dir := Vector3(sin(angle), 0.0, cos(angle))
+				var rot := Vector3(0.0, angle, 0.0)
+				_block(root, dir * 0.195 + Vector3(0.0, 0.09, 0.0), Vector3(0.088, 0.118, 0.066), rot, shell_mat)
+				_block(root, dir * 0.20 + Vector3(0.0, 0.138, 0.0), Vector3(0.094, 0.030, 0.072), rot, trim_mat)
+		"tool_belt":
+			var leather_mat := make_toon_material(col, Color.BLACK, 0.0, 0.18, 0.15)
+			var pouch_mat := make_toon_material(col.darkened(0.18), Color.BLACK, 0.0, 0.16, 0.14)
+			var flap_mat := make_toon_material(col.lightened(0.12), Color.BLACK, 0.0, 0.20, 0.16)
+			var brass_mat := make_toon_material(Color("#d4a94e"), Color.BLACK, 0.0, 0.55, 0.30)
+			var strap := TorusMesh.new()
+			strap.inner_radius = 0.14
+			strap.outer_radius = 0.19
+			strap.rings = 16
+			strap.ring_segments = 8
+			_add_mesh(root, strap, Vector3(0.0, 0.10, 0.0), Vector3.ZERO, leather_mat)
+			_block(root, Vector3(0.0, 0.10, 0.185), Vector3(0.085, 0.075, 0.035), Vector3.ZERO, brass_mat)
+			for angle in [-1.25, 1.25, PI]:
+				var dir := Vector3(sin(angle), 0.0, cos(angle))
+				var rot := Vector3(0.0, angle, 0.0)
+				_block(root, dir * 0.19 + Vector3(0.0, 0.09, 0.0), Vector3(0.095, 0.115, 0.065), rot, pouch_mat)
+				_block(root, dir * 0.195 + Vector3(0.0, 0.135, 0.0), Vector3(0.10, 0.032, 0.07), rot, flap_mat)
+				_block(root, dir * 0.228 + Vector3(0.0, 0.115, 0.0), Vector3(0.022, 0.024, 0.018), rot, brass_mat)
+		"simple_teleport_device":
+			var body_mat := make_toon_material(Color("#4c596b"), Color.BLACK, 0.0, 0.32, 0.20)
+			var brass_mat := make_toon_material(Color("#d4a756"), Color.BLACK, 0.0, 0.58, 0.30)
+			var core_col := Color("#6ce0ff")
+			var core_mat := make_toon_material(core_col, core_col, 0.72, 0.60, 0.35)
+			# Compact pocket relay casing
+			_block(root, Vector3(0.0, 0.11, 0.0), Vector3(0.20, 0.20, 0.10), Vector3.ZERO, body_mat)
+			# Brass bezel frame
+			_block(root, Vector3(0.0, 0.215, 0.0), Vector3(0.17, 0.025, 0.11), Vector3.ZERO, brass_mat)
+			_block(root, Vector3(0.0, 0.015, 0.0), Vector3(0.17, 0.025, 0.11), Vector3.ZERO, brass_mat)
+			_block(root, Vector3(-0.105, 0.11, 0.0), Vector3(0.025, 0.16, 0.09), Vector3.ZERO, brass_mat)
+			_block(root, Vector3(0.105, 0.11, 0.0), Vector3(0.025, 0.16, 0.09), Vector3.ZERO, brass_mat)
+			# Glowing cyan portal crystal core & brass ring
+			var ring := TorusMesh.new()
+			ring.inner_radius = 0.046
+			ring.outer_radius = 0.066
+			ring.rings = 14
+			ring.ring_segments = 8
+			_add_mesh(root, ring, Vector3(0.0, 0.11, 0.048), Vector3(PI * 0.5, 0.0, 0.0), brass_mat)
+			var core := SphereMesh.new()
+			core.radius = 0.046
+			core.height = 0.092
+			core.radial_segments = 10
+			core.rings = 6
+			_add_mesh(root, core, Vector3(0.0, 0.11, 0.042), Vector3.ZERO, core_mat)
+			# Top antenna mast & glowing beacon tip
+			var mast := CylinderMesh.new()
+			mast.top_radius = 0.014
+			mast.bottom_radius = 0.020
+			mast.height = 0.085
+			mast.radial_segments = 8
+			_add_mesh(root, mast, Vector3(0.0, 0.265, 0.0), Vector3.ZERO, brass_mat)
+			var tip := SphereMesh.new()
+			tip.radius = 0.026
+			tip.height = 0.052
+			tip.radial_segments = 8
+			tip.rings = 5
+			_add_mesh(root, tip, Vector3(0.0, 0.315, 0.0), Vector3.ZERO, core_mat)
+		"sling_pouch":
+			var sack_mat := make_toon_material(col, Color.BLACK, 0.0, 0.18, 0.16)
+			var shell_plate_mat := make_toon_material(Color("#4c6452"), Color.BLACK, 0.0, 0.38, 0.24)
+			var cord_mat := make_toon_material(Color("#544738"), Color.BLACK, 0.0, 0.14, 0.12)
+			var body := SphereMesh.new()
+			body.radius = 0.135
+			body.height = 0.25
+			body.radial_segments = 12
+			body.rings = 8
+			_add_mesh(root, body, Vector3(0.0, 0.125, 0.0), Vector3.ZERO, sack_mat)
+			var neck := CylinderMesh.new()
+			neck.top_radius = 0.055
+			neck.bottom_radius = 0.062
+			neck.height = 0.045
+			neck.radial_segments = 10
+			_add_mesh(root, neck, Vector3(0.0, 0.245, 0.0), Vector3.ZERO, cord_mat)
+			var lip := CylinderMesh.new()
+			lip.top_radius = 0.088
+			lip.bottom_radius = 0.052
+			lip.height = 0.055
+			lip.radial_segments = 10
+			_add_mesh(root, lip, Vector3(0.0, 0.285, 0.0), Vector3.ZERO, sack_mat)
+			_block(root, Vector3(0.11, 0.10, 0.0), Vector3(0.035, 0.11, 0.12), Vector3(0.0, 0.0, -0.22), shell_plate_mat)
+			_block(root, Vector3(-0.11, 0.10, 0.0), Vector3(0.035, 0.11, 0.12), Vector3(0.0, 0.0, 0.22), shell_plate_mat)
+			var loop := TorusMesh.new()
+			loop.inner_radius = 0.055
+			loop.outer_radius = 0.072
+			loop.rings = 12
+			loop.ring_segments = 6
+			_add_mesh(root, loop, Vector3(0.06, 0.27, 0.0), Vector3(0.35, 0.0, -0.55), cord_mat)
 		_:
-			var fallback: Mesh
-			if shape_type == "sphere":
-				var sm := SphereMesh.new(); sm.radius = 0.16; sm.height = 0.32
-				fallback = sm
+			if def != null and def.category == "wand_module":
+				var brass_mat := make_toon_material(Color("#b69258"), Color.BLACK, 0.0, 0.55, 0.25)
+				var core_mat := make_toon_material(col, col, 0.28, 0.45, 0.28)
+				var pipe := CylinderMesh.new()
+				pipe.top_radius = 0.068
+				pipe.bottom_radius = 0.068
+				pipe.height = 0.26
+				pipe.radial_segments = 10
+				_add_mesh(root, pipe, Vector3(0.0, 0.095, 0.0), Vector3(0.0, 0.0, PI * 0.5), core_mat)
+				for fx in [-0.11, 0.11]:
+					var flange := CylinderMesh.new()
+					flange.top_radius = 0.092
+					flange.bottom_radius = 0.092
+					flange.height = 0.042
+					flange.radial_segments = 10
+					_add_mesh(root, flange, Vector3(fx, 0.095, 0.0), Vector3(0.0, 0.0, PI * 0.5), brass_mat)
+				var band := TorusMesh.new()
+				band.inner_radius = 0.062
+				band.outer_radius = 0.088
+				band.rings = 10
+				band.ring_segments = 6
+				_add_mesh(root, band, Vector3(0.0, 0.095, 0.0), Vector3(0.0, 0.0, PI * 0.5), brass_mat)
 			else:
-				var bm := BoxMesh.new(); bm.size = Vector3(0.26, 0.26, 0.26)
-				fallback = bm
-			_add_mesh(root, fallback, Vector3(0, 0.15, 0), Vector3.ZERO, main_mat)
+				var fallback: Mesh
+				if shape_type == "sphere":
+					var sm := SphereMesh.new(); sm.radius = 0.16; sm.height = 0.32
+					fallback = sm
+				else:
+					var bm := BoxMesh.new(); bm.size = Vector3(0.26, 0.26, 0.26)
+					fallback = bm
+				_add_mesh(root, fallback, Vector3(0, 0.15, 0), Vector3.ZERO, main_mat)
 
 	# Normalize all child meshes so the combined visual AABB bottom sits flush at y = 0.0
 	var local_aabb := compute_local_aabb(root, false)
@@ -480,3 +843,71 @@ static func _add_mesh(parent: Node3D, mesh: Mesh, pos: Vector3, rot: Vector3, ma
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	parent.add_child(mi)
+
+# Crack lines on the glass-vial body: [azimuth, elevation, tilt, length] on the
+# bulb surface. The first N entries are shown for each stage, so cracks spread.
+const CRACK_SEGMENTS := [
+	[0.55, 0.10, 0.9, 0.10], [0.75, -0.18, -0.6, 0.08], [0.40, 0.38, 1.3, 0.07],
+	[-0.65, 0.05, -1.0, 0.09], [-0.40, -0.30, 0.5, 0.08], [1.05, 0.30, 0.2, 0.08],
+	[2.60, 0.00, 1.1, 0.10], [-2.30, 0.22, -0.4, 0.09], [0.10, -0.42, 0.0, 0.10], [1.60, -0.10, -1.2, 0.09],
+	[-1.30, 0.40, 0.8, 0.08], [3.10, -0.35, 0.3, 0.09], [0.95, 0.55, -0.9, 0.07], [-0.95, -0.55, 1.4, 0.08],
+]
+const CRACK_STAGE_COUNTS := [3, 6, 10, 14]
+static var _crack_mesh: BoxMesh = null
+static var _crack_mat: ShaderMaterial = null
+static var _crack_chip_mat: ShaderMaterial = null
+
+# Replaces any previous crack overlay on a glass-vial visual (local, unscaled space).
+static func apply_crack_overlay(vis: Node3D, stage: int) -> void:
+	if vis == null:
+		return
+	var old := vis.get_node_or_null("CrackOverlay")
+	if old != null:
+		vis.remove_child(old)
+		old.queue_free()
+	if _crack_mesh == null:
+		_crack_mesh = BoxMesh.new()
+		_crack_mesh.size = Vector3(1.0, 0.018, 0.014)
+		_crack_mat = make_toon_material(Color("#f4fdff"), Color("#e8fbff"), 0.55, 0.0, 0.0)
+		_crack_chip_mat = make_toon_material(Color("#3a4a58"), Color.BLACK, 0.0, 0.0, 0.0)
+	var overlay := Node3D.new()
+	overlay.name = "CrackOverlay"
+	vis.add_child(overlay)
+	var clamped := clampi(stage, 0, CRACK_STAGE_COUNTS.size() - 1)
+	var shown: int = CRACK_STAGE_COUNTS[clamped]
+	for i in range(mini(shown, CRACK_SEGMENTS.size())):
+		var seg: Array = CRACK_SEGMENTS[i]
+		var az := float(seg[0])
+		var el := float(seg[1])
+		var normal := Vector3(cos(el) * sin(az), sin(el), cos(el) * cos(az)).normalized()
+		var at := Vector3(0.143 * cos(el) * sin(az), 0.13 + 0.133 * sin(el), 0.143 * cos(el) * cos(az))
+		var t1 := Vector3.UP.cross(normal).normalized()
+		var t2 := normal.cross(t1).normalized()
+		var dir := (t1 * cos(float(seg[2])) + t2 * sin(float(seg[2]))).normalized()
+		var length := float(seg[3]) * (1.0 + 0.25 * clamped)
+		var basis := Basis(dir * length, normal.cross(dir).normalized(), normal)
+		var mi := MeshInstance3D.new()
+		mi.mesh = _crack_mesh
+		mi.material_override = _crack_mat if i % 4 != 3 or clamped < 3 else _crack_chip_mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.transform = Transform3D(basis, at)
+		overlay.add_child(mi)
+
+static func apply_bottle_liquid_visual(vis: Node3D, color: Color, fill_ratio: float, shimmer: bool = false, bulb_scale: float = 1.0) -> void:
+	if vis == null or fill_ratio <= 0.001:
+		return
+	var emission_energy := 0.62 if shimmer else 0.36
+	var liq_mat := make_toon_material(color, color, emission_energy, 0.45, 0.25)
+	var clamped := clampf(fill_ratio, 0.15, 1.0)
+	var s := maxf(0.5, bulb_scale)
+	var liq := SphereMesh.new()
+	liq.radius = lerpf(0.085, 0.115, clamped) * s
+	liq.height = lerpf(0.11, 0.20, clamped) * s
+	var liq_y := lerpf(0.075, 0.11, clamped) * s
+	var mi := MeshInstance3D.new()
+	mi.name = "BottleLiquidMesh"
+	mi.mesh = liq
+	mi.position = Vector3(0.0, liq_y, 0.0)
+	mi.material_override = liq_mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	vis.add_child(mi)

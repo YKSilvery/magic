@@ -1,0 +1,19 @@
+{
+  "columns": 8,
+  "cursors": {
+    "cursor_arrow": {
+      "x": 2,
+      "y": 2
+    },
+    "cursor_hand": {
+      "x": 10,
+      "y": 2
+    }
+  },
+  "custom": {
+    "cursor_arrow": {
+      "updatedAt": "2026-12-01 11:46:14"
+    }
+  },
+  "size": 32
+}

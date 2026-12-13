@@ -8,6 +8,10 @@ const _Icons = preload("res://scripts/ui/pixel_icons.gd")
 signal item_hovered(info: Dictionary)
 signal item_hover_ended()
 signal item_clicked(info: Dictionary)
+signal item_right_clicked(info: Dictionary)
+signal item_drag_started(info: Dictionary)
+signal item_drag_moved(info: Dictionary, global_pos: Vector2)
+signal item_drag_ended()
 signal item_dragged_outside(stack_index: int, count: int)
 signal item_dropped_at(info: Dictionary, global_pos: Vector2)
 
@@ -15,6 +19,8 @@ const MAX_EXPAND_UNITS: int = 20
 const DRAG_THRESHOLD_PX: float = 8.0
 const COLLAPSE_GRACE_SEC: float = 0.12
 const EXPAND_ANIM_SEC: float = 0.12
+const LIQUID_HIGHLIGHT_COLOR := Color("#6ef0d6")
+const LIQUID_HIGHLIGHT_WAND_COLOR := Color("#f0c869")
 
 var inventory: Inventory = null
 var warp_controller: WarpController = null
@@ -30,6 +36,14 @@ var _empty_state: TextureRect
 var _selected_group_key: String = ""
 var category_filter := "all"
 var _empty_slot_style: StyleBox
+var _empty_slot_style_wireframe: bool = false
+# Paper-panel style: flat recessed wells without outlines.
+var light_palette := true
+var wireframe_mode: bool = false
+var suppress_outside_drop: bool = false
+# When a host panel renders a unified HoverTooltip, suppress Godot's native OS tooltip on item cells.
+var suppress_native_tooltips: bool = false
+var _liquid_drag_source: ItemInstance = null
 
 # Inline hover-expand state (non-occluding, expands directly inside _grid)
 var _expanded_group_key: String = ""
@@ -38,6 +52,7 @@ var _expanded_unit_cells: Array[Control] = []
 var _expand_tween: Tween = null
 var _collapse_grace_timer: float = 0.0
 var _is_hovering_any: bool = false
+var _hovered_cell: Control = null
 
 # Drag state
 var _press_active: bool = false
@@ -67,8 +82,14 @@ func _ready() -> void:
 func _draw() -> void:
 	if not _auto_columns or _groups.is_empty() or _grid == null:
 		return
-	if _empty_slot_style == null:
-		_empty_slot_style = _UIPanelStyle.make_chamfer_panel(2, 2, Color("#20332f"), Color("#364b42"), 0, 0)
+	if _empty_slot_style == null or _empty_slot_style_wireframe != wireframe_mode:
+		_empty_slot_style_wireframe = wireframe_mode
+		if wireframe_mode:
+			_empty_slot_style = _UIPanelStyle.make_wireframe_panel(Color(0.08, 0.11, 0.12, 0.14), _UIPanelStyle.GLASS_EDGE_SOFT, 0.0, 0.0, 2, 2)
+		elif light_palette:
+			_empty_slot_style = _UIPanelStyle.recessed_slot_box(_UIPanelStyle.PAPER_WELL, 0.0, 0.0, 2, 2)
+		else:
+			_empty_slot_style = _UIPanelStyle.make_chamfer_panel(2, 2, Color("#20332f"), Color("#364b42"), 0, 0)
 	var occupied := _groups.size() + maxi(0, _expanded_unit_cells.size() - 1)
 	var stride := _cell_size + 8
 	var last_row := floori((size.y + scroll_vertical + 8) / stride)
@@ -80,17 +101,39 @@ func _draw() -> void:
 func _exit_tree() -> void:
 	cancel_drag()
 	_collapse_expanded(true)
+	_clear_hover_state()
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_VISIBILITY_CHANGED:
 		if not is_visible_in_tree():
 			cancel_drag()
+			clear_liquid_drag_highlights()
 			_collapse_expanded(true)
+			_clear_hover_state()
 		else:
 			_recompute_auto_columns()
 			call_deferred("_recompute_auto_columns")
+	elif what == NOTIFICATION_DRAG_END:
+		clear_liquid_drag_highlights()
 	elif what == NOTIFICATION_RESIZED:
 		_recompute_auto_columns()
+
+func _clear_hover_state() -> void:
+	_hovered_cell = null
+	if _is_hovering_any:
+		_is_hovering_any = false
+		item_hover_ended.emit()
+
+func is_hover_valid_at(global_pos: Vector2) -> bool:
+	if not is_visible_in_tree() or _is_dragging or _grid == null:
+		return false
+	if _hovered_cell != null and is_instance_valid(_hovered_cell) and _hovered_cell.is_visible_in_tree() and _hovered_cell.get_parent() == _grid:
+		return _hovered_cell.get_global_rect().has_point(global_pos)
+	if not _expanded_group_key.is_empty():
+		for u_cell in _expanded_unit_cells:
+			if is_instance_valid(u_cell) and u_cell.is_visible_in_tree() and u_cell.get_global_rect().grow(10.0).has_point(global_pos):
+				return true
+	return false
 
 func configure(p_columns: int, p_cell_size: int = 74, p_bounds_control: Control = null, p_expand_inline: bool = true) -> void:
 	_cell_size = maxi(48, p_cell_size)
@@ -175,6 +218,8 @@ func refresh(force := false) -> void:
 	_empty_state.tooltip_text = "背包为空" if inventory == null or inventory.stacks.is_empty() else "此分类暂无物品"
 	_empty_state.accessibility_name = _empty_state.tooltip_text
 	if not force and next_groups == _groups:
+		for cell in _grid.get_children():
+			_refresh_cracked_vial_icon(cell)
 		return
 
 	var by_key := {}
@@ -191,9 +236,12 @@ func refresh(force := false) -> void:
 		var key: String = cell.get_meta("_group_key")
 		if not force and cell.get_meta("_snapshot") == by_key.get(key):
 			reusable[key] = cell
+			_refresh_cracked_vial_icon(cell)
 		else:
 			if _press_info.get("_group_key", "") == key:
 				cancel_drag()
+			if _hovered_cell == cell:
+				_clear_hover_state()
 			_grid.remove_child(cell)
 			cell.queue_free()
 	_groups = next_groups
@@ -213,6 +261,16 @@ func refresh(force := false) -> void:
 				at += 1
 	queue_redraw()
 
+func _refresh_cracked_vial_icon(cell: Control) -> void:
+	var inst := cell.get_meta("_item_instance", null) as ItemInstance
+	if inst == null or not inst.is_cracked_vial():
+		return
+	var icon := cell.find_child("PixelIcon", true, false) as TextureRect
+	if icon != null:
+		var texture := _Icons.get_icon_for_instance(inst)
+		if texture != icon.texture:
+			icon.texture = texture
+
 func set_category(id: String) -> void:
 	if category_filter == id:
 		return
@@ -227,18 +285,19 @@ func _matches_filter(inst: ItemInstance, def: ItemDefinition) -> bool:
 	match category_filter:
 		"all":
 			return true
+		"tool":
+			for action in ItemDefinition.ACTION_NAMES:
+				if def.is_melee() and def.actions.has(action):
+					return true
+			return def.category == "tool"
 		"container":
 			return def.is_container
 		"fuel":
-			return float(inst.contents.get("fuel", 0.0)) > 0.0
+			return inst.is_warp_fuel()
 		"consumable":
 			if not def.is_container:
 				return def.is_consumable
-			for substance in inst.contents:
-				var part := ItemDatabase.get_item(String(substance))
-				if part == null or not part.is_consumable:
-					return false
-			return not inst.contents.is_empty()
+			return InventoryUI.can_use_item_on_player(inst)
 	return def.category == category_filter
 
 # Return the displayed group (or its individual unit) for an actual instance.
@@ -282,7 +341,7 @@ func _build_groups() -> Array[Dictionary]:
 		if def == null or not _matches_filter(inst, def):
 			continue
 
-		var is_stackable := (def.max_stack > 1 and not def.is_container and not def.is_mortar_tool and not inst.has_instance_data())
+		var is_stackable := (def.max_stack > 1 and not def.is_mortar_tool and not inst.has_instance_data())
 		if is_stackable:
 			if not stackable_map.has(inst.item_id):
 				var grp_key := "stack:" + inst.item_id
@@ -371,6 +430,10 @@ func _create_cell(info: Dictionary, grp: Dictionary, is_unit_cell: bool) -> Pane
 
 	var grp_key := String(grp.get("key", ""))
 	var is_selected := (not is_unit_cell and grp_key == _selected_group_key and not _selected_group_key.is_empty())
+	var inst_ref: ItemInstance = info.get("inst", null) as ItemInstance
+	cell.set_meta("_group_key", grp_key)
+	cell.set_meta("_item_instance", inst_ref)
+	cell.set_meta("_liquid_highlight", is_compatible_liquid_target(_liquid_drag_source, inst_ref))
 	_style_cell(cell, false, is_selected, is_unit_cell)
 
 	var inner := Control.new()
@@ -378,11 +441,9 @@ func _create_cell(info: Dictionary, grp: Dictionary, is_unit_cell: bool) -> Pane
 	inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	cell.add_child(inner)
 
-	populate_item_slot_contents(inner, info, _cell_size)
+	populate_item_slot_contents(inner, info, _cell_size, wireframe_mode)
 
 	# Wire mouse events
-	cell.set_meta("_group_key", grp_key)
-	cell.set_meta("_item_instance", info.get("inst"))
 	if not is_unit_cell:
 		cell.set_meta("_snapshot", grp)
 	var def := ItemDatabase.get_item(info.item_id)
@@ -398,10 +459,12 @@ func _create_cell(info: Dictionary, grp: Dictionary, is_unit_cell: bool) -> Pane
 		if inst != null and inst.get_container_capacity() > 0.0 and not inst.contents.is_empty():
 			tip.append("拖至容器分装，拖至可充能武器充能。")
 		tip.append("拖出背包以吐出（跃迁中锁定）。")
-	cell.tooltip_text = "\n".join(tip)
-	cell.accessibility_name = cell.tooltip_text
+	var tip_text := "\n".join(tip)
+	cell.tooltip_text = "" if suppress_native_tooltips else tip_text
+	cell.accessibility_name = tip_text
 	cell.mouse_entered.connect(func():
 		_is_hovering_any = true
+		_hovered_cell = cell
 		_collapse_grace_timer = 0.0
 		var cur_selected := (not is_unit_cell and grp_key == _selected_group_key and not _selected_group_key.is_empty())
 		_style_cell(cell, true, cur_selected, is_unit_cell)
@@ -420,6 +483,8 @@ func _create_cell(info: Dictionary, grp: Dictionary, is_unit_cell: bool) -> Pane
 	cell.mouse_exited.connect(func():
 		var cur_selected := (not is_unit_cell and grp_key == _selected_group_key and not _selected_group_key.is_empty())
 		_style_cell(cell, false, cur_selected, is_unit_cell)
+		if _hovered_cell == cell:
+			_hovered_cell = null
 		if _expanded_group_key.is_empty() and not _is_dragging:
 			_is_hovering_any = false
 			item_hover_ended.emit()
@@ -430,14 +495,47 @@ func _create_cell(info: Dictionary, grp: Dictionary, is_unit_cell: bool) -> Pane
 			if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
 				_press_active = true
 				_is_dragging = false
-				_press_start_pos = get_viewport().get_mouse_position()
+				_press_start_pos = cell.get_global_transform_with_canvas() * mb.position
 				_press_info = info.duplicate()
 				_press_info["_group_key"] = grp_key
+				accept_event()
+			elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
+				item_right_clicked.emit(info.duplicate())
 				accept_event()
 	)
 	return cell
 
 func _style_cell(cell: PanelContainer, hovered: bool, selected: bool, is_unit_cell: bool) -> void:
+	var liq_hl: bool = bool(cell.get_meta("_liquid_highlight", false))
+	var hl_border := LIQUID_HIGHLIGHT_COLOR
+	if liq_hl:
+		var inst_ref: ItemInstance = cell.get_meta("_item_instance", null) as ItemInstance
+		var inst_def := inst_ref.get_def() if inst_ref != null else null
+		if inst_def != null and (inst_def.is_wand() or inst_def.is_chargeable_weapon()):
+			hl_border = LIQUID_HIGHLIGHT_WAND_COLOR
+	if wireframe_mode:
+		var w_bg := _UIPanelStyle.GLASS_SLOT_HOT if (hovered or selected) else _UIPanelStyle.GLASS_SLOT_BG
+		var w_border := _UIPanelStyle.GLASS_EDGE
+		if liq_hl:
+			w_bg = w_bg.lerp(hl_border, 0.22)
+			w_border = hl_border
+		elif selected:
+			w_border = _UIPanelStyle.MINT
+		elif hovered:
+			w_border = Color(0.95, 0.98, 0.96, 0.85)
+		_UIPanelStyle.apply_chamfer_panel(cell, 2, 2, w_bg, w_border, 0.0, 0.0)
+		return
+	if light_palette:
+		cell.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		var well := _UIPanelStyle.PAPER_WELL_HOT if (hovered or selected) else _UIPanelStyle.PAPER_WELL
+		var accent := Color(0.0, 0.0, 0.0, 0.0)
+		if liq_hl:
+			well = well.lerp(hl_border, 0.16)
+			accent = hl_border
+		elif selected:
+			accent = _UIPanelStyle.MINT
+		cell.add_theme_stylebox_override("panel", _UIPanelStyle.recessed_slot_box(well, 0.0, 0.0, 2, 2, accent))
+		return
 	var bg := Color("#233832")
 	var border := Color("#687d65")
 	if is_unit_cell:
@@ -449,7 +547,69 @@ func _style_cell(cell: PanelContainer, hovered: bool, selected: bool, is_unit_ce
 	if hovered:
 		bg = Color("#3a5345")
 		border = Color("#eee6bf")
+	if liq_hl:
+		bg = bg.lerp(hl_border, 0.20)
+		border = hl_border
+		_UIPanelStyle.apply_chamfer_panel(cell, 3, 3, bg, border, 0.0, 0.0)
+		return
 	_UIPanelStyle.apply_chamfer_panel(cell, 3, 2, bg, border, 0.0, 0.0)
+
+func is_dragging() -> bool:
+	return _is_dragging
+
+static func is_liquid_drag_source(item: ItemInstance) -> bool:
+	if item == null or item.durability <= 0.001:
+		return false
+	if item.get_container_capacity() <= 0.0:
+		return false
+	return not item.contents.is_empty() and item.get_contents_total_units() > 0.001
+
+static func is_compatible_liquid_target(source: ItemInstance, target: ItemInstance) -> bool:
+	if not is_liquid_drag_source(source):
+		return false
+	if target == null or target == source or target.durability <= 0.001:
+		return false
+	var target_def := target.get_def()
+	if target_def == null:
+		return false
+	var accepts_liquid := target_def.is_container \
+		or target_def.is_wand() \
+		or target_def.is_chargeable_weapon() \
+		or float(target_def.channel_capacities.get("contents", 0.0)) > 0.0
+	if not accepts_liquid:
+		return false
+	var cap := target.get_channel_capacity("contents")
+	var remaining := cap - target.get_contents_total_units()
+	return cap > 0.0 and remaining > 0.001
+
+func set_liquid_drag_source(source: ItemInstance) -> void:
+	_liquid_drag_source = source if is_liquid_drag_source(source) else null
+	if _grid == null:
+		return
+	for cell in _grid.get_children():
+		if not (cell is PanelContainer):
+			continue
+		var inst_ref: ItemInstance = cell.get_meta("_item_instance", null) as ItemInstance
+		var is_target := is_compatible_liquid_target(_liquid_drag_source, inst_ref)
+		cell.set_meta("_liquid_highlight", is_target)
+		var is_unit := _expanded_unit_cells.has(cell)
+		var hovered := is_inside_tree() and get_viewport().gui_get_hovered_control() == cell
+		var is_sel := (String(cell.get_meta("_group_key", "")) == _selected_group_key and not _selected_group_key.is_empty() and not is_unit)
+		_style_cell(cell as PanelContainer, hovered, is_sel, is_unit)
+
+func clear_liquid_drag_highlights() -> void:
+	set_liquid_drag_source(null)
+
+func get_highlighted_liquid_targets() -> Array[ItemInstance]:
+	var out: Array[ItemInstance] = []
+	if _grid == null:
+		return out
+	for cell in _grid.get_children():
+		if cell is PanelContainer and bool(cell.get_meta("_liquid_highlight", false)):
+			var inst_ref: ItemInstance = cell.get_meta("_item_instance", null) as ItemInstance
+			if inst_ref != null and not out.has(inst_ref):
+				out.append(inst_ref)
+	return out
 
 static func build_item_info_for_instance(inst: ItemInstance, stack_index: int = -1) -> Dictionary:
 	if inst == null:
@@ -464,42 +624,82 @@ static func build_item_info_for_instance(inst: ItemInstance, stack_index: int = 
 		"is_expanded_unit": false,
 	}
 
-static func populate_item_slot_contents(inner: Control, info: Dictionary, cell_size: int) -> void:
+static func populate_item_slot_contents(inner: Control, info: Dictionary, cell_size: int, dark_backdrop: bool = false) -> void:
 	if inner == null or info.is_empty():
 		return
 	var item_id := String(info.get("item_id", ""))
 	if item_id.is_empty():
 		return
 
-	add_centered_icon(inner, _Icons.get_icon(item_id), maxi(32, floori(float(cell_size - 2) / 32.0) * 32), -2)
-
-	# Container fill indicator (top-left blue/cyan bar if container is non-empty)
 	var inst: ItemInstance = info.get("inst", null)
-	var def := ItemDatabase.get_item(item_id)
-	if def != null and (def.is_container or def.is_chargeable_weapon()) and inst != null and not inst.contents.is_empty():
-		var cap := maxf(0.001, inst.get_channel_capacity())
-		var ratio := clampf(inst.get_contents_total_units() / cap, 0.0, 1.0)
-		var fill_bg := ColorRect.new()
-		fill_bg.color = Color(0.05, 0.07, 0.11, 0.85)
-		fill_bg.anchor_left = 0.0
-		fill_bg.anchor_right = 0.0
-		fill_bg.anchor_top = 0.0
-		fill_bg.anchor_bottom = 0.0
-		fill_bg.offset_left = 6
-		fill_bg.offset_top = 6
-		fill_bg.offset_right = 14
-		fill_bg.offset_bottom = cell_size - 16
-		fill_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		inner.add_child(fill_bg)
+	var icon_tex := _Icons.get_icon_for_instance(inst) if inst != null else _Icons.get_icon(item_id)
+	add_centered_icon(inner, icon_tex, maxi(32, floori(float(cell_size - 2) / 32.0) * 32), -2)
 
-		var fill_fg := ColorRect.new()
-		fill_fg.color = Color(0.32, 0.86, 0.96, 0.95)
-		fill_fg.anchor_left = 0.0
-		fill_fg.anchor_right = 1.0
-		fill_fg.anchor_top = 1.0 - ratio
-		fill_fg.anchor_bottom = 1.0
-		fill_fg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		fill_bg.add_child(fill_fg)
+	# Container / chargeable weapon / wand liquid fill indicator (borderless thin vertical light-bar)
+	var def := ItemDatabase.get_item(item_id)
+	if def != null and (def.is_container or def.is_chargeable_weapon() or def.is_wand()) and inst != null:
+		var cap := inst.get_channel_capacity()
+		var units := inst.get_contents_total_units()
+		if cap > 0.0 and units > 0.0:
+			var ratio := clampf(units / cap, 0.0, 1.0)
+			var liq_col := _dominant_liquid_color(inst, def)
+			var fill_bg := ColorRect.new()
+			fill_bg.color = Color(0.05, 0.07, 0.09, 0.65) if dark_backdrop else _UIPanelStyle.PAPER_SHADOW
+			fill_bg.anchor_left = 0.0
+			fill_bg.anchor_right = 0.0
+			fill_bg.anchor_top = 0.0
+			fill_bg.anchor_bottom = 0.0
+			fill_bg.offset_left = 4
+			fill_bg.offset_top = 6
+			fill_bg.offset_right = 9
+			fill_bg.offset_bottom = maxi(18, cell_size - 12)
+			fill_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			inner.add_child(fill_bg)
+
+			var fill_fg := ColorRect.new()
+			fill_fg.color = liq_col
+			fill_fg.anchor_left = 0.0
+			fill_fg.anchor_right = 1.0
+			fill_fg.anchor_top = 1.0 - ratio
+			fill_fg.anchor_bottom = 1.0
+			fill_fg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			fill_bg.add_child(fill_fg)
+
+			var meniscus := ColorRect.new()
+			meniscus.color = liq_col.lightened(0.32)
+			meniscus.anchor_left = 0.0
+			meniscus.anchor_right = 1.0
+			meniscus.anchor_top = 0.0
+			meniscus.anchor_bottom = 0.0
+			meniscus.offset_bottom = 2
+			meniscus.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			fill_fg.add_child(meniscus)
+
+	var is_broken_weapon := inst != null and inst.is_broken() and def != null and def.category == "weapon"
+	if is_broken_weapon:
+		var broken_bg := ColorRect.new()
+		broken_bg.color = Color(0.82, 0.28, 0.22, 0.95)
+		broken_bg.anchor_left = 1.0
+		broken_bg.anchor_right = 1.0
+		broken_bg.anchor_top = 0.0
+		broken_bg.anchor_bottom = 0.0
+		broken_bg.offset_left = -20
+		broken_bg.offset_right = -3
+		broken_bg.offset_top = 3
+		broken_bg.offset_bottom = 19
+		broken_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		inner.add_child(broken_bg)
+
+		var broken_lbl := Label.new()
+		broken_lbl.text = "损"
+		broken_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		broken_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		broken_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		broken_lbl.add_theme_font_size_override("font_size", 11)
+		broken_lbl.add_theme_color_override("font_color", Color.WHITE)
+		broken_lbl.add_theme_constant_override("outline_size", 0)
+		broken_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		broken_bg.add_child(broken_lbl)
 
 	# Count badge (bottom-right) when count > 1
 	var count_val: int = int(info.get("count", 1))
@@ -509,37 +709,43 @@ static func populate_item_slot_contents(inner: Control, info: Dictionary, cell_s
 		badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		badge.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 		badge.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		badge.offset_right = -5
-		badge.offset_bottom = -5 if float(info.get("durability", 100)) >= 100 else -9
+		badge.offset_right = -4
+		badge.offset_bottom = -2 if float(info.get("durability", 100)) >= 100 else -7
 		badge.add_theme_font_size_override("font_size", 16)
-		badge.add_theme_color_override("font_color", Color(1.0, 0.98, 0.86))
-		badge.add_theme_color_override("font_outline_color", Color(0.04, 0.05, 0.08, 0.95))
-		badge.add_theme_constant_override("outline_size", 4)
+		badge.add_theme_constant_override("outline_size", 0)
+		if dark_backdrop:
+			badge.add_theme_color_override("font_color", Color(0.98, 0.99, 0.96, 1.0))
+			badge.add_theme_color_override("font_shadow_color", Color(0.04, 0.06, 0.08, 0.92))
+			badge.add_theme_constant_override("shadow_offset_x", 2)
+			badge.add_theme_constant_override("shadow_offset_y", 2)
+			badge.add_theme_constant_override("shadow_outline_size", 2)
+		else:
+			badge.add_theme_color_override("font_color", _UIPanelStyle.INK)
 		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		inner.add_child(badge)
 
 	# Full-condition stacks stay visually quiet. Damage and single-unit inspection
 	# retain the condition strip next to the exact percentage in the detail view.
 	var dur: float = clampf(float(info.get("durability", 100.0)), 0.0, 100.0)
-	if dur >= 100.0 and not info.get("is_expanded_unit", false):
+	if not is_broken_weapon and dur >= 100.0 and not info.get("is_expanded_unit", false):
 		return
 	var bar_bg := ColorRect.new()
-	bar_bg.color = Color(0.05, 0.06, 0.09, 0.92)
+	bar_bg.color = Color(0.05, 0.07, 0.09, 0.65) if dark_backdrop else _UIPanelStyle.PAPER_SHADOW
 	bar_bg.anchor_left = 0.0
 	bar_bg.anchor_right = 1.0
 	bar_bg.anchor_top = 1.0
 	bar_bg.anchor_bottom = 1.0
 	bar_bg.offset_left = 5
 	bar_bg.offset_right = -5
-	bar_bg.offset_top = -8
+	bar_bg.offset_top = -7
 	bar_bg.offset_bottom = -3
 	bar_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	inner.add_child(bar_bg)
 
 	var bar_fill := ColorRect.new()
-	bar_fill.color = _durability_color(dur)
+	bar_fill.color = Color(0.82, 0.28, 0.22, 0.95) if is_broken_weapon else _durability_color(dur)
 	bar_fill.anchor_left = 0.0
-	bar_fill.anchor_right = clampf(dur / 100.0, 0.0, 1.0)
+	bar_fill.anchor_right = 1.0 if is_broken_weapon else clampf(dur / 100.0, 0.0, 1.0)
 	bar_fill.anchor_top = 0.0
 	bar_fill.anchor_bottom = 1.0
 	bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -620,12 +826,15 @@ func _collapse_expanded(_immediate: bool = false) -> void:
 	_expanded_group_key = ""
 	_collapse_grace_timer = 0.0
 
+	var collapsed_hovered := _hovered_cell != null and (_hovered_cell in _expanded_unit_cells or not is_instance_valid(_hovered_cell))
 	for u_cell in _expanded_unit_cells:
 		if is_instance_valid(u_cell):
 			if _grid != null and u_cell.get_parent() == _grid:
 				_grid.remove_child(u_cell)
 			u_cell.queue_free()
 	_expanded_unit_cells.clear()
+	if collapsed_hovered:
+		_clear_hover_state()
 	queue_redraw()
 
 	if _expanded_collapsed_cell != null and is_instance_valid(_expanded_collapsed_cell):
@@ -674,15 +883,19 @@ func _input(event: InputEvent) -> void:
 		return
 
 	if event is InputEventMouseMotion:
-		var cur_pos := get_viewport().get_mouse_position()
+		var motion := event as InputEventMouseMotion
+		var cur_pos := motion.position
 		if not _is_dragging and cur_pos.distance_to(_press_start_pos) > DRAG_THRESHOLD_PX:
 			_start_drag(cur_pos)
 		elif _is_dragging:
 			_update_drag_ghost(cur_pos)
+			var move_info := _press_info.duplicate()
+			move_info.erase("_group_key")
+			item_drag_moved.emit(move_info, cur_pos)
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed:
-			var release_pos := get_viewport().get_mouse_position()
+			var release_pos := mb.position
 			var was_dragging := _is_dragging
 			var info := _press_info.duplicate()
 			var grp_key := String(info.get("_group_key", ""))
@@ -691,28 +904,36 @@ func _input(event: InputEvent) -> void:
 			cancel_drag()
 
 			if was_dragging:
-				var is_outside := _bounds_control != null and not _bounds_control.get_global_rect().has_point(release_pos)
-				if is_outside:
-					var warp_locked := warp_controller != null and warp_controller.is_warping
-					if not warp_locked:
-						var inst: ItemInstance = info.get("inst", null)
-						var drop_count: int = 1 if bool(info.get("is_expanded_unit", false)) else (inst.count if inst != null else int(info.get("count", 1)))
-						_collapse_expanded(true)
-						item_dragged_outside.emit(int(info.get("stack_index", -1)), maxi(1, drop_count))
-				else:
+				if suppress_outside_drop:
 					item_dropped_at.emit(info, release_pos)
+				else:
+					var is_outside := _bounds_control != null and not _bounds_control.get_global_rect().has_point(release_pos)
+					if is_outside:
+						var warp_locked := warp_controller != null and warp_controller.is_warping
+						if not warp_locked:
+							var inst: ItemInstance = info.get("inst", null)
+							var drop_count: int = 1 if bool(info.get("is_expanded_unit", false)) else (inst.count if inst != null else int(info.get("count", 1)))
+							_collapse_expanded(true)
+							item_dragged_outside.emit(int(info.get("stack_index", -1)), maxi(1, drop_count))
+					else:
+						item_dropped_at.emit(info, release_pos)
 			else:
 				_selected_group_key = grp_key
 				item_clicked.emit(info)
 
 func _start_drag(cur_pos: Vector2) -> void:
+	_clear_hover_state()
 	_is_dragging = true
+	var drag_info := _press_info.duplicate()
+	drag_info.erase("_group_key")
+	item_drag_started.emit(drag_info)
 	_drag_ghost = PanelContainer.new()
 	_drag_ghost.top_level = true
 	_drag_ghost.z_index = 120
 	_drag_ghost.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_drag_ghost.custom_minimum_size = Vector2(_cell_size, _cell_size)
-	_UIPanelStyle.apply_chamfer_panel(_drag_ghost, 3, 2, Color(0.16, 0.17, 0.19, 0.92), Color(1.0, 1.0, 1.0, 0.98), 0.0, 0.0)
+	_drag_ghost.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_drag_ghost.add_theme_stylebox_override("panel", _UIPanelStyle.make_chamfer_panel(2, 2, _UIPanelStyle.SURFACE, _UIPanelStyle.PAPER_SHADOW, 0, 0))
 
 	var inner := Control.new()
 	inner.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -720,16 +941,18 @@ func _start_drag(cur_pos: Vector2) -> void:
 	_drag_ghost.add_child(inner)
 
 	var item_id := String(_press_info.get("item_id", ""))
-	add_centered_icon(inner, _Icons.get_icon(item_id), maxi(32, floori(float(_cell_size - 2) / 32.0) * 32), -3)
+	var press_inst: ItemInstance = _press_info.get("inst", null) as ItemInstance
+	var drag_tex := _Icons.get_icon_for_instance(press_inst) if press_inst != null else _Icons.get_icon(item_id)
+	add_centered_icon(inner, drag_tex, maxi(32, floori(float(_cell_size - 2) / 32.0) * 32), -3)
 
 	_drag_ghost_hint = Label.new()
 	_drag_ghost_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_drag_ghost_hint.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 	_drag_ghost_hint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_drag_ghost_hint.offset_bottom = -2
-	_drag_ghost_hint.add_theme_font_size_override("font_size", 13)
+	_drag_ghost_hint.add_theme_font_size_override("font_size", 16)
 	_drag_ghost_hint.add_theme_color_override("font_outline_color", Color(0.04, 0.05, 0.08, 0.95))
-	_drag_ghost_hint.add_theme_constant_override("outline_size", 3)
+	_drag_ghost_hint.add_theme_constant_override("outline_size", 0)
 	_drag_ghost_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	inner.add_child(_drag_ghost_hint)
 	_drag_symbol = add_drag_symbol(inner)
@@ -741,25 +964,54 @@ func _update_drag_ghost(cur_pos: Vector2) -> void:
 	if _drag_ghost == null or not is_instance_valid(_drag_ghost):
 		return
 	_drag_ghost.global_position = cur_pos - Vector2(float(_cell_size) * 0.5, float(_cell_size) * 0.5)
-	var is_outside := _bounds_control != null and not _bounds_control.get_global_rect().has_point(cur_pos)
+	var is_outside := (not suppress_outside_drop) and _bounds_control != null and not _bounds_control.get_global_rect().has_point(cur_pos)
 	var warp_locked := warp_controller != null and warp_controller.is_warping
 	_drag_symbol.visible = is_outside
 	_drag_ghost_hint.visible = not is_outside
 	if is_outside:
 		if warp_locked:
-			_UIPanelStyle.apply_chamfer_panel(_drag_ghost, 3, 2, Color(0.28, 0.14, 0.14, 0.90), Color(0.95, 0.45, 0.45, 0.95), 0.0, 0.0)
+			_UIPanelStyle.apply_chamfer_panel(_drag_ghost, 3, 2, _UIPanelStyle.SURFACE, Color("#e46a5e"), 0.0, 0.0)
 			_drag_symbol.texture = _Icons.get_symbol("close")
 		else:
-			_UIPanelStyle.apply_chamfer_panel(_drag_ghost, 3, 2, Color(0.26, 0.18, 0.10, 0.92), Color(1.0, 0.78, 0.36, 1.0), 0.0, 0.0)
+			_UIPanelStyle.apply_chamfer_panel(_drag_ghost, 3, 2, _UIPanelStyle.SURFACE, _UIPanelStyle.GOLD, 0.0, 0.0)
 			_drag_symbol.texture = _Icons.get_symbol("drop")
 	else:
-		_UIPanelStyle.apply_chamfer_panel(_drag_ghost, 3, 2, Color(0.16, 0.17, 0.19, 0.92), Color(1.0, 1.0, 1.0, 0.98), 0.0, 0.0)
+		var base_bg := _UIPanelStyle.GLASS_SLOT_BG if wireframe_mode else _UIPanelStyle.SURFACE
+		var base_border := _UIPanelStyle.GLASS_EDGE if wireframe_mode else _UIPanelStyle.PAPER_SHADOW
+		_drag_ghost.add_theme_stylebox_override("panel", _UIPanelStyle.make_chamfer_panel(2, 2, base_bg, base_border, 0, 0))
 		var inst: ItemInstance = _press_info.get("inst", null)
 		var cnt: int = 1 if bool(_press_info.get("is_expanded_unit", false)) else (inst.count if inst != null else int(_press_info.get("count", 1)))
 		_drag_ghost_hint.text = "×%d" % cnt if cnt > 1 else ""
-		_drag_ghost_hint.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0))
+		_drag_ghost_hint.add_theme_color_override("font_color", Color.WHITE if wireframe_mode else _UIPanelStyle.INK)
+
+func set_drag_ghost_hint(symbol_id: String, border_color: Color = Color(0, 0, 0, 0), snap_center: Vector2 = Vector2(-1, -1)) -> void:
+	if _drag_ghost == null or not is_instance_valid(_drag_ghost):
+		return
+	if snap_center.x >= 0.0:
+		_drag_ghost.global_position = snap_center - Vector2(float(_cell_size) * 0.5, float(_cell_size) * 0.5)
+	var base_bg := _UIPanelStyle.GLASS_SLOT_HOT if wireframe_mode else _UIPanelStyle.SURFACE
+	if symbol_id.is_empty():
+		if _drag_symbol != null:
+			_drag_symbol.visible = false
+		if _drag_ghost_hint != null:
+			_drag_ghost_hint.visible = true
+		if border_color.a > 0.001:
+			_UIPanelStyle.apply_chamfer_panel(_drag_ghost, 3, 2, base_bg, border_color, 0.0, 0.0)
+		else:
+			var idle_bg := _UIPanelStyle.GLASS_SLOT_BG if wireframe_mode else _UIPanelStyle.SURFACE
+			var idle_border := _UIPanelStyle.GLASS_EDGE if wireframe_mode else _UIPanelStyle.PAPER_SHADOW
+			_drag_ghost.add_theme_stylebox_override("panel", _UIPanelStyle.make_chamfer_panel(2, 2, idle_bg, idle_border, 0, 0))
+	else:
+		if _drag_symbol != null:
+			_drag_symbol.visible = true
+			_drag_symbol.texture = _Icons.get_symbol(symbol_id)
+		if _drag_ghost_hint != null:
+			_drag_ghost_hint.visible = false
+		var col := border_color if border_color.a > 0.001 else _UIPanelStyle.GOLD
+		_UIPanelStyle.apply_chamfer_panel(_drag_ghost, 3, 2, base_bg, col, 0.0, 0.0)
 
 func cancel_drag() -> void:
+	var was_dragging := _is_dragging
 	_press_active = false
 	_is_dragging = false
 	_press_info = {}
@@ -768,6 +1020,18 @@ func cancel_drag() -> void:
 	_drag_ghost = null
 	_drag_ghost_hint = null
 	_drag_symbol = null
+	if was_dragging:
+		_clear_hover_state()
+		item_drag_ended.emit()
+
+static func _dominant_liquid_color(inst: ItemInstance, def: ItemDefinition) -> Color:
+	var fallback := Color(0.32, 0.86, 0.96, 0.95)
+	if inst == null or inst.get_contents_total_units() <= 0.0001:
+		return fallback
+	var pal := LiquidNamer.get_visual_palette(inst.get_contents_unit_effects())
+	var col: Color = pal.get("primary", fallback)
+	col.a = 0.96
+	return col
 
 static func _durability_color(dur: float) -> Color:
 	if dur >= 65.0:

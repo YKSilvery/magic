@@ -57,6 +57,12 @@ func _generate_sounds() -> void:
 	_streams["collapse_warn"] = _make_sweep(520.0, 260.0, 0.45, 0.40)
 	_streams["warp_start"] = _make_sweep(180.0, 640.0, 0.55, 0.40)
 	_streams["warp_done"] = _make_sweep(320.0, 960.0, 0.45, 0.38)
+	_streams["module_snap"] = _make_sweep(520.0, 780.0, 0.065, 0.22)
+	_streams["module_rotate"] = _make_sweep(460.0, 640.0, 0.055, 0.18)
+	_streams["module_remove"] = _make_sweep(420.0, 240.0, 0.075, 0.18)
+	_streams["bottle_load"] = _make_sweep(360.0, 680.0, 0.11, 0.22)
+	_streams["circuit_ready"] = _make_sweep(540.0, 880.0, 0.14, 0.20)
+	_streams["weapon_break"] = _make_sweep(300.0, 75.0, 0.28, 0.30)
 
 func _make_sweep(f0: float, f1: float, duration: float, amp: float) -> AudioStreamWAV:
 	var rate := 22050

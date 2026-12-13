@@ -6,11 +6,14 @@ render_mode cull_back, ambient_light_disabled, specular_disabled;
 
 global uniform float sim_time;
 global uniform float warp_phase;
-uniform sampler2D stone_weather : repeat_enable, filter_linear_mipmap;
+uniform sampler2D stone_weather : hint_default_white, repeat_enable, filter_linear_mipmap;
 uniform float alpha_override : hint_range(0.0, 1.0) = 1.0;
-instance uniform vec4 fieldstone : source_color = vec4(0.58, 0.63, 0.61, 1.0);
-instance uniform vec4 moss_root : source_color = vec4(0.40, 0.59, 0.43, 1.0);
-instance uniform vec4 moss_tip : source_color = vec4(0.61, 0.75, 0.44, 1.0);
+uniform vec4 fieldstone : source_color = vec4(0.58, 0.63, 0.61, 1.0);
+uniform vec4 moss_root : source_color = vec4(0.40, 0.59, 0.43, 1.0);
+uniform vec4 moss_tip : source_color = vec4(0.61, 0.75, 0.44, 1.0);
+uniform vec4 accent_tint : source_color = vec4(1.0, 1.0, 1.0, 1.0);
+uniform vec4 lit_base_tint : source_color = vec4(0.94, 0.96, 0.93, 1.0);
+uniform vec4 lit_highlight_tint : source_color = vec4(1.0, 0.98, 0.89, 1.0);
 varying vec3 model_position;
 varying vec3 model_normal;
 varying vec3 world_position;
@@ -44,6 +47,14 @@ void fragment() {
 		float patches = texture(stone_weather, broad_uv).r;
 		float aa = max(fwidth(patches), 0.01);
 		base *= 1.0 - 0.033 * smoothstep(0.67 - aa, 0.67 + aa, patches);
+	} else {
+		// Carved inlay/ornament highlights: untouched when accent_tint is white,
+		// recolored smoothly for themed worlds (e.g. World B moonstone aqua).
+		float tint_delta = length(accent_tint.rgb - vec3(1.0));
+		if (tint_delta > 0.01) {
+			float luma = clamp(paint_value * 1.15, 0.35, 1.0);
+			base = mix(base, accent_tint.rgb * luma, 0.85);
+		}
 	}
 	float cell = cr_hash21(floor(world_position.xz * 1.5));
 	float warp = 1.0 - abs(1.0 - warp_phase);
@@ -55,6 +66,6 @@ void fragment() {
 
 void light() {
 	sl_light(ALBEDO, dot(NORMAL, LIGHT), LIGHT_COLOR, ATTENUATION, LIGHT_IS_DIRECTIONAL,
-		0.08, 0.018, world_shadow_dark.rgb, world_shadow_light.rgb, vec3(0.94, 0.96, 0.93), vec3(1.0, 0.98, 0.89),
+		0.08, 0.018, world_shadow_dark.rgb, world_shadow_light.rgb, lit_base_tint.rgb, lit_highlight_tint.rgb,
 		1.8, 1.5, 1.18, 0.38, 0.35, 0.0, DIFFUSE_LIGHT);
 }

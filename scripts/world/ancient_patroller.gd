@@ -2,6 +2,9 @@ extends CharacterBody3D
 
 const Precinct = preload("res://scripts/world/ancient_courtyard.gd")
 const StatusEffects := preload("res://scripts/core/actor_status_effects.gd")
+const ALCHEMICAL_FORCES := preload("res://scripts/interaction/alchemical_forces.gd")
+const WorldHPBar := preload("res://scripts/visual/world_hp_bar.gd")
+const TreasureChest := preload("res://scripts/world/treasure_chest.gd")
 
 enum Mode { DORMANT, WAKING, ALIGN, WINDUP, RUSH, STUN, SEARCH, AIRBORNE, STONE, SLAM_WINDUP, SLAM_FLIGHT }
 
@@ -14,8 +17,12 @@ const RUSH_DRAG := 2.9
 const RUSH_TIME := 1.46
 const SHELL_SIZE := Vector3(1.05, 1.36, 1.05)
 const WINDUP_SECONDS := 0.68
-const MAX_HP := 74.0
-const DAMAGE_RESPONSES := {"impact": 1.0, "hammer": 1.30, "pick": 0.65, "cut": 0.25, InteractionResolver.DAMAGE_STRENGTH: 1.0}
+const INTERCEPT_FIT_EPS := 0.03
+const INTERCEPT_SAMPLES := 28
+const INTERCEPT_BISECT_ITERS := 18
+const INTERCEPT_MAX_TARGET_SPEED := 7.5
+const MAX_HP := 560.0
+const DAMAGE_RESPONSES := {"impact": 1.0, "pick": 1.15, "cut": 0.25, InteractionResolver.DAMAGE_STRENGTH: 1.0}
 const SLAM_WINDUP_TIME := 0.88
 const SLAM_FLIGHT_TIME := 1.24
 const SLAM_RADIUS := 1.40
@@ -26,6 +33,7 @@ var hp := MAX_HP
 var decay := 0.0
 var last_seen := Vector3.ZERO
 var rush_dir := Vector3.FORWARD
+var _rush_lane_end := Vector3.ZERO
 var precinct: Precinct
 var _seen := false
 var _timer := 0.0
@@ -66,8 +74,21 @@ var _home_local := Vector3.ZERO
 var _path := PackedVector3Array()
 var _waypoint := 0
 var _player: Node3D
+var _vel_track_node: Node3D = null
+var _vel_track_pos := Vector3.INF
+var _target_vel := Vector3.ZERO
 var _case := Node3D.new()
 var _cap := Node3D.new()
+var _hp_bar_mesh: MeshInstance3D = null
+var _hp_bar_mat: ShaderMaterial = null
+var _hit_flash := 0.0
+var _frost_visual := 0.0
+var _knockback_velocity := Vector3.ZERO
+var _blind_panic_timer := 0.0
+var _blind_panic_dir := Vector3.ZERO
+var _blind_panic_retarget := 0.0
+var _blind_panic_hint := Vector3.ZERO
+const HIT_FLASH_DURATION := 0.14
 var _seam: ShaderMaterial
 var _shell_materials: Array[ShaderMaterial] = []
 var _rng := RandomNumberGenerator.new()
@@ -126,6 +147,44 @@ func _build_shell() -> void:
 	for side in [-1, 1]:
 		_block(_case, Vector3(0.25, 0.46, side * 0.53), Vector3(0.1, 0.44, 0.025), dark)
 		_block(_case, Vector3(side * 0.52, 0.58, -0.12), Vector3(0.035, 0.07, 0.42), _seam)
+	_build_hp_bar()
+
+func _build_hp_bar() -> void:
+	var bar := WorldHPBar.attach(self, Vector3(0.0, SHELL_SIZE.y + 0.58, 0.0))
+	_hp_bar_mesh = bar.mesh
+	_hp_bar_mat = bar.material
+	_update_hp_bar_visual()
+
+func _update_hp_bar_visual() -> void:
+	if _hp_bar_mesh == null or not is_instance_valid(_hp_bar_mesh):
+		return
+	var show_bar := mode != Mode.STONE and hp > 0.0 and hp < MAX_HP - 0.001
+	_hp_bar_mesh.visible = show_bar
+	if show_bar and _hp_bar_mat != null:
+		_hp_bar_mat.set_shader_parameter("ratio", clampf(hp / MAX_HP, 0.0, 1.0))
+
+func _trigger_hit_flash() -> void:
+	_hit_flash = HIT_FLASH_DURATION
+	for material in _shell_materials:
+		material.set_shader_parameter("hit_flash", 1.0)
+
+func _update_hit_flash(delta: float) -> void:
+	if _hit_flash <= 0.0:
+		return
+	_hit_flash = maxf(0.0, _hit_flash - delta)
+	var strength := clampf(_hit_flash / HIT_FLASH_DURATION, 0.0, 1.0)
+	for material in _shell_materials:
+		material.set_shader_parameter("hit_flash", strength)
+
+func _update_frost_visual(delta: float) -> void:
+	var target := clampf(effects.get_strength("frost"), 0.0, 1.0)
+	if absf(target - _frost_visual) <= 0.0005:
+		return
+	_frost_visual = move_toward(_frost_visual, target, delta * 3.2)
+	if absf(_frost_visual - target) <= 0.001:
+		_frost_visual = target
+	for material in _shell_materials:
+		material.set_shader_parameter("frost_amount", _frost_visual)
 
 func _block(parent: Node3D, pos: Vector3, size: Vector3, material: Material) -> void:
 	var piece := MeshInstance3D.new()
@@ -175,6 +234,7 @@ func _enter(next: Mode, seconds := 0.0) -> void:
 	_seam.set_shader_parameter("emission_color", color)
 	_seam.set_shader_parameter("emission_strength", 0.65 if next in [Mode.WINDUP, Mode.SLAM_WINDUP] else 0.0)
 	_selectable(next not in [Mode.DORMANT, Mode.STONE])
+	_update_hp_bar_visual()
 	if next in [Mode.STUN, Mode.WAKING, Mode.WINDUP, Mode.SLAM_WINDUP, Mode.DORMANT]:
 		velocity.x = 0
 		velocity.z = 0
@@ -182,19 +242,48 @@ func _enter(next: Mode, seconds := 0.0) -> void:
 func _flat(diff: Vector3) -> Vector3:
 	return Vector3(diff.x, 0, diff.z)
 
+func _face_direction(world_dir: Vector3, dt: float, turn_speed := 10.0) -> void:
+	var flat_dir := _flat(world_dir)
+	if flat_dir.length_squared() <= 0.0001:
+		return
+	var parent := get_parent_node_3d()
+	var local_dir := _flat(parent.global_basis.orthonormalized().inverse() * flat_dir) if parent != null else flat_dir
+	if local_dir.length_squared() <= 0.0001:
+		return
+	var target_yaw := atan2(-local_dir.x, -local_dir.z)
+	rotation.y = lerp_angle(rotation.y, target_yaw, 1.0 - exp(-turn_speed * dt))
+
 # Sweep the body's full width above a small floor clearance. The navmesh supplies the
 # walkable surface; this query adds the wider machine's margin against live obstacles.
-func _sweep_clear(a: Vector3, b: Vector3, breakables := false) -> bool:
+func _sweep_clear(a: Vector3, b: Vector3, breakables := true, align_to_motion := false) -> bool:
 	var query := PhysicsShapeQueryParameters3D.new()
 	query.shape = _clearance
-	query.collision_mask = 2
+	# Include solid terrain/fixtures as well as props; the player is the destination.
+	query.collision_mask = 3 if align_to_motion else 2
 	var skip: Array[RID] = [get_rid()]
 	var space := get_world_3d().direct_space_state
-	var start := Transform3D(global_basis, a + Vector3.UP * 0.80)
+	var sweep_basis := global_basis
+	if align_to_motion:
+		var flat_motion := _flat(b - a)
+		if flat_motion.length_squared() > 0.0001:
+			sweep_basis = Basis.looking_at(flat_motion.normalized(), Vector3.UP)
+	var start := Transform3D(sweep_basis, a + Vector3.UP * 0.80)
 	var motion := b - a
 	while true:
 		query.exclude = skip
 		query.transform = start
+		# cast_motion ignores colliders already intersecting the starting box.
+		# This matters when turning the wide shell next to a pillar or doorway.
+		query.motion = Vector3.ZERO
+		if align_to_motion:
+			var overlaps := space.intersect_shape(query, 8)
+			for hit in overlaps:
+				var obstacle: Variant = hit.collider
+				if not breakables or not obstacle is ResourceNode or not obstacle.can_break_with_ram():
+					return false
+				skip.append(hit.rid)
+			if not overlaps.is_empty():
+				continue
 		query.motion = motion
 		var fraction := space.cast_motion(query)
 		var end := 1.0
@@ -207,16 +296,19 @@ func _sweep_clear(a: Vector3, b: Vector3, breakables := false) -> bool:
 			return end >= 0.9999
 		for hit in hits:
 			var body: Variant = hit.collider
-			if not breakables or not body is ResourceNode or not body.get_interaction_responses({"ram": true}).has("impact"):
+			if not breakables or not body is ResourceNode or not body.can_break_with_ram():
 				return false
 			skip.append(hit.rid)
 	return false
 
 func _choose_player() -> void:
-	_player = get_tree().get_first_node_in_group("player") as Node3D
+	_player = null
 	var best := INF
-	if _player is PlayerController and _player.slime_stats != null and not _player.slime_stats.is_dead:
-		best = global_position.distance_squared_to(_player.global_position)
+	var local_player := get_tree().get_first_node_in_group("player") as Node3D
+	if local_player is PlayerController and local_player.slime_stats != null and not local_player.slime_stats.is_dead:
+		if _in_court(local_player.global_position, 1.5):
+			_player = local_player
+			best = global_position.distance_squared_to(local_player.global_position)
 	for candidate in get_tree().get_nodes_in_group("network_players"):
 		if not candidate.visible:
 			continue
@@ -224,30 +316,49 @@ func _choose_player() -> void:
 		if distance < best and _in_court(candidate.global_position, 1.5):
 			_player = candidate
 			best = distance
+	if _player == null:
+		_player = local_player
 
 func _observe() -> void:
 	if not is_instance_valid(_player) or mode not in [Mode.RUSH, Mode.SLAM_FLIGHT, Mode.SLAM_WINDUP]:
 		_choose_player()
 	_seen = false
 	_low_cover = false
-	if not is_instance_valid(_player) or (_player is PlayerController and _player.slime_stats != null and _player.slime_stats.is_dead):
+	if not is_instance_valid(_player):
+		return
+	if _player is PlayerController and _player.slime_stats != null and _player.slime_stats.is_dead:
+		return
+	if _player.is_in_group("network_players") and not _player.visible:
 		return
 	var pos := _player.global_position
-	if global_position.distance_squared_to(pos) > SIGHT * SIGHT or not _in_court(pos, 1.5):
+	if PersistentBase.is_in_safe_zone(get_tree(), pos) or PersistentBase.is_in_safe_zone(get_tree(), global_position, 0.5):
+		return
+	var eff_sight := _effective_sight()
+	if global_position.distance_squared_to(pos) > eff_sight * eff_sight or not _in_court(pos, 1.5):
 		return
 	# Sight cannot pass through a solid wall, even if a breakable object is in front of it.
 	var cast := PhysicsRayQueryParameters3D.create(global_position + Vector3.UP * 0.98, pos + Vector3.UP * 0.45, 3, [get_rid()])
-	var space := get_world_3d().direct_space_state
-	var hit := space.intersect_ray(cast)
+	var hit := _first_sight_blocker(cast)
 	if not hit.is_empty() and hit.collider.is_in_group("cognition_altars"):
 		# The crown can see across an altar, but a wall behind it still breaks sight.
 		var eye_height := maxf(pos.y, global_position.y) + 1.72
 		cast.from.y = eye_height
 		cast.to.y = eye_height
-		_low_cover = space.intersect_ray(cast).is_empty()
+		_low_cover = _first_sight_blocker(cast).is_empty()
 	_seen = hit.is_empty() or _low_cover
 	if _seen:
 		last_seen = pos
+
+func _first_sight_blocker(cast: PhysicsRayQueryParameters3D) -> Dictionary:
+	var space := get_world_3d().direct_space_state
+	var excluded := cast.exclude
+	while true:
+		var hit := space.intersect_ray(cast)
+		if hit.is_empty() or not hit.collider is ResourceNode or not hit.collider.can_break_with_ram():
+			return hit
+		excluded.append(hit.rid)
+		cast.exclude = excluded
+	return {}
 
 func _in_court(world_pos: Vector3, extra := 0.0) -> bool:
 	if precinct != null:
@@ -261,6 +372,19 @@ func _route(dest: Vector3) -> PackedVector3Array:
 	var map := get_world_3d().navigation_map
 	if NavigationServer3D.map_get_iteration_id(map) <= 0 or NavigationServer3D.map_get_regions(map).is_empty():
 		return PackedVector3Array([global_position, dest]) if _sweep_clear(global_position, dest) else PackedVector3Array()
+	# The shared navmesh has holes at resource sites. Prefer the straight approach
+	# through one only if the terrain underneath supports the whole crossing.
+	if not _sweep_clear(global_position, dest, false, true) and _sweep_clear(global_position, dest, true, true):
+		var steps := maxi(1, ceili(global_position.distance_to(dest) / 0.65))
+		var supported := true
+		for i in range(1, steps + 1):
+			var at := global_position.lerp(dest, float(i) / steps)
+			var floor_point := _landing_floor(at)
+			if not floor_point.is_finite() or absf(at.y - floor_point.y) > floor_snap_length:
+				supported = false
+				break
+		if supported:
+			return PackedVector3Array([global_position, dest])
 	var projected := NavigationServer3D.map_get_closest_point(map, dest)
 	if projected.distance_to(dest) > 1.6:
 		return PackedVector3Array()
@@ -353,32 +477,220 @@ func _walk(dt: float) -> bool:
 	var speed := WALK_SPEED * (1.0 - decay) * effects.get_movement_multiplier()
 	velocity.x = dir.x * speed
 	velocity.z = dir.z * speed
+	if dir != Vector3.ZERO:
+		_face_direction(dir, dt, 8.0)
 	_case.position.y = absf(sin(Time.get_ticks_msec() * 0.009)) * 0.045 if dir != Vector3.ZERO else 0.0
 	_ground_move(dt)
+	# Walking cannot destroy a resource. Wind up a real ram when one is in the
+	# chosen path instead of repeatedly walking into it or detouring around it.
+	if not dir.is_zero_approx() and is_on_wall():
+		for i in get_slide_collision_count():
+			var hit := get_slide_collision(i)
+			var body := hit.get_collider()
+			if not body is ResourceNode or not body.can_break_with_ram() or hit.get_normal().dot(dir) >= -0.15:
+				continue
+			var end := global_position + dir * minf(rush_distance(RUSH_TIME), _flat(_path[_waypoint] - global_position).length())
+			if _sweep_clear(global_position, end, true, true):
+				velocity.x = 0.0
+				velocity.z = 0.0
+				_rush_lane_end = end
+				rush_dir = dir
+				_enter(Mode.WINDUP, WINDUP_SECONDS)
+				break
 	return dir == Vector3.ZERO
 
+func _effective_sight() -> float:
+	return SIGHT * effects.get_sight_range_multiplier()
+
+func _pick_blind_panic_dir(hint_dir: Vector3 = Vector3.ZERO) -> Vector3:
+	var base_dir := _flat(hint_dir)
+	for _attempt in 6:
+		var cand: Vector3
+		if base_dir.length_squared() > 0.0001:
+			var angle := _rng.randf_range(-0.95, 0.95) if _rng.randf() < 0.55 else _rng.randf_range(-PI, PI)
+			cand = base_dir.normalized().rotated(Vector3.UP, angle)
+		else:
+			var angle := _rng.randf_range(0.0, TAU)
+			cand = Vector3(sin(angle), 0.0, cos(angle))
+		if _in_court(global_position + cand * 1.8, 0.5):
+			return cand
+	var to_home := _flat(get_parent_node_3d().to_global(_home_local) - global_position) if get_parent_node_3d() != null else Vector3.FORWARD
+	return to_home.normalized() if to_home.length_squared() > 0.0001 else Vector3.FORWARD
+
 func _ground_move(dt: float) -> void:
+	var base_vx := velocity.x
+	var base_vz := velocity.z
+	var kb_active := _knockback_velocity.length_squared() > 0.0001
+	if kb_active:
+		velocity.x = base_vx + _knockback_velocity.x
+		velocity.z = base_vz + _knockback_velocity.z
+		_knockback_velocity = _knockback_velocity.move_toward(Vector3.ZERO, 14.0 * dt)
 	velocity.y = -0.45 if is_on_floor() else velocity.y - GameConfig.GRAVITY * dt
 	move_and_slide()
+	if kb_active:
+		if is_on_wall():
+			_knockback_velocity = Vector3.ZERO
+		velocity.x = base_vx
+		velocity.z = base_vz
+
+func _update_target_velocity(dt: float) -> void:
+	if not is_instance_valid(_player):
+		_vel_track_node = null
+		_vel_track_pos = Vector3.INF
+		_target_vel = Vector3.ZERO
+		return
+	if _player is CharacterBody3D:
+		var vel := _flat((_player as CharacterBody3D).velocity)
+		_target_vel = _target_vel.lerp(vel, minf(1.0, dt * 14.0))
+		_vel_track_node = _player
+		_vel_track_pos = _player.global_position
+		return
+	var pos := _player.global_position
+	if _vel_track_node == _player and _vel_track_pos.is_finite() and dt > 0.0001:
+		var inst_vel := _flat(pos - _vel_track_pos) / dt
+		if inst_vel.length() <= 14.0:
+			_target_vel = _target_vel.lerp(inst_vel, minf(1.0, dt * 10.0))
+	else:
+		_target_vel = Vector3.ZERO
+	_vel_track_node = _player
+	_vel_track_pos = pos
+
+func _get_target_velocity() -> Vector3:
+	if is_instance_valid(_player) and _player is CharacterBody3D:
+		var raw := _flat((_player as CharacterBody3D).velocity)
+		if raw.length_squared() > _target_vel.length_squared():
+			return raw
+	return _target_vel
+
+## Solves for the earliest intercept time t_rush in [0, RUSH_TIME / rush_rate]
+## where the patroller's decaying-speed rush_distance(t_rush * rush_rate) matches
+## the horizontal distance to target_pos + target_vel * (windup_delay + t_rush)
+## within fit_eps meters.
+static func solve_rush_intercept(
+	origin: Vector3,
+	target_pos: Vector3,
+	target_vel: Vector3,
+	windup_delay: float = WINDUP_SECONDS,
+	rush_rate: float = 1.0,
+	fit_eps: float = INTERCEPT_FIT_EPS
+) -> Dictionary:
+	var p0 := Vector3(target_pos.x - origin.x, 0.0, target_pos.z - origin.z)
+	var v := Vector3(target_vel.x, 0.0, target_vel.z)
+	var v_len := v.length()
+	if v_len > INTERCEPT_MAX_TARGET_SPEED:
+		v = v * (INTERCEPT_MAX_TARGET_SPEED / v_len)
+	var rate := maxf(0.1, rush_rate)
+	var delay := maxf(0.0, windup_delay)
+	var t_max := RUSH_TIME / rate
+	var eps := maxf(0.001, fit_eps)
+
+	var fallback_dir := p0.normalized() if p0.length_squared() > 0.0001 else Vector3.FORWARD
+	var offset0 := p0 + v * delay
+	var dist0 := offset0.length()
+	if dist0 <= eps:
+		return {
+			"valid": true,
+			"dir": fallback_dir,
+			"point": Vector3(origin.x + offset0.x, target_pos.y, origin.z + offset0.z),
+			"rush_time": 0.0,
+			"error": dist0,
+		}
+
+	var t_lo := 0.0
+	var f_lo := -dist0
+	var found_bracket := false
+	var t_hi := 0.0
+	var f_hi := f_lo
+	var best_err := absf(f_lo)
+
+	for i in range(1, INTERCEPT_SAMPLES + 1):
+		var t := t_max * (float(i) / float(INTERCEPT_SAMPLES))
+		var pred := p0 + v * (delay + t)
+		var f := rush_distance(minf(RUSH_TIME, t * rate)) - pred.length()
+		best_err = minf(best_err, absf(f))
+		if absf(f) <= eps:
+			var hit_dir := pred.normalized() if pred.length_squared() > 0.0001 else fallback_dir
+			return {
+				"valid": true,
+				"dir": hit_dir,
+				"point": Vector3(origin.x + pred.x, target_pos.y, origin.z + pred.z),
+				"rush_time": t,
+				"error": absf(f),
+			}
+		if f_lo <= 0.0 and f >= 0.0:
+			t_hi = t
+			f_hi = f
+			found_bracket = true
+			break
+		t_lo = t
+		f_lo = f
+
+	if not found_bracket:
+		return {
+			"valid": false,
+			"dir": fallback_dir,
+			"point": target_pos,
+			"rush_time": t_max,
+			"error": best_err,
+		}
+
+	var t_mid := 0.5 * (t_lo + t_hi)
+	var f_mid := f_hi
+	for _iter in range(INTERCEPT_BISECT_ITERS):
+		t_mid = 0.5 * (t_lo + t_hi)
+		var pred_mid := p0 + v * (delay + t_mid)
+		f_mid = rush_distance(minf(RUSH_TIME, t_mid * rate)) - pred_mid.length()
+		if absf(f_mid) <= eps:
+			break
+		if f_mid < 0.0:
+			t_lo = t_mid
+		else:
+			t_hi = t_mid
+
+	var final_offset := p0 + v * (delay + t_mid)
+	var final_err := absf(f_mid)
+	var final_dir := final_offset.normalized() if final_offset.length_squared() > 0.0001 else fallback_dir
+	return {
+		"valid": final_err <= eps,
+		"dir": final_dir,
+		"point": Vector3(origin.x + final_offset.x, target_pos.y, origin.z + final_offset.z),
+		"rush_time": t_mid,
+		"error": final_err,
+	}
 
 func _plan_lane() -> void:
-	var frame := get_parent_node_3d().global_basis.orthonormalized()
-	var here := get_parent_node_3d().to_local(global_position)
-	var target := get_parent_node_3d().to_local(last_seen)
-	var diff := target - here
+	var diff := last_seen - global_position
+	var flat_diff := _flat(diff)
+	var dist := flat_diff.length()
 	if _slam_delay <= 0.0 and (_low_cover or _align_time >= 3.5 or diff.y > 0.85):
 		if _prepare_slam(false):
 			return
-	if absf(diff.y) < 1.0 and minf(absf(diff.x), absf(diff.z)) < 0.51 and _flat(diff).length() < 8.6:
-		var axis := Vector3.RIGHT * signf(diff.x) if absf(diff.x) > absf(diff.z) else Vector3.BACK * signf(diff.z)
-		var heading := _flat(frame * axis).normalized()
-		var travel := maxf(absf(diff.x), absf(diff.z))
-		var end := global_position + heading * travel
-		end.y = last_seen.y
-		if axis.length_squared() > 0 and _sweep_clear(global_position, end, true):
+	if absf(diff.y) < 1.0 and dist > 0.05 and dist < 8.6:
+		var windup_delay := WINDUP_SECONDS / maxf(0.1, 1.0 - decay)
+		var rush_rate := maxf(0.1, (1.0 - decay) * effects.get_movement_multiplier())
+		var intercept := solve_rush_intercept(global_position, last_seen, _get_target_velocity(), windup_delay, rush_rate)
+		var chosen_heading := Vector3.ZERO
+		if bool(intercept.get("valid", false)):
+			var pred_point: Vector3 = intercept["point"]
+			var pred_dir: Vector3 = intercept["dir"]
+			var pred_dist := _flat(pred_point - global_position).length()
+			if pred_dist > 0.05 and _in_court(pred_point, 1.4):
+				var pred_end := global_position + pred_dir * pred_dist
+				pred_end.y = last_seen.y
+				if _sweep_clear(global_position, pred_end, true, true):
+					chosen_heading = pred_dir
+					_rush_lane_end = pred_end
+		if chosen_heading == Vector3.ZERO:
+			var heading := flat_diff / dist
+			var end := global_position + heading * dist
+			end.y = last_seen.y
+			if _sweep_clear(global_position, end, true, true):
+				chosen_heading = heading
+				_rush_lane_end = end
+		if chosen_heading != Vector3.ZERO:
 			if _charged_once and _slam_delay <= 0.0 and _rng.randf() < 0.17 and _prepare_slam(false):
 				return
-			rush_dir = heading
+			rush_dir = chosen_heading
 			_enter(Mode.WINDUP, WINDUP_SECONDS)
 			return
 	if _waypoint < _path.size() and _last_plan_target.distance_to(last_seen) < 0.55:
@@ -386,22 +698,35 @@ func _plan_lane() -> void:
 	_last_plan_target = last_seen
 	var shortest := INF
 	var best := PackedVector3Array()
-	# Check both nearest perpendicular feet, then alternate offsets if either foot lies in masonry.
-	for axis in [Vector3.RIGHT, Vector3.BACK]:
-		var shift := (here - target).dot(axis)
-		for spacing in [clampf(shift, -7.0, 7.0), -2.6, 2.6, -5.2, 5.2]:
-			if absf(spacing) < 1.4:
+	# Sample clear firing lanes around the target in all directions when direct charge is blocked or out of range.
+	var away := -flat_diff / dist if dist > 0.05 else Vector3.FORWARD
+	var probe_dist := clampf(dist, 2.6, 6.8)
+	# A short step beside the current lane can clear a corner even without a
+	# baked navigation path to one of the positions surrounding the target.
+	var side := away.cross(Vector3.UP)
+	for width: float in [1.4, 2.8]:
+		if dist >= 8.6 or absf(diff.y) >= 1.0:
+			break
+		for sign_x: float in [-1.0, 1.0]:
+			var dest := _landing_floor(global_position + side * width * sign_x)
+			if not dest.is_finite() or absf(dest.y - global_position.y) > 0.35 or (_blocked_for > 0.0 and dest.distance_to(_blocked_goal) < 1.25):
 				continue
-			var dest := get_parent_node_3d().to_global(target + axis * spacing)
-			if not _in_court(dest) or (_blocked_for > 0.0 and dest.distance_to(_blocked_goal) < 1.25) or not _sweep_clear(dest, last_seen, true):
+			if not _sweep_clear(global_position, dest, true, true) or not _sweep_clear(dest, last_seen, true, true):
 				continue
-			var route := _route(dest)
-			if route.size() < 2:
-				continue
-			var length := _route_length(route)
-			if length < shortest:
-				best = route
-				shortest = length
+			_set_path(PackedVector3Array([global_position, dest]))
+			return
+	for angle: float in [0.0, PI / 4.0, -PI / 4.0, PI / 2.0, -PI / 2.0, 3.0 * PI / 4.0, -3.0 * PI / 4.0, PI]:
+		var dir := away.rotated(Vector3.UP, angle)
+		var dest := last_seen + dir * (probe_dist if angle == 0.0 else 3.2)
+		if not _in_court(dest) or (_blocked_for > 0.0 and dest.distance_to(_blocked_goal) < 1.25) or not _sweep_clear(dest, last_seen, true, true):
+			continue
+		var route := _route(dest)
+		if route.size() < 2:
+			continue
+		var length := _route_length(route)
+		if length < shortest:
+			best = route
+			shortest = length
 	# Keep closing the distance if every attack lane is blocked.
 	if best.is_empty() and (_blocked_for <= 0.0 or last_seen.distance_to(_blocked_goal) >= 1.25):
 		best = _route(last_seen)
@@ -546,6 +871,9 @@ func _land_slam() -> void:
 	_enter(Mode.STUN, 0.95)
 	_shake(1.50)
 	get_tree().call_group("world_particles", "dust", global_position, 1.60)
+	var net := _enemy_network()
+	if net != null and net.has_method("broadcast_combat_event"):
+		net.broadcast_combat_event("patroller_slam_land", global_position)
 	if not is_instance_valid(_player):
 		return
 	var delta := _player.global_position - global_position
@@ -653,22 +981,41 @@ func blocks_wet_drip(point: Vector3, clearance: float) -> bool:
 	return absf(hit.x) <= 0.59 + gap.x and absf(hit.z) <= 0.57 + gap.z and hit.y >= -gap.y and hit.y <= 1.46 + gap.y
 
 func _physics_process(delta: float) -> void:
+	_update_hit_flash(delta)
+	_update_frost_visual(delta)
 	var network := _enemy_network()
 	if network != null and network.is_replica():
 		if _replica_position.is_finite():
 			global_position = global_position.lerp(_replica_position, 1.0 - exp(-15.0 * delta))
 			rotation.y = lerp_angle(rotation.y, _replica_rotation, 1.0 - exp(-15.0 * delta))
+		if mode != Mode.STONE:
+			_update_wetness(delta)
+			if mode == Mode.RUSH:
+				_rush_dust -= delta
+				if _rush_dust <= 0.0:
+					_rush_dust = 0.085
+					get_tree().call_group("world_particles", "dust", global_position, 0.75)
 		return
 	_replica_position = Vector3.INF
 	if _seam == null or mode == Mode.STONE:
 		return
 	_update_wetness(delta)
+	if hp > 0.0 and is_inside_tree():
+		var grav_strength := effects.get_strength("gravity")
+		if grav_strength > 0.01:
+			ALCHEMICAL_FORCES.pull_nearby(get_tree(), global_position + Vector3.UP * 0.5, 4.8, 0.9 * grav_strength, delta, self, true)
 	if mode not in [Mode.RUSH, Mode.SLAM_FLIGHT] and is_instance_valid(_ignored_player):
 		if not _player_in_sweep(global_position, global_position):
 			_restore_player_collision()
+	if effects.is_paralyzed():
+		velocity.x = 0.0
+		velocity.z = 0.0
+		_ground_move(delta)
+		return
 	_blocked_for = maxf(0.0, _blocked_for - delta)
 	_slam_delay = maxf(0.0, _slam_delay - delta)
 	_think -= delta
+	_update_target_velocity(delta)
 	var consider := _think <= 0
 	if consider:
 		_think = 0.24
@@ -691,7 +1038,9 @@ func _physics_process(delta: float) -> void:
 		Mode.DORMANT:
 			if _seen:
 				_enter(Mode.WAKING, 0.48)
-			elif not is_on_floor():
+			elif not is_on_floor() or _knockback_velocity.length_squared() > 0.0001:
+				velocity.x = 0.0
+				velocity.z = 0.0
 				_ground_move(delta)
 		Mode.WAKING, Mode.STUN:
 			_ground_move(delta)
@@ -718,14 +1067,37 @@ func _physics_process(delta: float) -> void:
 				_walk(delta)
 		Mode.WINDUP:
 			_ground_move(delta)
+			if _seen and _timer > WINDUP_SECONDS * 0.62:
+				var rem_delay := _timer / maxf(0.1, 1.0 - decay)
+				var rush_rate := maxf(0.1, (1.0 - decay) * effects.get_movement_multiplier())
+				var refine := solve_rush_intercept(global_position, last_seen, _get_target_velocity(), rem_delay, rush_rate)
+				if bool(refine.get("valid", false)):
+					var pred_point: Vector3 = refine["point"]
+					var pred_dir: Vector3 = refine["dir"]
+					var pred_dist := _flat(pred_point - global_position).length()
+					if pred_dist > 0.05 and _in_court(pred_point, 1.4):
+						var pred_end := global_position + pred_dir * pred_dist
+						pred_end.y = last_seen.y
+						if _sweep_clear(global_position, pred_end, true, true):
+							rush_dir = pred_dir
+							_rush_lane_end = pred_end
+			_face_direction(rush_dir, delta, 12.0)
 			_timer -= delta * (1.0 - decay)
 			_cap.position.y = absf(sin(_timer * 40)) * 0.08
 			if _timer <= 0:
+				var lane_length := maxf(0.0, (_rush_lane_end - global_position).dot(rush_dir))
+				var end := global_position + rush_dir * lane_length
+				end.y = _rush_lane_end.y
+				if not _sweep_clear(global_position, end, true, true):
+					_enter(Mode.ALIGN)
+					_think = 0.0
+					return
 				_enter(Mode.RUSH)
 		Mode.RUSH:
 			_rush(delta)
 		Mode.SLAM_WINDUP:
 			_ground_move(delta)
+			_face_direction(_slam_target - global_position, delta, 10.0)
 			_timer -= delta * (1.0 - decay)
 			var charged := 1.0 - clampf(_timer / SLAM_WINDUP_TIME, 0.0, 1.0)
 			_cap.position.y = -0.14 * charged
@@ -736,10 +1108,32 @@ func _physics_process(delta: float) -> void:
 			_fly_slam(delta)
 		Mode.SEARCH:
 			if _seen:
+				_blind_panic_timer = 0.0
 				_enter(Mode.ALIGN)
 				_think = 0
 				return
+			if _blind_panic_timer > 0.0:
+				_blind_panic_timer = maxf(0.0, _blind_panic_timer - delta)
+				_blind_panic_retarget -= delta
+				if _blind_panic_retarget <= 0.0 or _blind_panic_dir.length_squared() <= 0.0001 or is_on_wall() or not _in_court(global_position + _blind_panic_dir * 1.4, 0.5):
+					_blind_panic_retarget = _rng.randf_range(0.95, 1.25)
+					_blind_panic_dir = _pick_blind_panic_dir(_blind_panic_hint if _rng.randf() < 0.5 else Vector3.ZERO)
+				var pdir := _blind_panic_dir
+				if PersistentBase.is_in_safe_zone(get_tree(), global_position + pdir * 2.0, 0.5):
+					var away_base := PersistentBase.get_safe_zone_repel_dir(get_tree(), global_position)
+					if away_base.length_squared() > 0.0001:
+						pdir = away_base
+						_blind_panic_dir = pdir
+				var panic_speed := WALK_SPEED * 1.15 * (1.0 - decay) * effects.get_movement_multiplier()
+				velocity.x = pdir.x * panic_speed
+				velocity.z = pdir.z * panic_speed
+				_face_direction(pdir, delta, 8.0)
+				_case.position.y = absf(sin(Time.get_ticks_msec() * 0.011)) * 0.045
+				_ground_move(delta)
+				return
 			var arrived := _walk(delta)
+			if mode != Mode.SEARCH:
+				return
 			if _visited_last:
 				_search_left -= delta
 			else:
@@ -805,6 +1199,7 @@ func _rush(dt: float) -> void:
 	var next := minf(RUSH_TIME, _rush_time + dt * (1.0 - decay) * agility)
 	var speed := (rush_distance(next) - rush_distance(_rush_time)) / dt
 	_rush_time = next
+	_face_direction(rush_dir, dt, 16.0)
 	velocity.x = rush_dir.x * speed
 	velocity.z = rush_dir.z * speed
 	var before := global_position
@@ -822,13 +1217,16 @@ func _rush(dt: float) -> void:
 		_shake(lerpf(0.20, 0.85, strength))
 	for i in get_slide_collision_count():
 		var hit := get_slide_collision(i)
-		if absf(hit.get_normal().y) > 0.63 or hit.get_normal().dot(rush_dir)>-0.15:
+		if absf(hit.get_normal().y) > 0.63:
 			continue
 		var body := hit.get_collider()
+		# Even a glancing contact with the side of the shell clears a fragile prop.
+		if hit.get_normal().dot(rush_dir) > -0.15 and not (body is ResourceNode and body.can_break_with_ram()):
+			continue
 		if body is ResourceNode:
 			if body.remaining_yield <= 0:
 				continue
-			var broken: Variant = InteractionResolver.resolve(body, {"impact": 160.0}, {"ram": true, "hit_from": before})
+			var broken: Variant = InteractionResolver.resolve(body, {"impact": ResourceNode.RAM_IMPACT}, {"ram": true, "hit_from": before})
 			if broken is Dictionary:
 				get_tree().call_group("shared_harvest", "record_enemy_ram", body, before)
 			if broken is Dictionary and broken.get("depleted", false):
@@ -844,7 +1242,18 @@ func _rush(dt: float) -> void:
 		_enter(Mode.STUN, 0.8)
 
 func _shake(strength: float) -> void:
-	get_tree().call_group("impact_camera", "shake_impact_at", global_position, strength)
+	if is_inside_tree():
+		get_tree().call_group("impact_camera", "shake_impact_at", global_position, strength)
+
+func apply_knockback(impulse: Vector3) -> void:
+	var network := _enemy_network()
+	if mode == Mode.STONE or hp <= 0.0 or (network != null and network.is_replica()):
+		return
+	var scaled := impulse * 0.45
+	var horiz := Vector2(_knockback_velocity.x + scaled.x, _knockback_velocity.z + scaled.z)
+	if horiz.length() > 7.0:
+		horiz = horiz.normalized() * 7.0
+	_knockback_velocity = Vector3(horiz.x, 0.0, horiz.y)
 
 func launch_from_trap(launch: Vector3) -> void:
 	var network := _enemy_network()
@@ -855,7 +1264,8 @@ func launch_from_trap(launch: Vector3) -> void:
 	velocity = launch
 
 func _hit_by_loose_item(body: Node3D) -> void:
-	if not body is PhysicalItem or mode == Mode.STONE or hp <= 0 or body.is_claimed:
+	var network := _enemy_network()
+	if not body is PhysicalItem or mode == Mode.STONE or hp <= 0 or body.is_claimed or (network != null and network.is_replica()):
 		return
 	var towards := (global_position + Vector3.UP * 0.66 - body.global_position).normalized()
 	var closing: float = body.linear_velocity.dot(towards)
@@ -868,7 +1278,7 @@ func _hit_by_loose_item(body: Node3D) -> void:
 func get_interaction_responses(_context: Dictionary) -> Dictionary:
 	if mode == Mode.STONE or hp <= 0.0:
 		return {}
-	return effects.get_responses().merged(DAMAGE_RESPONSES)
+	return effects.get_responses().merged(InteractionResolver.RESTORATION_RESPONSES).merged(DAMAGE_RESPONSES)
 
 func apply_interaction(accepted: Dictionary, context: Dictionary) -> Dictionary:
 	if mode == Mode.STONE or hp <= 0.0:
@@ -880,18 +1290,26 @@ func apply_interaction(accepted: Dictionary, context: Dictionary) -> Dictionary:
 		network.forward_hit(self, accepted, context)
 		for channel in DAMAGE_RESPONSES:
 			if float(accepted.get(channel, 0.0)) > 0.0:
+				if bool(context.get("direct", true)):
+					_trigger_hit_flash()
+					_shake(0.28)
 				return {"damaged": true, "tool_wear": 2.0}
 		return {}
 	var result := effects.apply_properties(accepted)
+	var dmg_mult := effects.get_damage_taken_multiplier()
 	var loss := 0.0
+	var pending_recovery := {}
 	for channel in InteractionResolver.SIGNED_RESTORATION:
 		if not accepted.has(channel):
 			continue
 		var amount := InteractionResolver.restoration_amount(channel, accepted[channel], MAX_HP)
-		var before := hp
-		hp = maxf(hp + minf(0.0, amount), 0.0)
-		result[channel] = hp - before
-		loss += maxf(0.0, before - hp)
+		if amount < 0.0:
+			var before := hp
+			hp = maxf(hp + amount * dmg_mult, 0.0)
+			result[channel] = hp - before
+			loss += maxf(0.0, before - hp)
+		elif amount > 0.0:
+			pending_recovery[channel] = amount
 	for channel in DAMAGE_RESPONSES:
 		if not accepted.has(channel):
 			continue
@@ -899,20 +1317,56 @@ func apply_interaction(accepted: Dictionary, context: Dictionary) -> Dictionary:
 		if channel == InteractionResolver.DAMAGE_STRENGTH:
 			amount = InteractionResolver.damage_points(amount)
 		var before := hp
-		hp = maxf(0.0, hp - maxf(amount, 0.0))
+		hp = maxf(0.0, hp - maxf(amount, 0.0) * dmg_mult)
 		result[channel] = before - hp
 		loss += result[channel]
+	if hp > 0.0 and not pending_recovery.is_empty():
+		for channel in pending_recovery:
+			var queued := effects.queue_recovery(float(pending_recovery[channel]) / MAX_HP)
+			result[channel] = queued * MAX_HP
 	if loss <= 0.0:
 		return result
+	var direct_hit := bool(context.get("direct", true))
+	_update_hp_bar_visual()
 	if hp <= 0:
+		if direct_hit:
+			_shake(0.42)
 		if network != null:
 			network.mark_dead(self)
 		_selectable(false)
 		set_physics_process(false)
-		get_tree().call_group("world_loot_spawners", "spawn_burst_loot", ["mat_metal", "mat_parts", "mat_crystal"][_rng.randi_range(0, 2)], _rng.randi_range(1, 2), global_position)
+		if is_inside_tree():
+			get_tree().call_group("world_particles", "harvest_chips", global_position + Vector3.UP * 0.3, Color("#a5a18e"), 5)
+			get_tree().call_group("world_particles", "harvest_chips", global_position + Vector3.UP * 0.45, Color("#4fd6c8"), 4)
+			get_tree().call_group("world_particles", "dust", global_position + Vector3.UP * 0.1, 1.55)
+			RecipeUnlockManager.claim_first_win("ancient_patroller")
+			get_tree().call_group("world_loot_spawners", "spawn_burst_loot", "mat_ancient_core", 1, global_position)
+			get_tree().call_group("world_loot_spawners", "spawn_burst_loot", ["mat_metal", "mat_parts", "mat_crystal"][_rng.randi_range(0, 2)], 1, global_position)
+			var mod: ItemInstance = TreasureChest.roll_enemy_wand_module(1, _rng)
+			if mod != null:
+				get_tree().call_group("world_loot_spawners", "spawn_burst_loot", mod.item_id, 1, global_position)
 		queue_free()
-	elif mode == Mode.DORMANT:
-		_enter(Mode.WAKING, 0.48)
+	else:
+		if direct_hit:
+			_trigger_hit_flash()
+			_shake(clampf(0.24 + loss * 0.004, 0.24, 0.36))
+		if String(context.get("source", "")) != "燃烧":
+			var hit_from: Variant = context.get("hit_from", Vector3.INF)
+			var ref_pos: Vector3 = hit_from if hit_from is Vector3 and (hit_from as Vector3).is_finite() else Vector3.INF
+			var eff_sight := _effective_sight()
+			var attacker_pos := ref_pos if ref_pos.is_finite() else (_player.global_position if is_instance_valid(_player) else Vector3.INF)
+			var attacker_dist := global_position.distance_to(attacker_pos) if attacker_pos.is_finite() else INF
+			if not _seen or attacker_dist > eff_sight:
+				_blind_panic_timer = 5.0
+				_blind_panic_retarget = _rng.randf_range(0.95, 1.25)
+				_blind_panic_hint = _flat(attacker_pos - global_position).normalized() if attacker_pos.is_finite() else Vector3.ZERO
+				_blind_panic_dir = _pick_blind_panic_dir(_blind_panic_hint)
+				if mode == Mode.DORMANT:
+					_enter(Mode.WAKING, 0.48)
+				elif mode not in [Mode.WAKING, Mode.SEARCH, Mode.RUSH, Mode.SLAM_FLIGHT, Mode.AIRBORNE]:
+					_start_search()
+		if mode == Mode.DORMANT:
+			_enter(Mode.WAKING, 0.48)
 	result["damaged"] = true
 	result["tool_wear"] = 2.0
 	return result
@@ -927,12 +1381,17 @@ func tick_status_effects(dt: float) -> void:
 		_flame_interval = 0.075
 	var network := _enemy_network()
 	if network == null or not network.is_replica():
+		if hp > 0.0 and mode != Mode.STONE:
+			var healed := effects.advance_recovery(dt) * MAX_HP
+			if healed > 0.0 and hp < MAX_HP:
+				hp = minf(MAX_HP, hp + healed)
+				_update_hp_bar_visual()
 		InteractionResolver.apply_damage_points(self, effects.tick(dt), {"source": "燃烧", "direct": false})
 
 func get_hover_info(detailed: bool) -> Dictionary:
 	var body := "古代机关"
 	if detailed:
-		body = "机壳 %.0f / %.0f" % [hp, MAX_HP]
+		body = "遗迹中仍在运转的古老构装体，躯壳沉重，会沿固定轨迹巡弋并驱逐入侵者。\n机壳 %.0f / %.0f" % [hp, MAX_HP]
 		var status := effects.describe()
 		if not status.is_empty():
 			body += "\n" + status
@@ -965,6 +1424,8 @@ func _strike_current_player(damage: float, impulse: Vector3, source: String) -> 
 		if network != null:
 			network.strike_player(_player, damage, impulse, source)
 		return
+	if _player.has_method("get_mass_scaled_impact_velocity"):
+		impulse = _player.get_mass_scaled_impact_velocity(impulse)
 	InteractionResolver.apply_damage_points(_player, damage, {"source": source, "direct": true})
 	if _player.has_method("launch_from_trap"):
 		_player.launch_from_trap(impulse)
@@ -973,6 +1434,14 @@ func enemy_network_id() -> String:
 	if _network_spawn.is_empty() and is_inside_tree():
 		_network_spawn = str(Vector3i((global_position * 100.0).round()))
 	return _network_spawn
+
+func play_death_fx() -> void:
+	if not is_inside_tree():
+		return
+	get_tree().call_group("world_particles", "harvest_chips", global_position + Vector3.UP * 0.3, Color("#a5a18e"), 5)
+	get_tree().call_group("world_particles", "harvest_chips", global_position + Vector3.UP * 0.45, Color("#4fd6c8"), 4)
+	get_tree().call_group("world_particles", "dust", global_position + Vector3.UP * 0.1, 1.55)
+	_shake(0.38)
 
 func enemy_network_state() -> Array:
 	return [global_position, rotation.y, mode, hp, decay, _case.scale, _case.position.y, _cap.position.y, effects.snapshot_strengths()]
@@ -989,7 +1458,11 @@ func apply_enemy_network_state(state: Array) -> void:
 		_enter(state[2])
 		if mode == Mode.STONE:
 			collision_layer = 2
+	var prev_hp := hp
 	hp = state[3]
+	if hp < prev_hp - 0.5:
+		_trigger_hit_flash()
+	_update_hp_bar_visual()
 	if decay != state[4]:
 		decay = state[4]
 		for material in _shell_materials:

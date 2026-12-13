@@ -26,7 +26,7 @@ uniform float alpha_override : hint_range(0.0, 1.0) = 1.0;
 uniform vec4 lit_base_color : source_color = vec4(0.97, 0.98, 0.94, 1.0);
 uniform vec4 lit_highlight_color : source_color = vec4(1.0, 0.99, 0.90, 1.0);
 uniform float terminator : hint_range(-0.5, 0.5) = 0.08;
-uniform float softness : hint_range(0.002, 0.3) = 0.012;
+uniform float softness : hint_range(0.002, 0.3) = 0.008;
 uniform float shadow_saturation : hint_range(0.8, 1.8) = 1.22;
 uniform float shadow_hue_shift : hint_range(0.0, 1.0) = 0.42;
 
@@ -177,13 +177,12 @@ void fragment() {
 
 void light() {
 	float ndl = dot(NORMAL, LIGHT);
-	float facet = LIGHT_IS_DIRECTIONAL ? mix(0.64, 1.0, smoothstep(0.18, 0.86, ndl)) : 1.0;
 	sl_light(
 		ALBEDO, ndl, LIGHT_COLOR, ATTENUATION, LIGHT_IS_DIRECTIONAL,
 		terminator, softness,
 		world_shadow_dark.rgb, world_shadow_light.rgb,
-		lit_base_color.rgb * facet, lit_highlight_color.rgb * facet,
-		1.7, 1.5, shadow_saturation, shadow_hue_shift, 0.32, 0.0,
+		lit_base_color.rgb, lit_highlight_color.rgb,
+		1.2, 1.2, shadow_saturation, shadow_hue_shift, 0.18, 0.0,
 		DIFFUSE_LIGHT
 	);
 }

@@ -2,13 +2,15 @@ extends Node
 
 const CHEST = preload("res://scripts/world/treasure_chest.gd")
 const GROUP := "shared_harvest"
-const TARGET_GROUPS := [&"resource_nodes", &"harvestable_props", &"fallen_tree_logs", &"treasure_chests", &"ruin_mechanisms"]
+const TARGET_GROUPS := [&"resource_nodes", &"harvestable_props", &"fallen_tree_logs", &"treasure_chests", &"ruin_mechanisms", &"dry_thorn_cages"]
 
 var _history: Array[Dictionary] = []
 var _received := 0
 var _incoming := {}
 var _pending: Array[Dictionary] = []
 var _connected := false
+var _current_world_key := ""
+var _requested_world_key := ""
 
 func _ready() -> void:
 	add_to_group(GROUP)
@@ -16,17 +18,33 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	var online := is_online()
 	if not online:
-		if _connected:
+		if _connected or not _requested_world_key.is_empty():
 			_history.clear()
 			_pending.clear()
 			_incoming.clear()
 			_received = 0
+			_current_world_key = ""
+			_requested_world_key = ""
 		_connected = false
 		return
+	var session := get_parent()
+	var game = session.game if session != null else null
+	var world := _world()
+	if world != null:
+		var wk := _world_key(world)
+		if wk != _current_world_key:
+			_current_world_key = wk
+			_received = 0
+			_incoming.clear()
+			_pending.clear()
+			_requested_world_key = ""
+			if multiplayer.is_server():
+				_history.clear()
+		if not multiplayer.is_server() and session != null and session.active() and game != null and not game.is_generating_world and not bool(game.get("in_prep_lab")) and not wk.is_empty() and _requested_world_key != wk:
+			_requested_world_key = wk
+			_request_history.rpc_id(1)
 	if not _connected:
 		_connected = true
-		if not multiplayer.is_server():
-			_request_history.rpc_id(1)
 	_drain_pending()
 
 func is_online() -> bool:
@@ -69,24 +87,50 @@ func _accept(action: Dictionary, claimant: int) -> void:
 	var tool: Variant = action.get("tool")
 	if not key is String or not kind is String or not tool is Dictionary:
 		return
-	if not tool.is_empty() and (not tool.get("id") is String or not tool.get("states") is Dictionary
-			or not tool.get("coating") is Dictionary or not tool.get("uid") is int
-			or not tool.get("durability") is float or not is_finite(tool.durability)):
-		return
+	if not tool.is_empty():
+		if (not tool.get("id") is String or not tool.get("states") is Dictionary
+				or not tool.get("coating") is Dictionary or not tool.get("uid") is int
+				or not (tool.get("durability") is float or tool.get("durability") is int)
+				or not is_finite(float(tool.durability))):
+			return
+		tool["durability"] = clampf(float(tool.durability), 0.0, 100.0)
+		var coating: Dictionary = tool.coating
+		for cid in coating:
+			var amt: Variant = coating[cid]
+			if not cid is String or ItemInstance.Mixture.substance(cid) == null or not (amt is float or amt is int) or not is_finite(float(amt)) or float(amt) <= 0.0 or float(amt) > 20.0:
+				return
+		var states: Dictionary = tool.states
+		for sid in states:
+			if not sid is String or not states[sid] is Dictionary:
+				return
+			var st: Dictionary = states[sid]
+			var rem: Variant = st.get("remaining", 0.0)
+			var str_v: Variant = st.get("strength", 1.0)
+			if not (rem is float or rem is int) or not is_finite(float(rem)) or not (str_v is float or str_v is int) or not is_finite(float(str_v)):
+				return
 	var target := _find_target(key, kind)
 	var hit_from: Variant = action.get("from")
 	if not is_instance_valid(target) or not hit_from is Vector3 or not hit_from.is_finite():
 		return
 	var reach := 12.0 if target is FallenTreeLog else 6.0
 	for avatar in get_tree().get_nodes_in_group("network_players"):
-		if int(avatar.peer_id) == claimant and avatar.global_position.distance_to(hit_from) > 3.0:
-			return
+		if int(avatar.peer_id) == claimant:
+			var dist: float = avatar.global_position.distance_to(hit_from)
+			if avatar.has_method("get_payload_position"):
+				var payload_pos: Vector3 = avatar.get_payload_position()
+				dist = minf(dist, payload_pos.distance_to(hit_from))
+			if dist > 3.5:
+				return
 	if target.global_position.distance_to(hit_from) > reach:
 		return
 	action.erase("ram")
 	action["claimant"] = claimant
 	if not _apply(target, action, claimant == multiplayer.get_unique_id()):
 		return
+	if target.has_meta("shared_plant_id") and (not is_instance_valid(target) or target.is_queued_for_deletion()):
+		var fixtures := get_tree().get_first_node_in_group("shared_fixtures")
+		if fixtures != null and fixtures.has_method("on_planted_tree_harvested"):
+			fixtures.call("on_planted_tree_harvested", String(target.get_meta("shared_plant_id")))
 	_publish(action)
 
 func record_enemy_ram(target: ResourceNode, hit_from: Vector3) -> void:
@@ -138,12 +182,16 @@ func _drain_pending() -> void:
 
 func _apply(target: Node3D, action: Dictionary, award: bool, live := true) -> bool:
 	if target is CHEST:
+		# History replay (late join) jumps straight to the dissolved chest.
+		if not live:
+			target.restore_opened_state()
+			return true
 		var shared := get_tree().get_first_node_in_group("shared_items")
 		if shared != null and shared.is_online():
 			return target.open_chest(live and multiplayer.is_server(), int(action.claimant))
 		return target.open_chest(award)
 	if target is ResourceNode and action.get("ram", false):
-		return InteractionResolver.resolve(target, {"impact": 160.0}, {"ram": true, "hit_from": action.from}) is Dictionary
+		return InteractionResolver.resolve(target, {"impact": ResourceNode.RAM_IMPACT}, {"ram": true, "hit_from": action.from}) is Dictionary
 	var tool_info: Dictionary = action.get("tool", {})
 	var tool: ItemInstance
 	if not tool_info.is_empty():
@@ -170,7 +218,7 @@ func _key(target: Node3D) -> String:
 	return "%d/%d/%d" % [roundi(at.x * 100.0), roundi(at.y * 100.0), roundi(at.z * 100.0)]
 
 func _find_target(key: String, kind: String) -> Node3D:
-	var group_index := ["resource", "prop", "log", "chest", "mechanism"].find(kind)
+	var group_index := ["resource", "prop", "log", "chest", "mechanism", "thorn_cage"].find(kind)
 	if group_index < 0:
 		return null
 	for candidate in get_tree().get_nodes_in_group(TARGET_GROUPS[group_index]):

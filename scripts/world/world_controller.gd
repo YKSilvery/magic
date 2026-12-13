@@ -2,6 +2,9 @@ class_name WorldController
 extends Node
 
 const WATER_LEVEL := BiomeWorldGenerator.WATER_LEVEL
+const BEETLE_RESPAWN_DELAY := 30.0
+const GiantBeetleScript := preload("res://scripts/world/giant_beetle.gd")
+const NightCreatureSpawnerScript := preload("res://scripts/world/night_creature_spawner.gd")
 
 signal world_loaded(world_def: WorldDefinition)
 
@@ -10,21 +13,69 @@ var sun_light: DirectionalLight3D
 var world_env: WorldEnvironment
 var persistent_base: Node3D
 var art_style: ArtStyleController
+const DayNightControllerScript = preload("res://scripts/core/day_night_controller.gd")
+var day_night: DayNightControllerScript
 
 var _current_def: WorldDefinition
 var _current_world_node: Node3D
 var _generator: BiomeWorldGenerator
+var _beetle_respawn_timers: Array[float] = []
+var _beetle_respawn_seq := 0
+var _beetle_respawn_rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
 	add_to_group("world_controller")
+	_beetle_respawn_rng.randomize()
 
-func setup(p_container: Node3D, p_sun: DirectionalLight3D, p_env: WorldEnvironment, p_base: Node3D = null, p_art_style: ArtStyleController = null) -> void:
+func _process(delta: float) -> void:
+	if _beetle_respawn_timers.is_empty():
+		return
+	var i := _beetle_respawn_timers.size() - 1
+	while i >= 0:
+		_beetle_respawn_timers[i] -= delta
+		if _beetle_respawn_timers[i] <= 0.0:
+			_beetle_respawn_timers.remove_at(i)
+			_respawn_giant_beetle()
+		i -= 1
+
+func notify_giant_beetle_killed() -> void:
+	if multiplayer != null and multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
+		return
+	if _current_def == null or _current_def.id != "world_a":
+		return
+	_beetle_respawn_timers.append(BEETLE_RESPAWN_DELAY)
+
+func _respawn_giant_beetle() -> void:
+	if multiplayer != null and multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
+		return
+	if _generator == null or _current_world_node == null or not is_instance_valid(_current_world_node):
+		return
+	var props_grp := _current_world_node.get_node_or_null("Props") as Node3D
+	if props_grp == null:
+		return
+	var avoid_pos := Vector3.INF
+	var players := get_tree().get_nodes_in_group("player")
+	if not players.is_empty() and players[0] is Node3D:
+		avoid_pos = (players[0] as Node3D).global_position
+	var pos := _generator.find_grassland_beetle_spawn(_beetle_respawn_rng, avoid_pos, 20.0)
+	if not pos.is_finite():
+		return
+	_beetle_respawn_seq += 1
+	var beetle := GiantBeetleScript.new()
+	beetle.name = "GiantBeetle_Respawn_%d" % _beetle_respawn_seq
+	beetle.position = pos
+	beetle.rotation.y = _beetle_respawn_rng.randf_range(0.0, TAU)
+	props_grp.add_child(beetle)
+	beetle.setup()
+
+func setup(p_container: Node3D, p_sun: DirectionalLight3D, p_env: WorldEnvironment, p_base: Node3D = null, p_art_style: ArtStyleController = null, p_day_night: DayNightControllerScript = null) -> void:
 	add_to_group("world_controller")
 	world_container = p_container
 	sun_light = p_sun
 	world_env = p_env
 	persistent_base = p_base
 	art_style = p_art_style
+	day_night = p_day_night
 
 func pick_random_seed() -> int:
 	var rng := RandomNumberGenerator.new()
@@ -73,6 +124,19 @@ func contains_point(point: Vector2) -> bool:
 
 func get_water_depth_at(world_pos: Vector3) -> float:
 	return _generator.water_depth(world_pos.x, world_pos.z) if _generator != null else 0.0
+
+func can_draw_pond_water(feet: Vector3) -> bool:
+	if feet.y > WATER_LEVEL + 1.2:
+		return false
+	if get_water_depth_at(feet) > 0.0:
+		return true
+	if feet.y < WATER_LEVEL - 1.2:
+		return false
+	for side in 8:
+		var offset := Vector3.RIGHT.rotated(Vector3.UP, TAU * side / 8.0) * 1.2
+		if get_water_depth_at(feet + offset) > 0.0:
+			return true
+	return false
 
 func is_touching_water(feet: Vector3, footprint: float) -> bool:
 	if feet.y > WATER_LEVEL or _generator == null:
@@ -181,6 +245,7 @@ func grow_planted_resource(sapling: StaticBody3D) -> Node3D:
 	var thorns := ResourceNode.new()
 	thorns.name = "PlantedThorns"
 	thorns.item_id = "mat_fiber"
+	thorns.is_planted_thorn = true
 	thorns.position = sapling.position
 	thorns.set_visual_yaw(float(posmod(hash(sapling.position), 360)) * TAU / 360.0)
 	sapling.get_parent().add_child(thorns, true)
@@ -227,7 +292,18 @@ func get_world_items_parent() -> Node3D:
 			return wi as Node3D
 	return world_container
 
+func clear_active_world() -> void:
+	_beetle_respawn_timers.clear()
+	if _current_world_node != null and is_instance_valid(_current_world_node):
+		if _current_world_node.get_parent() != null:
+			_current_world_node.get_parent().remove_child(_current_world_node)
+		_current_world_node.queue_free()
+	_current_world_node = null
+	_current_def = null
+	_generator = null
+
 func _clear_current_world() -> void:
+	_beetle_respawn_timers.clear()
 	if world_container != null:
 		for child in world_container.get_children():
 			world_container.remove_child(child)
@@ -250,6 +326,7 @@ func _generate_sync(def: WorldDefinition) -> void:
 	_current_world_node = _generator.build_world_sync(world_container, persistent_base, should_bake)
 
 	_bind_world_occluders(_current_world_node)
+	_attach_night_spawner()
 	_apply_atmosphere(def)
 	world_loaded.emit(def)
 
@@ -267,10 +344,46 @@ func _generate_async(def: WorldDefinition, progress_cb: Callable) -> void:
 	_current_world_node = await _generator.build_world_async(get_tree(), world_container, persistent_base, progress_cb)
 
 	_bind_world_occluders(_current_world_node)
+	_attach_night_spawner()
 	_apply_atmosphere(def)
 	world_loaded.emit(def)
 
+func _attach_night_spawner() -> void:
+	if _current_world_node == null or not is_instance_valid(_current_world_node):
+		return
+	var props_grp := _current_world_node.get_node_or_null("Props") as Node3D
+	var target_parent: Node3D = props_grp if props_grp != null else _current_world_node
+	var spawner := NightCreatureSpawnerScript.new()
+	spawner.name = "NightCreatureSpawner"
+	_current_world_node.add_child(spawner)
+	spawner.setup(
+		target_parent,
+		Callable(self, "get_ground_height_at"),
+		Callable(self, "get_water_depth_at"),
+		Callable(self, "_get_active_camera"),
+		Callable(self, "_is_night_spawn_excluded")
+	)
+
+func _get_active_camera() -> Camera3D:
+	if is_inside_tree():
+		var vp := get_viewport()
+		if vp != null:
+			return vp.get_camera_3d()
+	return null
+
+func _is_night_spawn_excluded(world_pos: Vector3) -> bool:
+	var p2 := Vector2(world_pos.x, world_pos.z)
+	if p2.length() < 16.0:
+		return true
+	if _generator != null and _generator.is_under_ruin_or_chest(p2):
+		return true
+	return not contains_point(p2)
+
 func _apply_atmosphere(def: WorldDefinition) -> void:
+	if day_night != null:
+		day_night.set_world_context(def.id == "world_b" or def.is_archipelago)
+		day_night.apply_current_lighting()
+		return
 	if art_style != null and def.id == "world_a":
 		art_style.apply_lighting_to(sun_light, world_env)
 		if sun_light != null:

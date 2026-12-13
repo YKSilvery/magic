@@ -7,7 +7,7 @@ render_mode unshaded;
 // Compensates the snapped orthographic camera by shifting UV sampling in the
 // inverse direction (+rx in X, -ry in Y) with strict nearest-neighbor texel lookup.
 uniform vec2 visible_size = vec2(480.0, 270.0);
-uniform float overscan_px = 2.0;
+uniform vec2 overscan_px = vec2(16.0, 9.0);
 uniform float hurt_pulse : hint_range(0.0, 1.0) = 0.0;
 uniform float low_health : hint_range(0.0, 1.0) = 0.0;
 uniform vec2 subpixel_offset = vec2(0.0, 0.0);
@@ -25,7 +25,7 @@ uniform float edge_blur_start : hint_range(0.0, 1.5) = 0.46;
 uniform float edge_blur_end : hint_range(0.1, 2.0) = 1.0;
 
 vec2 screen_uv_to_clamped_px(vec2 screen_uv, vec2 max_px) {
-	vec2 vp_px = vec2(overscan_px) + clamp(screen_uv, vec2(0.0), vec2(1.0)) * visible_size + vec2(subpixel_offset.x, -subpixel_offset.y);
+	vec2 vp_px = overscan_px + clamp(screen_uv, vec2(0.0), vec2(1.0)) * visible_size + vec2(subpixel_offset.x, -subpixel_offset.y);
 	return clamp(floor(vp_px), vec2(0.0), max_px);
 }
 

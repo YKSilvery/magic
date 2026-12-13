@@ -5,6 +5,8 @@ signal depleted(prop: HarvestableProp)
 signal tree_felled(prop: HarvestableProp, fall_dir: Vector3, fallen_log: FallenTreeLog)
 
 const ShakeFXScript := preload("res://scripts/visual/shake_fx.gd")
+const WorldHPBar := preload("res://scripts/visual/world_hp_bar.gd")
+const WorldStimulus := preload("res://scripts/core/world_stimulus.gd")
 
 @export var prop_kind: String = "tree" # "tree" or "rock"
 @export var prop_height: float = 5.5
@@ -29,57 +31,40 @@ var _shake_was_active: bool = false
 
 static var _hp_bar_shader: Shader = null
 static var _leaf_quad_mesh: QuadMesh = null
+static var _leaf_shader: Shader = null
+static var _leaf_material: ShaderMaterial = null
 
-const HP_BAR_FILL_COLOR := Color(0.98, 0.99, 1.0, 1.0)
-const HP_BAR_TRACK_COLOR := Color(0.08, 0.10, 0.12, 0.35)
-const HP_BAR_SHADOW_COLOR := Color(0.0, 0.0, 0.0, 0.58)
-
-const HP_BAR_SHADER_CODE := """
+const LEAF_SHADER_CODE := """
 shader_type spatial;
-render_mode unshaded, depth_test_disabled, cull_disabled;
+render_mode diffuse_toon, cull_disabled;
 
-uniform float ratio : hint_range(0.0, 1.0) = 1.0;
-uniform vec4 fill_color : source_color = vec4(0.98, 0.99, 1.0, 1.0);
-uniform vec4 track_color : source_color = vec4(0.08, 0.10, 0.12, 0.35);
-uniform vec4 shadow_color : source_color = vec4(0.0, 0.0, 0.0, 0.58);
-
-void vertex() {
-	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(
-		MAIN_CAM_INV_VIEW_MATRIX[0],
-		MAIN_CAM_INV_VIEW_MATRIX[1],
-		MAIN_CAM_INV_VIEW_MATRIX[2],
-		MODEL_MATRIX[3]
-	);
-}
+instance uniform vec4 leaf_tint : source_color = vec4(0.38, 0.76, 0.42, 1.0);
 
 void fragment() {
-	vec2 uv = UV;
-	vec2 bar_min = vec2(0.0, 0.0);
-	vec2 bar_max = vec2(0.96, 0.62);
-	vec2 sh_min = vec2(0.03, 0.28);
-	vec2 sh_max = vec2(0.99, 0.90);
-
-	bool in_bar = (uv.x >= bar_min.x && uv.x <= bar_max.x && uv.y >= bar_min.y && uv.y <= bar_max.y);
-	if (in_bar) {
-		float inner_x = (uv.x - bar_min.x) / (bar_max.x - bar_min.x);
-		if (inner_x <= ratio) {
-			ALBEDO = fill_color.rgb;
-			ALPHA = fill_color.a;
-		} else {
-			ALBEDO = track_color.rgb;
-			ALPHA = track_color.a;
-		}
-	} else {
-		bool in_shadow = (uv.x >= sh_min.x && uv.x <= sh_max.x && uv.y >= sh_min.y && uv.y <= sh_max.y);
-		if (in_shadow) {
-			ALBEDO = shadow_color.rgb;
-			ALPHA = shadow_color.a;
-		} else {
-			discard;
-		}
-	}
+	ALBEDO = leaf_tint.rgb;
+	ROUGHNESS = 0.95;
+	ALPHA = leaf_tint.a;
 }
 """
+
+static func get_leaf_quad_mesh() -> QuadMesh:
+	if _leaf_quad_mesh == null:
+		_leaf_quad_mesh = QuadMesh.new()
+		_leaf_quad_mesh.size = Vector2(0.16, 0.11)
+	return _leaf_quad_mesh
+
+static func get_shared_leaf_material() -> ShaderMaterial:
+	if _leaf_shader == null:
+		_leaf_shader = Shader.new()
+		_leaf_shader.code = LEAF_SHADER_CODE
+	if _leaf_material == null:
+		_leaf_material = ShaderMaterial.new()
+		_leaf_material.shader = _leaf_shader
+	return _leaf_material
+
+const HP_BAR_FILL_COLOR := WorldHPBar.FILL_COLOR
+const HP_BAR_TRACK_COLOR := WorldHPBar.TRACK_COLOR
+const HP_BAR_SHADOW_COLOR := WorldHPBar.SHADOW_COLOR
 
 func _ready() -> void:
 	_ensure_mesh_root()
@@ -155,31 +140,9 @@ func make_unstable() -> void:
 		_mesh_root.add_child(chip)
 
 func _build_hp_bar() -> void:
-	if _hp_bar_mesh == null or not is_instance_valid(_hp_bar_mesh):
-		var existing := get_node_or_null("HPBar3D") as MeshInstance3D
-		if existing != null:
-			_hp_bar_mesh = existing
-		else:
-			_hp_bar_mesh = MeshInstance3D.new()
-			_hp_bar_mesh.name = "HPBar3D"
-			add_child(_hp_bar_mesh)
-	_hp_bar_mesh.position = Vector3(0.0, minf(prop_height + 0.55, 5.2), 0.0)
-	_hp_bar_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	if _hp_bar_mesh.mesh == null:
-		var q := QuadMesh.new()
-		q.size = Vector2(1.04, 0.12)
-		_hp_bar_mesh.mesh = q
-	if _hp_bar_shader == null:
-		_hp_bar_shader = Shader.new()
-		_hp_bar_shader.code = HP_BAR_SHADER_CODE
-	if _hp_bar_mat == null:
-		_hp_bar_mat = ShaderMaterial.new()
-		_hp_bar_mat.shader = _hp_bar_shader
-		_hp_bar_mat.set_shader_parameter("ratio", 1.0)
-		_hp_bar_mat.set_shader_parameter("fill_color", HP_BAR_FILL_COLOR)
-		_hp_bar_mat.set_shader_parameter("track_color", HP_BAR_TRACK_COLOR)
-		_hp_bar_mat.set_shader_parameter("shadow_color", HP_BAR_SHADOW_COLOR)
-		_hp_bar_mesh.material_override = _hp_bar_mat
+	var bar := WorldHPBar.attach(self, Vector3(0.0, minf(prop_height + 0.55, 5.2), 0.0))
+	_hp_bar_mesh = bar.mesh
+	_hp_bar_mat = bar.material
 	if is_depleted or current_hp >= max_hp - 0.001:
 		_hp_bar_mesh.visible = false
 
@@ -199,23 +162,25 @@ func get_hover_info(detailed: bool) -> Dictionary:
 			"accent": Color(0.58, 0.56, 0.66),
 		}
 	if prop_kind == "stump":
+		var stump_body := "被砍断后残留的树桩，截面上留有清晰的年轮。"
+		if detailed:
+			stump_body += "\n木质已渐趋干裂，根系仍深深抓附于泥土之中。"
 		return {
 			"title": "树桩",
-			"body": "被砍断后残留的树桩，截面上留有清晰的年轮。",
+			"body": stump_body,
 			"accent": Color(0.68, 0.54, 0.38),
 		}
 	if prop_kind == "tree":
 		var body := "主手装备能劈砍的工具即可砍伐。"
 		if detailed:
-			body += "\n倒下后继续劈砍可获得朽木。"
-			body += "\n砍倒时有 %.1f%% 几率掉落 %s" % [
-				100.0 if guaranteed_branch else GameConfig.PERFECT_BRANCH_CHANCE * 100.0, ItemInstance.get_inspection_drop("perfect_branch", 1, 1),
-			]
-			body += "\n另有 %d%% 几率掉落完美的种子。" % roundi(GameConfig.PERFECT_SEED_CHANCE * 100.0)
+			body += "\n纹理疏松的林地乔木，枝冠间蕴含着蓬勃生机与古老枝脉。"
+			if guaranteed_branch:
+				body += "\n细看之下，枝梢间似有一截形态尤为匀称的枝条。"
+			body += "\n树干倾倒后仍可继续劈开。"
 		return {"title": "树木", "body": body, "accent": Color(0.45, 0.86, 0.48)}
-	var body := "用锤力至少 16 的工具破碎。"
+	var body := "使用镐敲碎。"
 	if detailed and not is_depleted:
-		body += "\n掉落 " + ItemInstance.get_inspection_drop("mat_pebble", GameConfig.HARVEST_DROP_MIN, GameConfig.HARVEST_DROP_MAX)
+		body += "\n结构致密坚硬的天然岩块，表层风化粗糙，需借重击方能震裂。"
 	return {"title": "岩石", "body": body, "accent": Color(0.76, 0.78, 0.82)}
 
 
@@ -240,23 +205,18 @@ func _spawn_falling_leaves(count: int = 12) -> void:
 		_leaf_fx_root = Node3D.new()
 		_leaf_fx_root.name = "LeafFXRoot"
 		add_child(_leaf_fx_root)
-	if _leaf_quad_mesh == null:
-		_leaf_quad_mesh = QuadMesh.new()
-		_leaf_quad_mesh.size = Vector2(0.16, 0.11)
+	var quad_mesh := get_leaf_quad_mesh()
+	var shared_mat := get_shared_leaf_material()
 
 	for _i in range(count):
 		var mi := MeshInstance3D.new()
-		mi.mesh = _leaf_quad_mesh
+		mi.mesh = quad_mesh
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.material_override = shared_mat
 
-		var mat := StandardMaterial3D.new()
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 		var tint := leaf_color.lerp(leaf_tip_color, randf())
 		tint.a = 1.0
-		mat.albedo_color = tint
-		mi.material_override = mat
+		mi.set_instance_shader_parameter("leaf_tint", tint)
 
 		var ang := randf_range(0.0, TAU)
 		var r := randf_range(0.45, 1.85)
@@ -271,7 +231,7 @@ func _spawn_falling_leaves(count: int = 12) -> void:
 
 		_active_leaves.append({
 			"node": mi,
-			"mat": mat,
+			"tint": tint,
 			"state": "falling",
 			"age": 0.0,
 			"vy": -randf_range(1.1, 2.0),
@@ -298,7 +258,6 @@ func _update_leaves(delta: float) -> void:
 		var mi: MeshInstance3D = leaf["node"] as MeshInstance3D
 		if mi == null or not is_instance_valid(mi):
 			continue
-		var mat: StandardMaterial3D = leaf["mat"] as StandardMaterial3D
 		var state := String(leaf["state"])
 		if state == "falling":
 			var age := float(leaf["age"]) + delta
@@ -331,11 +290,11 @@ func _update_leaves(delta: float) -> void:
 			if elapsed >= rest_t + fade_t:
 				mi.queue_free()
 				continue
-			if elapsed > rest_t and mat != null:
+			if elapsed > rest_t:
 				var p := clampf((elapsed - rest_t) / maxf(fade_t, 0.001), 0.0, 1.0)
-				var col := mat.albedo_color
+				var col: Color = leaf["tint"]
 				col.a = 1.0 - p
-				mat.albedo_color = col
+				mi.set_instance_shader_parameter("leaf_tint", col)
 				mi.scale = Vector3.ONE * lerpf(1.0, 0.72, p)
 			keep.append(leaf)
 	_active_leaves = keep
@@ -361,10 +320,10 @@ func get_interaction_responses(_context: Dictionary) -> Dictionary:
 	if is_depleted or is_collapsed_disabled:
 		return {}
 	if prop_kind == "rock":
-		return {"hammer": {"minimum": 16.0}}
+		return {"pick": 1.0}
 	if prop_kind != "tree":
 		return {}
-	return {"cut": 1.0, "hammer": 1.0, "impact": 1.0, "pick": 1.0} if unstable else {"cut": 1.0}
+	return {"cut": 1.0, "impact": 1.0, "pick": 1.0} if unstable else {"cut": 1.0}
 
 func apply_tool_attack(damage: float, held_item: ItemInstance, hit_from: Vector3 = Vector3.ZERO) -> Dictionary:
 	if is_depleted or is_collapsed_disabled:
@@ -394,6 +353,7 @@ func apply_tool_attack(damage: float, held_item: ItemInstance, hit_from: Vector3
 func play_harvest_contact(hit_from: Vector3) -> void:
 	var my_pos := global_position if is_inside_tree() else position
 	trigger_hit_shake(0.14, 0.28, my_pos - hit_from)
+	WorldStimulus.emit(WorldStimulus.SOUND, my_pos, 11.0, 0.9, 1.4, self)
 
 	if prop_kind == "tree":
 		_spawn_falling_leaves(12)
@@ -405,7 +365,7 @@ func apply_interaction(result: Dictionary, context: Dictionary) -> Dictionary:
 	if unstable:
 		var actor := get_tree().get_first_node_in_group("player") as Node3D if is_inside_tree() else null
 		return _fell_tree(my_pos, actor.global_position if is_instance_valid(actor) and not context.get("shared_harvest", false) else hit_from, result.has("cut"))
-	var damage := float(result.hammer) if prop_kind == "rock" else float(result.cut)
+	var damage := float(result.pick) if prop_kind == "rock" else float(result.cut)
 	if _hp_bar_mesh == null or not is_instance_valid(_hp_bar_mesh):
 		_build_hp_bar()
 

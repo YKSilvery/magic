@@ -1,0 +1,157 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/world/training_dummy.gd" id="Dummy"]
+[ext_resource type="Shader" path="res://shaders/item_toon.gdshader" id="Toon"]
+
+[sub_resource type="ShaderMaterial" id="Wood"]
+shader = ExtResource("Toon")
+shader_parameter/albedo_color = Color(0.44, 0.29, 0.17, 1)
+
+[sub_resource type="ShaderMaterial" id="Straw"]
+shader = ExtResource("Toon")
+shader_parameter/albedo_color = Color(0.74, 0.58, 0.34, 1)
+
+[sub_resource type="ShaderMaterial" id="Binding"]
+shader = ExtResource("Toon")
+shader_parameter/albedo_color = Color(0.33, 0.26, 0.19, 1)
+
+[sub_resource type="ShaderMaterial" id="Cloth"]
+shader = ExtResource("Toon")
+shader_parameter/albedo_color = Color(0.70, 0.32, 0.24, 1)
+
+[sub_resource type="CylinderMesh" id="Foot"]
+material = SubResource("Wood")
+top_radius = 0.33
+bottom_radius = 0.46
+height = 0.16
+radial_segments = 10
+rings = 0
+
+[sub_resource type="CylinderMesh" id="Post"]
+material = SubResource("Wood")
+top_radius = 0.115
+bottom_radius = 0.16
+height = 1.16
+radial_segments = 10
+rings = 0
+
+[sub_resource type="CylinderMesh" id="Body"]
+material = SubResource("Straw")
+top_radius = 0.33
+bottom_radius = 0.25
+height = 0.61
+radial_segments = 10
+rings = 0
+
+[sub_resource type="CylinderMesh" id="Wrap"]
+material = SubResource("Binding")
+top_radius = 0.326
+bottom_radius = 0.324
+height = 0.065
+radial_segments = 10
+rings = 0
+
+[sub_resource type="CylinderMesh" id="Head"]
+material = SubResource("Straw")
+top_radius = 0.215
+bottom_radius = 0.19
+height = 0.34
+radial_segments = 10
+rings = 0
+
+[sub_resource type="CylinderMesh" id="Crossbar"]
+material = SubResource("Wood")
+top_radius = 0.078
+bottom_radius = 0.084
+height = 1.12
+radial_segments = 10
+rings = 0
+
+[sub_resource type="CylinderMesh" id="Sleeve"]
+material = SubResource("Binding")
+top_radius = 0.113
+bottom_radius = 0.119
+height = 0.24
+radial_segments = 10
+rings = 0
+
+[sub_resource type="CylinderMesh" id="Target"]
+material = SubResource("Cloth")
+top_radius = 0.17
+bottom_radius = 0.17
+height = 0.027
+radial_segments = 10
+rings = 0
+
+[sub_resource type="CylinderMesh" id="Center"]
+material = SubResource("Straw")
+top_radius = 0.077
+bottom_radius = 0.077
+height = 0.028
+radial_segments = 10
+rings = 0
+
+[sub_resource type="CylinderShape3D" id="Hitbox"]
+radius = 0.36
+height = 1.54
+
+[node name="TrainingDummy" type="StaticBody3D" groups=["enemies", "interactables", "network_enemies"]]
+collision_layer = 146
+collision_mask = 0
+script = ExtResource("Dummy")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.77, 0)
+shape = SubResource("Hitbox")
+
+[node name="Padding" type="Node3D" parent="."]
+position = Vector3(0, 0.63, 0)
+
+[node name="Foot" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.08, 0)
+mesh = SubResource("Foot")
+
+[node name="Stake" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.64, 0)
+mesh = SubResource("Post")
+
+[node name="Torso" type="MeshInstance3D" parent="Padding"]
+position = Vector3(0, 0.32, 0)
+mesh = SubResource("Body")
+
+[node name="Waist" type="MeshInstance3D" parent="Padding"]
+position = Vector3(0, 0.13, 0)
+mesh = SubResource("Wrap")
+
+[node name="Cord" type="MeshInstance3D" parent="Padding"]
+position = Vector3(0, 0.52, 0)
+mesh = SubResource("Wrap")
+
+[node name="Head" type="MeshInstance3D" parent="Padding"]
+position = Vector3(0, 0.765, 0)
+mesh = SubResource("Head")
+
+[node name="Arms" type="MeshInstance3D" parent="Padding"]
+position = Vector3(0, 0.46, 0)
+mesh = SubResource("Crossbar")
+rotation_degrees = Vector3(0, 0, 90)
+
+[node name="Left" type="MeshInstance3D" parent="Padding"]
+position = Vector3(-0.44, 0.46, 0)
+mesh = SubResource("Sleeve")
+rotation_degrees = Vector3(0, 0, 90)
+
+[node name="Right" type="MeshInstance3D" parent="Padding"]
+position = Vector3(0.44, 0.46, 0)
+mesh = SubResource("Sleeve")
+rotation_degrees = Vector3(0, 0, 90)
+
+[node name="ChestTarget" type="MeshInstance3D" parent="Padding"]
+position = Vector3(0, 0.35, 0.287)
+mesh = SubResource("Target")
+rotation_degrees = Vector3(90, 0, 0)
+
+[node name="Bullseye" type="MeshInstance3D" parent="Padding"]
+position = Vector3(0, 0.35, 0.305)
+mesh = SubResource("Center")
+rotation_degrees = Vector3(90, 0, 0)

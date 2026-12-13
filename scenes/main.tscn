@@ -67,6 +67,8 @@ light_color = Color(1, 0.98, 0.92, 1)
 shadow_enabled = true
 shadow_bias = 0.02
 shadow_normal_bias = 0.35
+shadow_blur = 1.2
+directional_shadow_mode = 0
 directional_shadow_max_distance = 45.0
 
 [node name="WorldEnv" type="WorldEnvironment" parent="." unique_id=522430715]

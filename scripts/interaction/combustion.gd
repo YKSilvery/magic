@@ -8,6 +8,7 @@ static func profile(sample: Dictionary, vessel_radius: float, effects: Dictionar
 	var burning := float(effects.get(BURNING, 0.0))
 	var damage := float(effects.get(InteractionResolver.DAMAGE_STRENGTH, 0.0))
 	damage += maxf(0.0, -float(effects.get("heal_fraction", 0.0)))
+	damage += maxf(0.0, -float(effects.get("recovery", 0.0)))
 	damage += maxf(0.0, -float(effects.get("heal", 0.0))) / GameConfig.DAMAGE_POINTS_PER_FULL_STRENGTH
 	var fire_splash := units > 0.0 and burning / units >= EXPLOSION_THRESHOLD
 	var explosive := fire_splash and damage / units >= EXPLOSION_THRESHOLD
@@ -48,7 +49,7 @@ static func burst(origin: Node3D, at: Vector3, effects: Dictionary, area_profile
 		launch(excluded, at, radius)
 
 static func _apply_splash(actor: Node3D, at: Vector3, radius: float, effects: Dictionary, source: String, explosive: bool) -> void:
-	InteractionResolver.resolve(actor, effects, {"source": source})
+	InteractionResolver.resolve(actor, effects, {"source": source, "direct": true, "hit_from": at})
 	if explosive:
 		launch(actor, at, radius)
 
@@ -58,7 +59,10 @@ static func play_vial_fx(tree: SceneTree, event: Dictionary) -> void:
 		if event.explosive:
 			tree.call_group("impact_camera", "shake_impact_at", event.at, 1.2)
 	else:
-		tree.call_group("world_particles", "vial_shatter", event.at, event.tint, event.units)
+		if not bool(event.get("no_shatter", false)):
+			tree.call_group("world_particles", "vial_shatter", event.at, event.tint, event.units)
+		if event.has("wet_radius"):
+			tree.call_group("world_particles", "wet_splash", event.at, event.wet_radius, event.units)
 
 static func launch(actor: Node3D, at: Vector3, radius: float) -> void:
 	if not actor.has_method("launch_from_explosion"):

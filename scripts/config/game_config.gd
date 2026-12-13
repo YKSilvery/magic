@@ -35,12 +35,15 @@ const SLIME_MAX_CARRY_RATIO: float = 0.30 # W_max = 0.30 * M (30 kg at 100 kg ma
 const SLIME_VOLUME_PER_MASS: float = 0.20 # legacy constant kept for compatibility
 const SLIME_MIN_MOBILITY: float = 0.15
 const SLIME_BASE_RADIUS: float = 0.42 # m at M0
+const SLIME_EMERGENCY_REGEN_THRESHOLD: float = 20.0 # kg (6.0 kg carry capacity)
+const SLIME_EMERGENCY_REGEN_RATE: float = 0.45 # kg/s very slow recovery below threshold
 
 # --- Fuel & Warp ---
 const INITIAL_CORE_FUEL: float = 1.0 # units (not enough to warp)
 const FUEL_MASS_PER_UNIT: float = 0.25 # kg
 const WARP_BASE_FUEL: float = 3.0 # F = ceil(3 + L / 50)
 const WARP_PAYLOAD_DIVISOR: float = 50.0
+const SHIP_BASE_MAX_PAYLOAD_KG: float = 65.0 # max cargo + carried + core fuel + extra mass (excludes Slime body mass)
 const WARP_COUNTDOWN_SEC: float = 10.0 # uncancelable real game seconds
 const DEVICE_MAX_DURABILITY: float = 100.0
 const DEVICE_REPAIR_AMOUNT: float = 30.0
@@ -78,8 +81,10 @@ const AGILITY_JUMP_H_MULT := 1.60
 const AGILITY_JUMP_V_MULT := 1.30
 
 # Resources roll their payout on the finishing hit, independently of their HP.
-const PERFECT_SEED_CHANCE := 0.33
+const PERFECT_SEED_CHANCE := 0.50
+const PLANTED_THORN_SEED_CHANCE := 0.50
 const PERFECT_BRANCH_CHANCE := 0.075
+const HAND_STRIKE_INTERVAL := 0.55
 const HARVEST_DROP_MIN := 1
 const HARVEST_DROP_MAX := 4
 

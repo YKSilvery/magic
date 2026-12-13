@@ -5,21 +5,48 @@ const Mix = preload("res://scripts/data/mixture.gd")
 const Resolver = preload("res://scripts/interaction/interaction_resolver.gd")
 
 const WAND_CAST_COOLDOWN_MS := 1000
+const SLING_SHOT_COOLDOWN_MS := 650
+const SLING_SHOT_DURABILITY_WEAR := 4.5
+const SLING_AMMO_ID := "mat_pebble"
+const TOOL_BELT_WEAR_RATIO := 0.5
+const TOOL_BELT_ACTION_WEAR := 1.0
 
 const PORTAL_METAL_COST := 3
 const PORTAL_FUEL_COST := 1.0
+const FLOAT_SAC_WATER_BUOYANCY_KG := 6.0
+const FLOAT_RAFT_WATER_BUOYANCY_KG := 28.0
+const FLOAT_RAFT_WATER_SPEED_MULT := 1.55
 
-signal dose_consumed(sample: Dictionary, vessel_radius: float)
+signal dose_consumed(sample: Dictionary, vessel_radius: float, effect_context: Dictionary)
 signal inventory_changed()
 signal inventory_reset()
 signal main_hand_changed(item: ItemInstance)
 signal items_auto_ejected(ejected_instances: Array[ItemInstance])
 signal item_destroyed_by_durability(item_id: String, count: int)
+signal item_broken_by_durability(item_id: String, count: int)
+# A 破损晶石药瓶 carried by the player shattered (backpack, hand or wand inlet).
+# event: {item_id, display_name, units, liquid_name, liquid_color, location}
+signal cracked_vial_shattered(event: Dictionary)
 
 var _wand_ready_at_ms := 0
+var _sling_ready_at_ms := 0
 var stacks: Array[ItemInstance] = []
-var main_hand_item: ItemInstance = null
+var hotbar_slots: Array[ItemInstance] = [null]
+var active_hotbar_index: int = 0
+var main_hand_item: ItemInstance:
+	get:
+		if active_hotbar_index >= 0 and active_hotbar_index < hotbar_slots.size():
+			return hotbar_slots[active_hotbar_index]
+		return null
+	set(value):
+		_ensure_hotbar_array()
+		hotbar_slots[active_hotbar_index] = value
 var slime_stats: SlimeStats = null
+
+func _ensure_hotbar_array() -> void:
+	if hotbar_slots.is_empty():
+		hotbar_slots = [null]
+	active_hotbar_index = clampi(active_hotbar_index, 0, hotbar_slots.size() - 1)
 
 func setup(stats: SlimeStats) -> void:
 	slime_stats = stats
@@ -29,7 +56,8 @@ func setup(stats: SlimeStats) -> void:
 func reset() -> void:
 	_wand_ready_at_ms = 0
 	stacks.clear()
-	main_hand_item = null
+	hotbar_slots = [null]
+	active_hotbar_index = 0
 	main_hand_changed.emit(null)
 	inventory_reset.emit()
 	inventory_changed.emit()
@@ -38,9 +66,41 @@ func get_total_mass() -> float:
 	var total := 0.0
 	for s in stacks:
 		total += s.get_total_mass()
-	if main_hand_item != null:
-		total += main_hand_item.get_total_mass()
+	for slot in hotbar_slots:
+		if slot != null:
+			total += slot.get_total_mass()
 	return total
+
+func get_float_sac_count() -> int:
+	var total := 0
+	for s in stacks:
+		if s.item_id == "mat_float_sac":
+			total += s.count
+	for slot in hotbar_slots:
+		if slot != null and slot.item_id == "mat_float_sac":
+			total += slot.count
+	return total
+
+func get_float_raft_count() -> int:
+	var total := 0
+	for s in stacks:
+		if s.item_id == "float_raft" and s.durability > 0.001:
+			total += s.count
+	for slot in hotbar_slots:
+		if slot != null and slot.item_id == "float_raft" and slot.durability > 0.001:
+			total += slot.count
+	return total
+
+func has_float_raft() -> bool:
+	return get_float_raft_count() > 0
+
+func get_water_surface_speed_mult() -> float:
+	return FLOAT_RAFT_WATER_SPEED_MULT if has_float_raft() else 1.0
+
+func get_water_effective_mass() -> float:
+	var buoyancy_offset := float(get_float_sac_count()) * FLOAT_SAC_WATER_BUOYANCY_KG \
+		+ float(get_float_raft_count()) * FLOAT_RAFT_WATER_BUOYANCY_KG
+	return maxf(0.0, get_total_mass() - buoyancy_offset)
 
 func get_max_carry_mass() -> float:
 	if slime_stats == null:
@@ -55,8 +115,9 @@ func get_total_volume() -> float:
 	var total := 0.0
 	for s in stacks:
 		total += s.get_total_volume()
-	if main_hand_item != null:
-		total += main_hand_item.get_total_volume()
+	for slot in hotbar_slots:
+		if slot != null:
+			total += slot.get_total_volume()
 	return total
 
 func get_max_volume() -> float:
@@ -69,14 +130,102 @@ func get_item_count(item_id: String) -> int:
 			total += s.count
 	return total
 
+func get_active_tool_belt() -> ItemInstance:
+	var best: ItemInstance = null
+	var best_bonus := 0
+	for candidate in stacks + hotbar_slots:
+		if candidate == null or candidate.durability <= 0.001:
+			continue
+		var def := candidate.get_def()
+		if def == null or def.hotbar_bonus_slots <= 0:
+			continue
+		var bonus := def.hotbar_bonus_slots
+		if best == null or bonus > best_bonus or (bonus == best_bonus and candidate.durability < best.durability):
+			best = candidate
+			best_bonus = bonus
+	return best
+
+func has_tool_belt() -> bool:
+	return get_active_tool_belt() != null
+
+func wear_active_tool_belt(amount: float = TOOL_BELT_ACTION_WEAR) -> bool:
+	if active_hotbar_index <= 0 or amount <= 0.0:
+		return false
+	var belt := get_active_tool_belt()
+	if belt == null:
+		return false
+	return damage_instance(belt, amount)
+
+func get_hotbar_size() -> int:
+	var belt := get_active_tool_belt()
+	if belt == null:
+		return 1
+	var def := belt.get_def()
+	return 1 + (def.hotbar_bonus_slots if def != null else 0)
+
+func get_hotbar_item(slot_index: int) -> ItemInstance:
+	_sync_hotbar_capacity(false)
+	if slot_index < 0 or slot_index >= hotbar_slots.size():
+		return null
+	return hotbar_slots[slot_index]
+
+func find_hotbar_slot(inst: ItemInstance) -> int:
+	if inst == null:
+		return -1
+	for i in range(hotbar_slots.size()):
+		if hotbar_slots[i] == inst:
+			return i
+	return -1
+
+func _sync_hotbar_capacity(emit_signals := true) -> bool:
+	var target_size := get_hotbar_size()
+	var changed := false
+	var hand_changed := false
+	while hotbar_slots.size() < target_size:
+		hotbar_slots.append(null)
+		changed = true
+	if hotbar_slots.size() > target_size:
+		for i in range(hotbar_slots.size() - 1, target_size - 1, -1):
+			var extra := hotbar_slots[i]
+			hotbar_slots.remove_at(i)
+			if extra != null:
+				_insert_instance_direct(extra)
+			if i == active_hotbar_index:
+				hand_changed = true
+			changed = true
+	var clamped := clampi(active_hotbar_index, 0, hotbar_slots.size() - 1)
+	if clamped != active_hotbar_index:
+		active_hotbar_index = clamped
+		hand_changed = true
+		changed = true
+	if emit_signals:
+		if hand_changed:
+			main_hand_changed.emit(main_hand_item)
+		if changed:
+			inventory_changed.emit()
+	return hand_changed
+
+func select_hotbar_slot(slot_index: int) -> bool:
+	_sync_hotbar_capacity(false)
+	if slot_index < 0 or slot_index >= hotbar_slots.size():
+		return false
+	if slot_index == active_hotbar_index:
+		return true
+	active_hotbar_index = slot_index
+	main_hand_changed.emit(main_hand_item)
+	inventory_changed.emit()
+	return true
+
 func get_containers(include_main_hand := false) -> Array[ItemInstance]:
 	var out: Array[ItemInstance] = []
 	for s in stacks:
 		var def := s.get_def()
 		if def != null and def.is_container and not def.is_chargeable_weapon() and s.durability > 0.001:
 			out.append(s)
-	if include_main_hand and main_hand_item != null and main_hand_item.get_container_capacity() > 0.0 and main_hand_item.durability > 0.001:
-		out.append(main_hand_item)
+	if include_main_hand:
+		for slot in hotbar_slots:
+			if slot != null and slot.get_container_capacity() > 0.0 and slot.durability > 0.001:
+				out.append(slot)
 	return out
 
 func get_mortar_tools() -> Array[ItemInstance]:
@@ -90,15 +239,14 @@ func get_mortar_tools() -> Array[ItemInstance]:
 func get_total_container_content(content_id: String) -> float:
 	var total := 0.0
 	for s in get_containers():
-		if s.contents.has(content_id):
-			total += float(s.contents[content_id])
+		total += s.refinement_units(content_id)
 	return total
 
 func _pure_liquid_units(content_id: String) -> float:
 	var total := 0.0
 	for vessel in get_containers(true):
-		if vessel.contents.size() == 1:
-			total += float(vessel.contents.get(content_id, 0.0))
+		if vessel.matches_liquid(content_id):
+			total += vessel.get_contents_total_units()
 	return total
 
 func _draw_pure_liquid(content_id: String, units: float) -> float:
@@ -106,7 +254,7 @@ func _draw_pure_liquid(content_id: String, units: float) -> float:
 	for vessel in get_containers(true):
 		if remaining <= 0.0:
 			break
-		if vessel.contents.size() == 1 and vessel.contents.has(content_id):
+		if vessel.matches_liquid(content_id):
 			remaining -= Mix.total(vessel.take_sample(remaining))
 	return units - remaining
 
@@ -161,7 +309,7 @@ func get_pour_targets(source: ItemInstance) -> Array[ItemInstance]:
 	if not owns_instance(source) or source.get_container_capacity() <= 0.0:
 		return targets
 	targets = get_containers(true)
-	for candidate in stacks + [main_hand_item]:
+	for candidate in stacks + hotbar_slots:
 		if candidate == null or candidate.durability <= 0.001:
 			continue
 		var definition: ItemDefinition = candidate.get_def()
@@ -173,22 +321,214 @@ func get_pour_targets(source: ItemInstance) -> Array[ItemInstance]:
 func is_wand_cooling_down() -> bool:
 	return Time.get_ticks_msec() < _wand_ready_at_ms
 
-func take_wand_dose() -> Dictionary:
-	var wand := main_hand_item
-	var definition := wand.get_def() if wand != null else null
-	if is_wand_cooling_down() or definition == null or not definition.is_wand() or wand.durability <= 0.001:
-		return {}
-	var units := 0.10
-	if definition.wear_per_charge_unit > 0.0:
-		units = minf(units, wand.durability / definition.wear_per_charge_unit)
-	var sample := wand.take_weapon_charge(units)
-	if not sample.is_empty():
-		_wand_ready_at_ms = Time.get_ticks_msec() + WAND_CAST_COOLDOWN_MS
-		if definition.wear_per_charge_unit > 0.0:
-			damage_instance(wand, ItemInstance.Mixture.total(sample) * definition.wear_per_charge_unit)
-		else:
+func take_wand_cast() -> Dictionary:
+	var held := main_hand_item
+	if held == null:
+		return {"ok": false, "reason": ""}
+	var def := held.get_def()
+	if def == null or not def.is_wand():
+		return {"ok": false, "reason": ""}
+	if is_wand_cooling_down():
+		return {"ok": false, "reason": "cooldown"}
+	if held.is_broken():
+		return {"ok": false, "reason": "引液杖已损坏，请打开装配面板取出药瓶与构件"}
+	var eval := WandAssembly.evaluate_circuit(held)
+	if not bool(eval.get("is_ready", false)):
+		return {"ok": false, "reason": str(eval.get("status_reason", "液路未连通至杖尖"))}
+	var cast_plan: Dictionary = eval.get("cast_plan", {})
+	var effect_ctx := WandAssembly.get_combined_effect_context(held)
+	var consumed := WandAssembly.consume_plan_from_bottles(held, cast_plan)
+	var sample: Dictionary = consumed.get("total_sample", {})
+	if sample.is_empty():
+		if bool(cast_plan.get("accumulator_skipped", false)):
+			var skip_cd_mult := clampf(float(cast_plan.get("cooldown_mult", 1.0)) * 0.5, 0.25, 1.0)
+			_wand_ready_at_ms = Time.get_ticks_msec() + int(round(float(WAND_CAST_COOLDOWN_MS) * skip_cd_mult))
+			WandAssembly.advance_cast_counter(held)
 			inventory_changed.emit()
-	return sample
+			return {
+				"ok": true,
+				"sample": {},
+				"samples_by_inlet": {},
+				"contexts_by_inlet": {},
+				"cast_plan": cast_plan,
+				"streams": [],
+				"effect_context": effect_ctx,
+				"ancient": held.item_id == "ancient_wand",
+				"wand": held,
+				"accumulator_skipped": true,
+				"accumulator_charge": int(cast_plan.get("accumulator_charge", 1)),
+				"accumulator_period": int(cast_plan.get("accumulator_period", 3)),
+			}
+		return {"ok": false, "reason": "药瓶已空"}
+	var cd_mult := clampf(float(cast_plan.get("cooldown_mult", 1.0)), 0.35, 3.0)
+	_wand_ready_at_ms = Time.get_ticks_msec() + int(round(float(WAND_CAST_COOLDOWN_MS) * cd_mult))
+	var dur_mult := clampf(float(cast_plan.get("durability_mult", 1.0)), 0.25, 3.0)
+	var wear := ItemInstance.Mixture.total(sample) * def.wear_per_charge_unit * dur_mult
+	if wear > 0.0:
+		damage_instance(held, wear)
+	wear_active_tool_belt(TOOL_BELT_ACTION_WEAR)
+	WandAssembly.advance_cast_counter(held)
+	inventory_changed.emit()
+	return {
+		"ok": true,
+		"sample": sample,
+		"samples_by_inlet": consumed.get("samples_by_inlet", {}),
+		"contexts_by_inlet": consumed.get("contexts_by_inlet", {}),
+		"cast_plan": cast_plan,
+		"streams": eval.get("streams", []),
+		"effect_context": effect_ctx,
+		"ancient": held.item_id == "ancient_wand",
+		"wand": held,
+	}
+
+func take_wand_dose() -> Dictionary:
+	var res := take_wand_cast()
+	if bool(res.get("ok", false)):
+		return res.get("sample", {})
+	return {}
+
+func is_sling_cooling_down() -> bool:
+	return Time.get_ticks_msec() < _sling_ready_at_ms
+
+func take_sling_shot() -> Dictionary:
+	var sling := main_hand_item
+	var definition := sling.get_def() if sling != null else null
+	if sling == null or sling.is_broken():
+		return {}
+	if is_sling_cooling_down() or definition == null or not definition.is_sling():
+		return {"ok": false, "reason": "not_ready"}
+	if get_item_count(SLING_AMMO_ID) < 1:
+		return {"ok": false, "reason": "no_ammo"}
+	var base_effects := definition.effects.duplicate(true)
+	if not consume_item(SLING_AMMO_ID, 1):
+		return {"ok": false, "reason": "no_ammo"}
+	_sling_ready_at_ms = Time.get_ticks_msec() + SLING_SHOT_COOLDOWN_MS
+	damage_instance(sling, SLING_SHOT_DURABILITY_WEAR)
+	wear_active_tool_belt(TOOL_BELT_ACTION_WEAR)
+	inventory_changed.emit()
+	return {
+		"ok": true,
+		"base_effects": base_effects,
+	}
+
+func get_wand_assembly_inventory_entries() -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	for i in range(hotbar_slots.size()):
+		var inst := hotbar_slots[i]
+		if inst == null or inst.count <= 0:
+			continue
+		var def := inst.get_def()
+		if def == null:
+			continue
+		if def.is_container:
+			entries.append({
+				"instance": inst,
+				"is_hotbar": true,
+				"slot_index": i,
+				"stack_index": -1,
+				"kind": "bottle",
+			})
+		elif def.is_wand_module():
+			entries.append({
+				"instance": inst,
+				"is_hotbar": true,
+				"slot_index": i,
+				"stack_index": -1,
+				"kind": "module",
+			})
+	for i in range(stacks.size()):
+		var inst := stacks[i]
+		if inst == null or inst.count <= 0:
+			continue
+		var def := inst.get_def()
+		if def == null:
+			continue
+		if def.is_container:
+			entries.append({
+				"instance": inst,
+				"is_hotbar": false,
+				"slot_index": -1,
+				"stack_index": i,
+				"kind": "bottle",
+			})
+		elif def.is_wand_module():
+			entries.append({
+				"instance": inst,
+				"is_hotbar": false,
+				"slot_index": -1,
+				"stack_index": i,
+				"kind": "module",
+			})
+	return entries
+
+func take_single_unit_of_instance(target: ItemInstance) -> ItemInstance:
+	if target == null:
+		return null
+	var hotbar_idx := find_hotbar_slot(target)
+	if hotbar_idx >= 0:
+		if target.count > 1:
+			target.count -= 1
+			var unit := ItemInstance.new(target.item_id, 1, target.durability)
+			inventory_changed.emit()
+			return unit
+		hotbar_slots[hotbar_idx] = null
+		var hand_changed := hotbar_idx == active_hotbar_index
+		if _sync_hotbar_capacity(false):
+			hand_changed = true
+		if hand_changed:
+			main_hand_changed.emit(main_hand_item)
+		inventory_changed.emit()
+		return target
+	var stack_idx := stacks.find(target)
+	if stack_idx >= 0:
+		if target.count > 1:
+			target.count -= 1
+			var unit := ItemInstance.new(target.item_id, 1, target.durability)
+			inventory_changed.emit()
+			return unit
+		stacks.remove_at(stack_idx)
+		if _sync_hotbar_capacity(false):
+			main_hand_changed.emit(main_hand_item)
+		inventory_changed.emit()
+		return target
+	return null
+
+func return_disassembled_item(inst: ItemInstance) -> bool:
+	if inst == null or inst.count <= 0:
+		return false
+	if add_instance(inst):
+		return true
+	if owns_instance(inst):
+		return true
+	_insert_instance_direct(inst)
+	_sync_hotbar_capacity(false)
+	inventory_changed.emit()
+	return true
+
+func water_fill_limit(vessel: ItemInstance) -> float:
+	if vessel == null or vessel != main_hand_item or vessel.durability <= 0.001:
+		return 0.0
+	var free_volume := vessel.get_container_capacity() - vessel.get_contents_total_units()
+	return maxf(0.0, minf(free_volume, get_free_carry_mass() / ItemDatabase.get_item("water").mass_kg))
+
+func draw_water(vessel: ItemInstance, units: float) -> float:
+	if not is_finite(units) or units <= 0.0:
+		return 0.0
+	var amount := minf(units, water_fill_limit(vessel))
+	if amount <= 0.0:
+		return 0.0
+	var added := float(vessel.add_mixture({"water": amount}).get("water", 0.0))
+	if added > 0.0:
+		inventory_changed.emit()
+	return added
+
+func get_pour_capacity(target: ItemInstance) -> float:
+	if target == null:
+		return 0.0
+	var def := target.get_def()
+	if def != null and def.is_container and target.count > 1:
+		return def.container_capacity
+	return target.get_channel_capacity()
 
 func transfer_contents(source: ItemInstance, target: ItemInstance, units: float) -> Dictionary:
 	if not owns_instance(source) or not owns_instance(target) or source == target:
@@ -197,6 +537,17 @@ func transfer_contents(source: ItemInstance, target: ItemInstance, units: float)
 	if target_definition != null and target_definition.is_chargeable_weapon() and (source.get_container_capacity() <= 0.0
 			or target.durability <= 0.001):
 		return {}
+	if target.count > 1 and target.contents.is_empty():
+		var single := target.duplicate_split(1)
+		if single == null:
+			return {}
+		var moved_single := source.transfer_to(single, units)
+		if moved_single.is_empty():
+			target.count += 1
+			return {}
+		stacks.append(single)
+		inventory_changed.emit()
+		return moved_single
 	var moved := source.transfer_to(target, units)
 	if not moved.is_empty():
 		inventory_changed.emit()
@@ -204,14 +555,38 @@ func transfer_contents(source: ItemInstance, target: ItemInstance, units: float)
 
 func advance_states(dt: float) -> void:
 	var expired := false
-	for s in stacks:
-		if not s.states.is_empty() and s.advance_states(dt):
+	var events: Array = []
+	for i in range(stacks.size() - 1, -1, -1):
+		var s := stacks[i]
+		if s.states.is_empty() and not s.is_cracked_vial():
+			continue
+		var start := events.size()
+		if s.advance_states(dt, events):
 			expired = true
-	if main_hand_item != null and not main_hand_item.states.is_empty() and main_hand_item.advance_states(dt):
-		main_hand_changed.emit(main_hand_item)
-		expired = true
+		_tag_events(events, start, "backpack")
+		if s.is_shattered():
+			stacks.remove_at(i)
+	for i in range(hotbar_slots.size()):
+		var slot := hotbar_slots[i]
+		if slot == null or (slot.states.is_empty() and not slot.is_cracked_vial()):
+			continue
+		var start := events.size()
+		if slot.advance_states(dt, events):
+			_tag_events(events, start, "hand")
+			if slot.is_shattered():
+				hotbar_slots[i] = null
+			if i == active_hotbar_index:
+				main_hand_changed.emit(main_hand_item)
+			expired = true
 	if expired:
 		inventory_changed.emit()
+	for event in events:
+		cracked_vial_shattered.emit(event)
+
+static func _tag_events(events: Array, start: int, location: String) -> void:
+	for i in range(start, events.size()):
+		if String(events[i].get("location", "")).is_empty():
+			events[i]["location"] = location
 
 func take_one_unit_for_brewing(item_id: String) -> ItemInstance:
 	for i in range(stacks.size()):
@@ -228,6 +603,19 @@ func take_one_unit_for_brewing(item_id: String) -> ItemInstance:
 func take_one_unit_from_stack(stack_index: int) -> ItemInstance:
 	return remove_from_stack(stack_index, 1)
 
+func take_one_unit_from_hotbar(slot_index: int) -> ItemInstance:
+	var item := get_hotbar_item(slot_index)
+	if item == null:
+		return null
+	if item.count == 1:
+		return drop_hotbar_slot(slot_index)
+	var taken := item.duplicate_split(1)
+	if taken != null:
+		if slot_index == active_hotbar_index:
+			main_hand_changed.emit(item)
+		inventory_changed.emit()
+	return taken
+
 # Adds an already constructed ItemInstance (preserving container contents & durability)
 func add_instance(inst: ItemInstance) -> bool:
 	if inst == null or inst.count <= 0 or inst.durability <= 0.0:
@@ -237,12 +625,13 @@ func add_instance(inst: ItemInstance) -> bool:
 		return false
 	if inst.get_total_mass() > get_free_carry_mass() + 0.0001:
 		return false
-	if stacks.has(inst) or inst == main_hand_item:
+	if stacks.has(inst) or find_hotbar_slot(inst) >= 0:
 		return false
-	if not inst.has_instance_data() and not def.is_container and not def.is_mortar_tool and def.max_stack > 1:
+	if not inst.has_instance_data() and not def.is_mortar_tool and def.max_stack > 1:
 		var added := add_item(inst.item_id, inst.count, inst.durability)
 		return added == inst.count
 	stacks.append(inst)
+	_sync_hotbar_capacity(false)
 	inventory_changed.emit()
 	return true
 
@@ -262,7 +651,7 @@ func add_item(item_id: String, count: int, durability: float = 100.0) -> int:
 		return 0
 
 	var remaining := can_fit
-	var allow_stack := (not def.is_container and not def.is_mortar_tool and def.max_stack > 1)
+	var allow_stack := (not def.is_mortar_tool and def.max_stack > 1)
 	if allow_stack:
 		for s in stacks:
 			if remaining <= 0:
@@ -278,6 +667,7 @@ func add_item(item_id: String, count: int, durability: float = 100.0) -> int:
 		stacks.append(ItemInstance.new(item_id, put, durability))
 		remaining -= put
 
+	_sync_hotbar_capacity(false)
 	inventory_changed.emit()
 	return can_fit
 
@@ -304,6 +694,8 @@ func remove_item(item_id: String, count: int, atomic: bool = true) -> Array[Item
 		i += 1
 
 	if not result.is_empty():
+		if _sync_hotbar_capacity(false):
+			main_hand_changed.emit(main_hand_item)
 		inventory_changed.emit()
 	return result
 
@@ -319,6 +711,8 @@ func remove_from_stack(stack_index: int, count: int) -> ItemInstance:
 	if s.count <= 0:
 		stacks.remove_at(stack_index)
 	if taken != null:
+		if _sync_hotbar_capacity(false):
+			main_hand_changed.emit(main_hand_item)
 		inventory_changed.emit()
 	return taken
 
@@ -376,6 +770,52 @@ func take_ingredients(inputs: Array, notify: bool = true) -> Array[ItemInstance]
 func consume_ingredients(inputs: Array) -> bool:
 	return inputs.is_empty() or not take_ingredients(inputs).is_empty()
 
+static func is_stack_craftable_ingredient(inst: ItemInstance) -> bool:
+	if inst == null or inst.count <= 0:
+		return false
+	var def := inst.get_def()
+	if def != null and def.is_container:
+		return inst.get_contents_total_units() <= 0.0001
+	return not inst.has_instance_data()
+
+func count_craftable_item(item_id: String) -> int:
+	var total := 0
+	for s in stacks:
+		if s != null and s.item_id == item_id and is_stack_craftable_ingredient(s):
+			total += s.count
+	return total
+
+func consume_craftable_items(items: Array[Dictionary], notify: bool = true) -> bool:
+	var counts := {}
+	for req in items:
+		var id := String(req.get("item_id", ""))
+		var cnt := int(req.get("count", 0))
+		if id.is_empty() or cnt <= 0:
+			continue
+		counts[id] = int(counts.get(id, 0)) + cnt
+	if counts.is_empty():
+		return true
+	for id in counts.keys():
+		if count_craftable_item(String(id)) < int(counts[id]):
+			return false
+	var removed_any := false
+	for s: ItemInstance in stacks.duplicate():
+		var needed := int(counts.get(s.item_id, 0))
+		if needed <= 0 or not is_stack_craftable_ingredient(s):
+			continue
+		var take := mini(needed, s.count)
+		s.count -= take
+		counts[s.item_id] = needed - take
+		removed_any = true
+		if s.count <= 0:
+			stacks.erase(s)
+	if removed_any:
+		if _sync_hotbar_capacity(false):
+			main_hand_changed.emit(main_hand_item)
+		if notify:
+			inventory_changed.emit()
+	return true
+
 # Debit only after finding a viable blueprint. Both costs and knowledge are
 # committed before inventory observers can attempt a second transaction.
 func discover_recipe(sample: String, from_scroll: bool = false, scroll: ItemInstance = null) -> Dictionary:
@@ -401,23 +841,33 @@ func discover_recipe(sample: String, from_scroll: bool = false, scroll: ItemInst
 func damage_instance(inst: ItemInstance, amount: float) -> bool:
 	if inst == null or amount <= 0.0:
 		return false
-	var held := inst == main_hand_item
+	var hotbar_idx := find_hotbar_slot(inst)
+	var held := hotbar_idx >= 0
 	var index := -1 if held else stacks.find(inst)
 	if not held and index < 0:
 		return false
 	inst.durability = maxf(0.0, inst.durability - amount)
 	var broken := inst.durability <= 0.001
+	var hand_changed := hotbar_idx == active_hotbar_index
 	if broken:
 		inst.durability = 0.0
 		var def := inst.get_def()
+		if def != null and def.category == "weapon":
+			item_broken_by_durability.emit(inst.item_id, inst.count)
+			if hand_changed:
+				main_hand_changed.emit(main_hand_item)
+			inventory_changed.emit()
+			return true
 		if def != null and def.is_chargeable_weapon():
 			inst.contents.clear()
 		if held:
-			main_hand_item = null
+			hotbar_slots[hotbar_idx] = null
 		else:
 			stacks.remove_at(index)
+		if _sync_hotbar_capacity(false):
+			hand_changed = true
 		item_destroyed_by_durability.emit(inst.item_id, inst.count)
-	if held:
+	if hand_changed:
 		main_hand_changed.emit(main_hand_item)
 	inventory_changed.emit()
 	return broken
@@ -443,18 +893,50 @@ func use_main_hand_item() -> Dictionary:
 		return {"ok": false, "reason": "主手为空。"}
 	var result := _use_item(main_hand_item, -1, main_hand_item.get_contents_total_units())
 	if result.get("ok", false):
+		var eff := String(result.get("effect", ""))
+		if eff != "remote_portal_teleport":
+			wear_active_tool_belt(TOOL_BELT_ACTION_WEAR)
 		main_hand_changed.emit(main_hand_item)
 	return result
 
 func owns_instance(item: ItemInstance) -> bool:
-	return item != null and (item == main_hand_item or stacks.has(item))
+	return item != null and (find_hotbar_slot(item) >= 0 or stacks.has(item))
+
+func _find_teleport_device(preferred: ItemInstance = null) -> ItemInstance:
+	if preferred != null and owns_instance(preferred) and preferred.item_id == "simple_teleport_device" and preferred.count > 0:
+		return preferred
+	if main_hand_item != null and main_hand_item.item_id == "simple_teleport_device" and main_hand_item.count > 0:
+		return main_hand_item
+	for slot_item in hotbar_slots:
+		if slot_item != null and slot_item.item_id == "simple_teleport_device" and slot_item.count > 0:
+			return slot_item
+	for stack in stacks:
+		if stack.item_id == "simple_teleport_device" and stack.count > 0:
+			return stack
+	return null
+
+func has_teleport_device(preferred: ItemInstance = null) -> bool:
+	return _find_teleport_device(preferred) != null
+
+func consume_teleport_device(preferred: ItemInstance = null) -> bool:
+	var target := _find_teleport_device(preferred)
+	if target == null:
+		return false
+	var held := target == main_hand_item
+	_spend_unit(target)
+	if held:
+		wear_active_tool_belt(TOOL_BELT_ACTION_WEAR)
+	if _sync_hotbar_capacity(false) or held:
+		main_hand_changed.emit(main_hand_item)
+	inventory_changed.emit()
+	return true
 
 func consume_placed_item(item: ItemInstance) -> bool:
 	if not owns_instance(item) or item.count <= 0 or item.get_def().placed_scene == null:
 		return false
 	var held := item == main_hand_item
 	_spend_unit(item)
-	if held:
+	if _sync_hotbar_capacity(false) or held:
 		main_hand_changed.emit(main_hand_item)
 	inventory_changed.emit()
 	return true
@@ -462,8 +944,10 @@ func consume_placed_item(item: ItemInstance) -> bool:
 func _spend_unit(item: ItemInstance) -> void:
 	if item.count > 1:
 		item.count -= 1
-	elif item == main_hand_item:
-		main_hand_item = null
+		return
+	var hotbar_idx := find_hotbar_slot(item)
+	if hotbar_idx >= 0:
+		hotbar_slots[hotbar_idx] = null
 	else:
 		stacks.erase(item)
 
@@ -476,6 +960,8 @@ func _use_item(s: ItemInstance, stack_index: int, drink_units := ItemInstance.BA
 
 	if def.placed_scene != null:
 		return {"ok": true, "effect": "place", "item": s}
+	if s.item_id == "simple_teleport_device":
+		return {"ok": true, "effect": "remote_portal_teleport", "item": s}
 	if def.category == "knowledge":
 		return discover_recipe("", true, s)
 	# Reserve the requested dose before applying any effects.
@@ -484,9 +970,10 @@ func _use_item(s: ItemInstance, stack_index: int, drink_units := ItemInstance.BA
 		var blocker := ItemInstance.get_drink_blocker(sample)
 		if not blocker.is_empty():
 			return {"ok": false, "reason": blocker}
+		var effect_ctx := s.get_effect_context()
 		var consumed := s.take_sample(Mix.total(sample))
-		var actions := Resolver.consume_sample(slime_stats, consumed)
-		dose_consumed.emit(consumed, def.shatter_radius)
+		var actions := Resolver.consume_sample(slime_stats, consumed, effect_ctx)
+		dose_consumed.emit(consumed, def.shatter_radius, effect_ctx)
 		inventory_changed.emit()
 		return {"ok": true, "effect": "container_use", "healed": _healed_by_dose(actions), "effects": actions,
 			"sample": consumed, "message": "饮用 %.2f 份，%s" % [Mix.total(consumed), _describe_consumption(actions)]}
@@ -509,7 +996,7 @@ func _use_item(s: ItemInstance, stack_index: int, drink_units := ItemInstance.BA
 		else:
 			s.count += 1
 		return {"ok": false, "reason": "no_effect"}
-	dose_consumed.emit(sample, def.shatter_radius)
+	dose_consumed.emit(sample, def.shatter_radius, {})
 	inventory_changed.emit()
 	var healed := _healed_by_dose(actions)
 	if actions.size() == 1 and healed > 0.0:
@@ -565,8 +1052,11 @@ func _insert_instance_direct(inst: ItemInstance) -> void:
 	if inst.count > 0:
 		stacks.append(inst)
 
-func equip_to_main_hand_from_stack(stack_index: int) -> bool:
+func equip_to_hotbar_from_stack(stack_index: int, slot_index: int) -> bool:
+	_sync_hotbar_capacity(false)
 	if stack_index < 0 or stack_index >= stacks.size():
+		return false
+	if slot_index < 0 or slot_index >= hotbar_slots.size():
 		return false
 	var s := stacks[stack_index]
 	if s == null or s.count <= 0:
@@ -577,31 +1067,69 @@ func equip_to_main_hand_from_stack(stack_index: int) -> bool:
 		stacks.remove_at(stack_index)
 	else:
 		new_item = s.duplicate_split(1)
-	if main_hand_item != null:
-		var prev := main_hand_item
+	if hotbar_slots[slot_index] != null:
+		var prev := hotbar_slots[slot_index]
 		_insert_instance_direct(prev)
-	main_hand_item = new_item
-	main_hand_changed.emit(main_hand_item)
+	hotbar_slots[slot_index] = new_item
+	var hand_changed := slot_index == active_hotbar_index
+	if _sync_hotbar_capacity(false):
+		hand_changed = true
+	if hand_changed:
+		main_hand_changed.emit(main_hand_item)
+	inventory_changed.emit()
+	return true
+
+func equip_to_main_hand_from_stack(stack_index: int) -> bool:
+	return equip_to_hotbar_from_stack(stack_index, active_hotbar_index)
+
+func swap_hotbar_slots(slot_a: int, slot_b: int) -> bool:
+	_sync_hotbar_capacity(false)
+	if slot_a < 0 or slot_a >= hotbar_slots.size() or slot_b < 0 or slot_b >= hotbar_slots.size():
+		return false
+	if slot_a == slot_b:
+		return false
+	var tmp := hotbar_slots[slot_a]
+	hotbar_slots[slot_a] = hotbar_slots[slot_b]
+	hotbar_slots[slot_b] = tmp
+	if slot_a == active_hotbar_index or slot_b == active_hotbar_index:
+		main_hand_changed.emit(main_hand_item)
+	inventory_changed.emit()
+	return true
+
+func unequip_hotbar_slot(slot_index: int) -> bool:
+	_sync_hotbar_capacity(false)
+	if slot_index < 0 or slot_index >= hotbar_slots.size() or hotbar_slots[slot_index] == null:
+		return false
+	var prev := hotbar_slots[slot_index]
+	hotbar_slots[slot_index] = null
+	_insert_instance_direct(prev)
+	var hand_changed := slot_index == active_hotbar_index
+	if _sync_hotbar_capacity(false):
+		hand_changed = true
+	if hand_changed:
+		main_hand_changed.emit(main_hand_item)
 	inventory_changed.emit()
 	return true
 
 func unequip_main_hand() -> bool:
-	if main_hand_item == null:
-		return false
-	_insert_instance_direct(main_hand_item)
-	main_hand_item = null
-	main_hand_changed.emit(null)
-	inventory_changed.emit()
-	return true
+	return unequip_hotbar_slot(active_hotbar_index)
 
-func drop_main_hand() -> ItemInstance:
-	if main_hand_item == null:
+func drop_hotbar_slot(slot_index: int) -> ItemInstance:
+	_sync_hotbar_capacity(false)
+	if slot_index < 0 or slot_index >= hotbar_slots.size() or hotbar_slots[slot_index] == null:
 		return null
-	var out := main_hand_item
-	main_hand_item = null
-	main_hand_changed.emit(null)
+	var out := hotbar_slots[slot_index]
+	hotbar_slots[slot_index] = null
+	var hand_changed := slot_index == active_hotbar_index
+	if _sync_hotbar_capacity(false):
+		hand_changed = true
+	if hand_changed:
+		main_hand_changed.emit(main_hand_item)
 	inventory_changed.emit()
 	return out
+
+func drop_main_hand() -> ItemInstance:
+	return drop_hotbar_slot(active_hotbar_index)
 
 func _on_mass_changed(_new_mass: float, _old_mass: float) -> void:
 	if slime_stats != null and slime_stats.is_dead:
@@ -661,6 +1189,8 @@ func enforce_capacity() -> Array[ItemInstance]:
 		stacks.remove_at(to_remove_indices[j])
 
 	if not ejected.is_empty():
+		if _sync_hotbar_capacity(false):
+			main_hand_changed.emit(main_hand_item)
 		inventory_changed.emit()
 		items_auto_ejected.emit(ejected)
 	return ejected

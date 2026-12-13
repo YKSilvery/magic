@@ -17,6 +17,9 @@ func _ready() -> void:
 	_build_ui()
 
 func show_loading(world_name: String, seed_val: int) -> void:
+	if get_parent() != null:
+		move_to_front()
+	modulate.a = 1.0
 	visible = true
 	if _world_lbl != null:
 		_world_lbl.text = "正在生成：%s" % world_name
@@ -39,7 +42,7 @@ func hide_loading() -> void:
 func _build_ui() -> void:
 	var bg := ColorRect.new()
 	bg.name = "Backdrop"
-	bg.color = Color(0.05, 0.07, 0.11, 0.96)
+	bg.color = Color(_UIPanelStyle.SLATE.darkened(0.4), 0.96)
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	bg.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(bg)
@@ -50,9 +53,9 @@ func _build_ui() -> void:
 	add_child(center)
 
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(520, 230)
+	panel.custom_minimum_size = Vector2(600, 230)
 	_UIPanelStyle.apply_pixel_theme_overrides(self)
-	_UIPanelStyle.apply_chamfer_panel(panel, 5, 4, Color(0.08, 0.10, 0.14, 0.94), Color(1.0, 1.0, 1.0, 0.96), 0.0, 0.0)
+	_UIPanelStyle.frame(panel)
 	center.add_child(panel)
 
 	var margin := MarginContainer.new()
@@ -69,21 +72,22 @@ func _build_ui() -> void:
 	var title := Label.new()
 	title.text = "SLIME // 空间跃迁世界生成"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 20)
-	title.add_theme_color_override("font_color", Color(0.45, 0.95, 0.72))
+	title.add_theme_font_size_override("font_size", 16)
+	title.add_theme_color_override("font_color", _UIPanelStyle.MUTED)
 	vbox.add_child(title)
 
 	_world_lbl = Label.new()
 	_world_lbl.text = "正在生成世界..."
 	_world_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_world_lbl.add_theme_font_size_override("font_size", 15)
+	_world_lbl.add_theme_font_size_override("font_size", 24)
+	_world_lbl.add_theme_color_override("font_color", _UIPanelStyle.CREAM)
 	vbox.add_child(_world_lbl)
 
 	_seed_lbl = Label.new()
 	_seed_lbl.text = "世界种子：#000000"
 	_seed_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_seed_lbl.add_theme_font_size_override("font_size", 12)
-	_seed_lbl.add_theme_color_override("font_color", Color(0.75, 0.85, 0.95))
+	_seed_lbl.add_theme_font_size_override("font_size", 16)
+	_seed_lbl.add_theme_color_override("font_color", _UIPanelStyle.MUTED)
 	vbox.add_child(_seed_lbl)
 
 	var bar_row := HBoxContainer.new()
@@ -95,7 +99,8 @@ func _build_ui() -> void:
 	_bar.max_value = 100.0
 	_bar.value = 0.0
 	_bar.show_percentage = false
-	_bar.custom_minimum_size = Vector2(0, 22)
+	_UIPanelStyle.style_thin_progress_bar(_bar, _UIPanelStyle.MINT, _UIPanelStyle.PAPER_SHADOW, 8)
+	_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bar_row.add_child(_bar)
 
@@ -103,19 +108,21 @@ func _build_ui() -> void:
 	_pct_lbl.text = "0%"
 	_pct_lbl.custom_minimum_size = Vector2(46, 0)
 	_pct_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_pct_lbl.add_theme_font_size_override("font_size", 18)
+	_pct_lbl.add_theme_color_override("font_color", _UIPanelStyle.CREAM)
 	bar_row.add_child(_pct_lbl)
 
 	_status_lbl = Label.new()
 	_status_lbl.text = "正在初始化..."
 	_status_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_status_lbl.add_theme_font_size_override("font_size", 13)
-	_status_lbl.add_theme_color_override("font_color", Color(0.95, 0.92, 0.55))
+	_status_lbl.add_theme_font_size_override("font_size", 16)
+	_status_lbl.add_theme_color_override("font_color", _UIPanelStyle.GOLD)
 	vbox.add_child(_status_lbl)
 
 	_hint_lbl = Label.new()
 	_hint_lbl.text = "提示：不同生物群系产出不同资源脉（荧光菌林 / 琥珀树脂林 / 晶簇高地 / 腐蚀孢子沼）"
 	_hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hint_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
-	_hint_lbl.add_theme_font_size_override("font_size", 11)
-	_hint_lbl.add_theme_color_override("font_color", Color(0.62, 0.68, 0.76))
+	_hint_lbl.add_theme_font_size_override("font_size", 16)
+	_hint_lbl.add_theme_color_override("font_color", _UIPanelStyle.MUTED)
 	vbox.add_child(_hint_lbl)

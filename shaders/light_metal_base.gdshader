@@ -68,7 +68,7 @@ void light() {
 	float ndl = dot(NORMAL, LIGHT);
 	vec3 half_v = normalize(LIGHT + VIEW);
 	float ndh = max(dot(NORMAL, half_v), 0.0);
-	float lit_mask = smoothstep(0.09, 0.11, ndl) * smoothstep(0.48, 0.52, ATTENUATION);
+	float lit_mask = smoothstep(0.09, 0.11, ndl) * smoothstep(0.36, 0.64, ATTENUATION);
 	float spec_band = smoothstep(0.91, 0.935, ndh) * lit_mask;
 	float fresnel = pow(1.0 - max(dot(NORMAL, VIEW), 0.0), 3.0) * 0.18 * lit_mask;
 	float glint = clamp(spec_band * metallic_sheen + fresnel * metallic_sheen * 0.5, 0.0, 1.0);
@@ -81,5 +81,8 @@ void light() {
 		1.25, 1.45, 1.25, 0.65, 0.28, glint,
 		DIFFUSE_LIGHT
 	);
-	DIFFUSE_LIGHT += sheen_color.rgb * spec_band * metallic_sheen * 0.24;
+	if (LIGHT_IS_DIRECTIONAL) {
+		DIFFUSE_LIGHT += sheen_color.rgb * spec_band * metallic_sheen * 0.24
+			* LIGHT_COLOR * world_env_tint.rgb * clamp(world_daylight, 0.25, 1.0);
+	}
 }

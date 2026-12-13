@@ -2,11 +2,16 @@ class_name PhysicalItem
 extends RigidBody3D
 
 const BREWING_MIX := preload("res://scripts/data/mixture.gd")
+const CrackedVial := preload("res://scripts/data/cracked_vial.gd")
 
 signal durability_destroyed(item_id: String, count: int)
 
 const WaterPhysics := preload("res://scripts/world/water_physics.gd")
+const WorldHPBar := preload("res://scripts/visual/world_hp_bar.gd")
 const PUSHABLE_CARGO_LAYER := 8
+const DISTILL_FUEL_RATE := 0.25 # fuel units consumed per second while active
+const DISTILL_LIQUID_PER_FUEL := 0.5 # 1.0 unit fuel distills 0.5 unit liquid
+const DISTILL_STATION_WEAR_PER_FUEL := 1.0
 
 
 var item_id: String = ""
@@ -16,6 +21,8 @@ var brewing_wear_applied := 0.0
 var contents: Dictionary = {}
 var states: Dictionary = {}
 var surface_channels: Dictionary = {}
+var distiller_liquid: ItemInstance = null
+var distiller_fuel: ItemInstance = null
 var is_claimed: bool = false
 var network_item_id := 0
 var loot_owner_peer := 0
@@ -30,59 +37,15 @@ var _base_half_extents: Vector3 = Vector3(0.2, 0.2, 0.2)
 var _vis_base_local_pos: Vector3 = Vector3.ZERO
 var _dirt_visual_offset: float = 0.0
 var _world_ctrl_cache: WorldController = null
+var _was_in_water := false
+var _water_state_ready := false
+var _crack_stage_built := -1
 
 static var _hp_bar_shader: Shader = null
 
-const HP_BAR_FILL_COLOR := Color(0.98, 0.99, 1.0, 1.0)
-const HP_BAR_TRACK_COLOR := Color(0.08, 0.10, 0.12, 0.35)
-const HP_BAR_SHADOW_COLOR := Color(0.0, 0.0, 0.0, 0.58)
-
-const HP_BAR_SHADER_CODE := """
-shader_type spatial;
-render_mode unshaded, depth_test_disabled, cull_disabled;
-
-uniform float ratio : hint_range(0.0, 1.0) = 1.0;
-uniform vec4 fill_color : source_color = vec4(0.98, 0.99, 1.0, 1.0);
-uniform vec4 track_color : source_color = vec4(0.08, 0.10, 0.12, 0.35);
-uniform vec4 shadow_color : source_color = vec4(0.0, 0.0, 0.0, 0.58);
-
-void vertex() {
-	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(
-		MAIN_CAM_INV_VIEW_MATRIX[0],
-		MAIN_CAM_INV_VIEW_MATRIX[1],
-		MAIN_CAM_INV_VIEW_MATRIX[2],
-		MODEL_MATRIX[3]
-	);
-}
-
-void fragment() {
-	vec2 uv = UV;
-	vec2 bar_min = vec2(0.0, 0.0);
-	vec2 bar_max = vec2(0.96, 0.62);
-	vec2 sh_min = vec2(0.03, 0.28);
-	vec2 sh_max = vec2(0.99, 0.90);
-
-	bool in_bar = (uv.x >= bar_min.x && uv.x <= bar_max.x && uv.y >= bar_min.y && uv.y <= bar_max.y);
-	if (in_bar) {
-		float inner_x = (uv.x - bar_min.x) / (bar_max.x - bar_min.x);
-		if (inner_x <= ratio) {
-			ALBEDO = fill_color.rgb;
-			ALPHA = fill_color.a;
-		} else {
-			ALBEDO = track_color.rgb;
-			ALPHA = track_color.a;
-		}
-	} else {
-		bool in_shadow = (uv.x >= sh_min.x && uv.x <= sh_max.x && uv.y >= sh_min.y && uv.y <= sh_max.y);
-		if (in_shadow) {
-			ALBEDO = shadow_color.rgb;
-			ALPHA = shadow_color.a;
-		} else {
-			discard;
-		}
-	}
-}
-"""
+const HP_BAR_FILL_COLOR := WorldHPBar.FILL_COLOR
+const HP_BAR_TRACK_COLOR := WorldHPBar.TRACK_COLOR
+const HP_BAR_SHADOW_COLOR := WorldHPBar.SHADOW_COLOR
 
 func setup_from_instance(inst: ItemInstance) -> void:
 	item_id = inst.item_id
@@ -91,6 +54,8 @@ func setup_from_instance(inst: ItemInstance) -> void:
 	contents = inst.contents.duplicate(true)
 	states = inst.states.duplicate(true)
 	surface_channels = inst.surface_channels.duplicate(true)
+	# A cracked vial's countdown starts when it reaches the world (no-op if running).
+	CrackedVial.ensure_timer(item_id, states)
 	_sync_state_group()
 	_build_visuals_and_physics()
 
@@ -101,6 +66,7 @@ func setup_raw(p_item_id: String, p_count: int, p_durability: float = 100.0) -> 
 	contents = {}
 	states = {}
 	surface_channels = {}
+	CrackedVial.ensure_timer(item_id, states)
 	_sync_state_group()
 	_build_visuals_and_physics()
 
@@ -111,18 +77,76 @@ func has_instance_data() -> bool:
 	return not contents.is_empty() or not states.is_empty() or not surface_channels.is_empty()
 
 func _sync_state_group() -> void:
-	if states.is_empty():
+	var timed := not states.is_empty() or CrackedVial.is_cracked_id(item_id) \
+			or _vessel_has_timer(distiller_liquid) or _vessel_has_timer(distiller_fuel)
+	if not timed:
 		if is_in_group("timed_item_states"):
 			remove_from_group("timed_item_states")
 	elif not is_in_group("timed_item_states"):
 		add_to_group("timed_item_states")
 
+static func _vessel_has_timer(vessel: ItemInstance) -> bool:
+	return vessel != null and (not vessel.states.is_empty() or vessel.is_cracked_vial())
+
 func advance_states(dt: float) -> void:
 	if network_item_id > 0 and not multiplayer.is_server():
+		# Replicas get their states from the host; only keep the cracks in sync.
+		_refresh_crack_overlay()
 		return
 	if not is_claimed:
-		ItemInstance.advance_state_map(states, dt)
+		var events: Array = []
+		var tick := CrackedVial.advance_item_states(item_id, states, dt, events)
+		if tick == CrackedVial.TICK_SHATTERED:
+			_shatter_cracked_vial()
+			return
+		if tick != CrackedVial.TICK_NONE:
+			_refresh_crack_overlay()
+			if not events.is_empty():
+				refresh_mass_and_buoyancy()
+		_advance_distiller_vessels(dt, events)
+		for event in events:
+			_play_shatter_fx(event.get("liquid_color", CrackedVial.GLASS_TINT), float(event.get("units", 0.0)))
 	_sync_state_group()
+
+func _advance_distiller_vessels(dt: float, events: Array) -> void:
+	if _vessel_has_timer(distiller_liquid):
+		distiller_liquid.advance_states(dt, events)
+		if distiller_liquid.is_shattered():
+			distiller_liquid = null
+	if _vessel_has_timer(distiller_fuel):
+		distiller_fuel.advance_states(dt, events)
+		if distiller_fuel.is_shattered():
+			distiller_fuel = null
+
+# Host/offline: the cracked vial breaks where it lies and takes its liquid with it.
+func _shatter_cracked_vial() -> void:
+	var event := CrackedVial.make_event(item_id, contents, "world")
+	is_claimed = true
+	contents.clear()
+	states.clear()
+	_play_shatter_fx(event.liquid_color, float(event.units))
+	queue_free()
+
+func _play_shatter_fx(tint: Color, units: float) -> void:
+	if is_inside_tree():
+		CrackedVial.play_shatter_fx(get_tree(), global_position + Vector3.UP * 0.1, tint, units)
+
+# Co-op replicas: the host removes an expired vial; show the burst locally too.
+func notify_replica_removed() -> void:
+	if CrackedVial.is_cracked_id(item_id) and CrackedVial.get_remaining(states) <= 2.5:
+		_play_shatter_fx(CrackedVial.liquid_color(to_item_instance()), BREWING_MIX.total(contents))
+
+func get_crack_stage_visual() -> int:
+	return _crack_stage_built
+
+func _refresh_crack_overlay() -> void:
+	if not CrackedVial.is_cracked_id(item_id) or _visual_root == null or not is_instance_valid(_visual_root):
+		return
+	var stage := CrackedVial.get_stage(states)
+	if stage == _crack_stage_built:
+		return
+	_crack_stage_built = stage
+	ItemMeshBuilder.apply_crack_overlay(_visual_root, stage)
 
 func get_def() -> ItemDefinition:
 	return ItemDatabase.get_item(item_id)
@@ -159,6 +183,7 @@ func apply_durability_decay(amount: float) -> void:
 	durability = maxf(0.0, durability - amount)
 	_update_hp_bar_visual()
 	if durability <= 0.001:
+		_drop_distiller_vessels()
 		is_claimed = true
 		durability_destroyed.emit(item_id, count)
 		queue_free()
@@ -190,12 +215,106 @@ func consume_craft_durability(amount: float) -> bool:
 	durability = maxf(0.0, durability - amount)
 	_update_hp_bar_visual()
 	if durability <= 0.001:
+		_drop_distiller_vessels()
 		_spawn_break_debris()
 		is_claimed = true
 		durability_destroyed.emit(item_id, count)
 		queue_free()
 		return true
 	return false
+
+static func is_pure_fuel_vessel(inst: ItemInstance) -> bool:
+	if inst == null or inst.durability <= 0.001:
+		return false
+	var def := inst.get_def()
+	if def == null or not def.is_container or def.is_chargeable_weapon():
+		return false
+	return inst.is_warp_fuel()
+
+static func is_distillable_vessel(inst: ItemInstance) -> bool:
+	if inst == null or inst.durability <= 0.001:
+		return false
+	var def := inst.get_def()
+	if def == null or not def.is_container or def.is_chargeable_weapon():
+		return false
+	return inst.get_contents_total_units() > ItemInstance.MIN_DISTILL_UNITS + 0.0001
+
+func get_distiller_liquid() -> ItemInstance:
+	return distiller_liquid
+
+func get_distiller_fuel() -> ItemInstance:
+	return distiller_fuel
+
+func set_distiller_liquid(inst: ItemInstance) -> void:
+	distiller_liquid = inst
+	_sync_state_group()
+
+func set_distiller_fuel(inst: ItemInstance) -> void:
+	distiller_fuel = inst
+	_sync_state_group()
+
+func is_distilling() -> bool:
+	var def := get_def()
+	if def == null or not def.is_distiller_station or is_claimed or durability <= 0.001:
+		return false
+	return is_pure_fuel_vessel(distiller_fuel) and is_distillable_vessel(distiller_liquid)
+
+func step_distillation(dt: float) -> bool:
+	if dt <= 0.0 or not is_finite(dt) or not is_distilling():
+		return false
+	var max_fuel_step := DISTILL_FUEL_RATE * dt
+	var avail_fuel := distiller_fuel.get_contents_total_units()
+	var avail_evap := maxf(0.0, distiller_liquid.get_contents_total_units() - ItemInstance.MIN_DISTILL_UNITS)
+	var max_fuel_for_evap := avail_evap / DISTILL_LIQUID_PER_FUEL
+	var fuel_used := minf(max_fuel_step, minf(avail_fuel, max_fuel_for_evap))
+	if fuel_used <= 0.000001:
+		return false
+	distiller_fuel.take_sample(fuel_used)
+	distiller_liquid.distill_evaporate(fuel_used * DISTILL_LIQUID_PER_FUEL)
+	consume_craft_durability(fuel_used * DISTILL_STATION_WEAR_PER_FUEL)
+	return true
+
+func get_distill_status_snapshot() -> Dictionary:
+	var liq_units := distiller_liquid.get_contents_total_units() if distiller_liquid != null else 0.0
+	var liq_cap := distiller_liquid.get_container_capacity() if distiller_liquid != null else 0.0
+	var fuel_units := distiller_fuel.get_contents_total_units() if is_pure_fuel_vessel(distiller_fuel) else 0.0
+	var fuel_cap := distiller_fuel.get_container_capacity() if distiller_fuel != null else 0.0
+	var unit_eff := distiller_liquid.get_contents_unit_effects() if distiller_liquid != null else {}
+	var liq_color := Color(0.35, 0.72, 0.86, 1.0)
+	if distiller_liquid != null and liq_units > 0.0:
+		var pal := LiquidNamer.get_visual_palette(unit_eff)
+		liq_color = pal.get("primary", liq_color)
+		liq_color.a = 1.0
+	return {
+		"active": is_distilling(),
+		"liquid_units": liq_units,
+		"liquid_cap": liq_cap,
+		"fuel_units": fuel_units,
+		"fuel_cap": fuel_cap,
+		"durability": durability,
+		"unit_effects": unit_eff,
+		"liquid_color": liq_color,
+		"at_min_volume": distiller_liquid != null and liq_units <= ItemInstance.MIN_DISTILL_UNITS + 0.001,
+	}
+
+func _drop_distiller_vessels() -> void:
+	if get_parent() == null:
+		distiller_liquid = null
+		distiller_fuel = null
+		return
+	var offset_x := -0.25
+	for vessel in [distiller_liquid, distiller_fuel]:
+		if vessel == null:
+			continue
+		var drop := PhysicalItem.new()
+		get_parent().add_child(drop)
+		drop.setup_from_instance(vessel)
+		drop.global_position = global_position + Vector3(offset_x, 0.65, 0.0)
+		offset_x += 0.5
+		if is_inside_tree():
+			get_tree().call_group("shared_items", "register_local_drop", drop)
+	distiller_liquid = null
+	distiller_fuel = null
 
 func _update_hp_bar_visual() -> void:
 	if _hp_bar_mesh == null or not is_instance_valid(_hp_bar_mesh):
@@ -205,29 +324,10 @@ func _update_hp_bar_visual() -> void:
 		_hp_bar_mat.set_shader_parameter("ratio", clampf(durability / 100.0, 0.0, 1.0))
 
 func _build_hp_bar() -> void:
-	if _hp_bar_mesh == null or not is_instance_valid(_hp_bar_mesh):
-		var existing := get_node_or_null("HPBar3D") as MeshInstance3D
-		if existing != null:
-			_hp_bar_mesh = existing
-		else:
-			_hp_bar_mesh = MeshInstance3D.new()
-			_hp_bar_mesh.name = "HPBar3D"
-			add_child(_hp_bar_mesh)
-	_hp_bar_mesh.position = Vector3(0.0, _base_half_extents.y * 2.0 + 0.45, 0.0)
-	_hp_bar_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var q := QuadMesh.new()
-	q.size = Vector2(1.04, 0.12)
-	_hp_bar_mesh.mesh = q
-	if _hp_bar_shader == null:
-		_hp_bar_shader = Shader.new()
-		_hp_bar_shader.code = HP_BAR_SHADER_CODE
-	_hp_bar_mat = ShaderMaterial.new()
-	_hp_bar_mat.shader = _hp_bar_shader
+	var bar := WorldHPBar.attach(self, Vector3(0.0, _base_half_extents.y * 2.0 + 0.45, 0.0))
+	_hp_bar_mesh = bar.mesh
+	_hp_bar_mat = bar.material
 	_hp_bar_mat.set_shader_parameter("ratio", clampf(durability / 100.0, 0.0, 1.0))
-	_hp_bar_mat.set_shader_parameter("fill_color", HP_BAR_FILL_COLOR)
-	_hp_bar_mat.set_shader_parameter("track_color", HP_BAR_TRACK_COLOR)
-	_hp_bar_mat.set_shader_parameter("shadow_color", HP_BAR_SHADOW_COLOR)
-	_hp_bar_mesh.material_override = _hp_bar_mat
 	_hp_bar_mesh.visible = durability < 99.9
 
 func _spawn_break_debris() -> void:
@@ -275,7 +375,7 @@ func get_interact_prompt() -> String:
 	var def := get_def()
 	var nm := def.display_name if def != null else item_id
 	if def != null and not def.can_pick_up:
-		if def.station_tier > 0 or def.is_brewing_station:
+		if def.station_tier > 0 or def.is_brewing_station or def.is_distiller_station:
 			return "使用 %s" % nm
 		return "%s（不可拾取）" % nm
 	return "拾取 %s ×%d" % [nm, count]
@@ -290,6 +390,8 @@ func get_hover_info(detailed: bool) -> Dictionary:
 		prompt = "左键制作（不可拾取）" if def.station_tier > 0 else "不可拾取"
 		if def.is_brewing_station:
 			prompt = "左键炼药（不可拾取）"
+		elif def.is_distiller_station:
+			prompt = "左键蒸馏 · 蒸馏中" if is_distilling() else "左键蒸馏（不可拾取）"
 	elif count > 1:
 		title += " ×%d" % count
 
@@ -298,7 +400,10 @@ func get_hover_info(detailed: bool) -> Dictionary:
 	if not detailed:
 		var body := "%s · %s %d%%" % [prompt, condition, roundi(durability)]
 		if container != null:
-			body += " · " + (container.get_inspection_contents() if chargeable else "盛装 %s" % container.get_contents_summary(true))
+			var summary := container.get_contents_summary(false)
+			body += " · " + ("充能 %s" % summary if chargeable else "盛装 %s" % summary)
+			if container.is_cracked_vial():
+				body += " · %s 后碎裂" % CrackedVial.short_status(states)
 		return {"title": title, "body": body, "accent": accent}
 
 	var lines := PackedStringArray([prompt, "%s %.1f%%" % [condition, durability]])
@@ -306,6 +411,9 @@ func get_hover_info(detailed: bool) -> Dictionary:
 		lines.append_array(ItemInstance.get_inspection_weights(def, count, get_total_mass(), ItemInstance.substance_mass(contents)))
 		if container != null:
 			lines.append(container.get_inspection_contents())
+			var mix_props := container.get_inspection_mixture_properties()
+			if not mix_props.is_empty():
+				lines.append(mix_props)
 			if not chargeable:
 				var effects := container.get_inspection_drink(ItemInstance.BACKPACK_DRINK_UNITS)
 				if not effects.is_empty():
@@ -372,6 +480,28 @@ func _refresh_scale_and_mass() -> void:
 		remove_child(_visual_root)
 		_visual_root.queue_free()
 	var vis := ItemMeshBuilder.build_world_visual(item_id, count)
+	if item_id in ["glass_vial", "cracked_glass_vial", "resin_flask", "reef_flask"] and not contents.is_empty():
+		var inst_for_vis := to_item_instance()
+		var total_units := inst_for_vis.get_contents_total_units()
+		if total_units > 0.0001:
+			var cap := maxf(0.0001, inst_for_vis.get_container_capacity())
+			var pal := LiquidNamer.get_visual_palette(inst_for_vis.get_contents_unit_effects())
+			var is_distilled := inst_for_vis.states.has(ItemInstance.DISTILLED_EFFECTS_STATE)
+			var bulb_scale := 1.0
+			if item_id == "resin_flask":
+				bulb_scale = 1.16
+			elif item_id == "reef_flask":
+				bulb_scale = 1.30
+			ItemMeshBuilder.apply_bottle_liquid_visual(
+				vis,
+				pal.get("primary", Color("#74c7e8")),
+				clampf(total_units / cap, 0.15, 1.0),
+				is_distilled or bool(pal.get("shimmer", false)),
+				bulb_scale
+			)
+	if CrackedVial.is_cracked_id(item_id):
+		_crack_stage_built = CrackedVial.get_stage(states)
+		ItemMeshBuilder.apply_crack_overlay(vis, _crack_stage_built)
 	vis.name = "RichItemVisual"
 	# Compute exact visual bounds so CollisionShape3D bottom sits flush with visual bottom
 	# (eliminates floating items & detached shadows regardless of item shape or tumble orientation).
@@ -444,6 +574,9 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	state.angular_velocity *= drag
 
 func _physics_process(delta: float) -> void:
+	step_distillation(delta)
+	_update_water_splash()
+	_try_fill_from_water()
 	if _visual_root == null or not is_instance_valid(_visual_root):
 		return
 	var target_offset := _compute_dirt_ground_offset()
@@ -455,6 +588,51 @@ func _physics_process(delta: float) -> void:
 		_dirt_visual_offset = target_offset
 	var local_down := global_transform.basis.inverse() * Vector3(0.0, _dirt_visual_offset, 0.0)
 	_visual_root.position = _vis_base_local_pos + local_down
+
+
+func _update_water_splash() -> void:
+	if is_claimed or not is_inside_tree():
+		return
+	var world := _get_world_controller()
+	if world == null:
+		return
+	var bottom_y := global_position.y - _base_half_extents.y
+	var in_water := bottom_y < WorldController.WATER_LEVEL and world.get_water_depth_at(global_position) > 0.0
+	if not _water_state_ready:
+		_water_state_ready = true
+		_was_in_water = in_water
+		return
+	if in_water and not _was_in_water:
+		var impact_speed := maxf(absf(linear_velocity.y), Vector2(linear_velocity.x, linear_velocity.z).length() * 0.35)
+		var mass_factor := clampf(sqrt(maxf(mass, 0.25)) * 0.75, 0.45, 1.15)
+		var strength := clampf((0.45 + impact_speed * 0.10) * mass_factor, 0.40, 1.25)
+		var radius := clampf(maxf(_base_half_extents.x, _base_half_extents.z) * 1.4 + 0.28, 0.35, 0.85)
+		get_tree().call_group("pond_wake", "add_splash", Vector3(global_position.x, WorldController.WATER_LEVEL, global_position.z), strength, radius)
+	_was_in_water = in_water
+
+
+func _try_fill_from_water() -> void:
+	if is_claimed or (network_item_id > 0 and not multiplayer.is_server()):
+		return
+	var def := get_def()
+	if def == null or not def.is_container or def.is_chargeable_weapon() or durability <= 0.001:
+		return
+	var cap := def.container_capacity * count
+	var used := BREWING_MIX.total(contents)
+	var free := cap - used
+	if free <= 0.0001:
+		return
+	var world := _get_world_controller()
+	if world == null or global_position.y - _base_half_extents.y >= WorldController.WATER_LEVEL or world.get_water_depth_at(global_position) <= 0.0:
+		return
+	if states.has(ItemInstance.DISTILLED_EFFECTS_STATE) or def.shape_type == "vial":
+		var tmp := to_item_instance()
+		tmp.add_mixture({"water": free})
+		contents = tmp.contents
+		states = tmp.states
+	else:
+		BREWING_MIX.add(contents, {"water": free}, cap)
+	refresh_mass_and_buoyancy()
 
 
 func _compute_dirt_ground_offset() -> float:
