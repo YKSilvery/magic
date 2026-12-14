@@ -35,6 +35,16 @@ var _local_waypoint_xz: Vector2 = Vector2.ZERO
 var _tutorial_mode: bool = false
 var _debug_reveal_all: bool = false
 
+const MapInk := preload("res://scripts/ui/map_ink.gd")
+enum MapTool { PAN, PEN, ERASE }
+var _ink := MapInk.new()
+var _tool := MapTool.PAN
+var _color_index := 0
+var _ink_bar: HBoxContainer
+var _modes: Array[Button] = []
+var _swatches: Array[Button] = []
+var _undo_btn: Button
+
 const MIN_ZOOM := 1.0
 const MAX_ZOOM := 4.0
 const ZOOM_STEP := 1.2
@@ -70,6 +80,8 @@ func _ready() -> void:
 	)
 	visibility_changed.connect(func():
 		if visible:
+			_ink_bar.visible = not _choosing_destination
+			_set_map_tool(MapTool.PAN)
 			reset_view()
 	)
 	hide()
@@ -77,7 +89,7 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	theme = _UIPanelStyle.get_pixel_theme()
-	_help_btn = _UIPanelStyle.make_help_button("滚轮缩放 · 拖拽移动\n右键标记/取消 · R 重置 · M/Esc 关闭")
+	_help_btn = _UIPanelStyle.make_help_button("滚轮缩放 · 中键拖动 · R 重置视角\n手绘仅自己可见，随本层存档 · Ctrl/⌘ + Z 撤销\n右键设置或取消唯一导航点 · M/Esc 关闭")
 	_help_btn.anchor_left = 1.0
 	_help_btn.anchor_right = 1.0
 	_help_btn.anchor_top = 0.0
@@ -87,6 +99,141 @@ func _ready() -> void:
 	_help_btn.offset_top = 16.0
 	_help_btn.offset_bottom = 44.0
 	add_child(_help_btn)
+	_build_ink_toolbar()
+
+func _build_ink_toolbar() -> void:
+	_ink_bar = HBoxContainer.new()
+	_ink_bar.name = "MapTools"
+	_ink_bar.add_theme_constant_override("separation", 5)
+	add_child(_ink_bar)
+	for caption in ["移动", "画笔", "擦除"]:
+		var button := _tool_button(caption)
+		button.toggle_mode = true
+		var mode := _modes.size()
+		button.pressed.connect(_set_map_tool.bind(mode))
+		_modes.append(button)
+	_modes[0].tooltip_text = "拖动地图，双击重置视角"
+	_modes[1].tooltip_text = "左键画线或点一下，按住中键平移"
+	_modes[2].tooltip_text = "左键擦除整笔，拖动可连续擦除"
+	for i in MapInk.COLORS.size():
+		var swatch := _tool_button("")
+		var color: Color = MapInk.COLORS[i]
+		swatch.tooltip_text = ["琥珀黄", "珊瑚红", "冰蓝", "米白"][i]
+		swatch.accessibility_name = swatch.tooltip_text
+		swatch.custom_minimum_size.x = 34
+		for state in ["normal", "hover", "pressed"]:
+			swatch.add_theme_stylebox_override(state, _UIPanelStyle.pixel_button_box(
+					color.lightened(0.15) if state == "hover" else color, "pressed" if state == "pressed" else "raised", 2, 2))
+		swatch.pressed.connect(_select_ink.bind(i))
+		_swatches.append(swatch)
+	_undo_btn = _tool_button("撤销")
+	_undo_btn.tooltip_text = "撤销上一次绘制或擦除（Ctrl / ⌘ + Z）"
+	_undo_btn.pressed.connect(_undo_ink)
+	_select_ink(0)
+	_set_map_tool(MapTool.PAN)
+	resized.connect(_position_ink_bar)
+	_position_ink_bar()
+
+func _tool_button(caption: String) -> Button:
+	var button := Button.new()
+	button.text = caption
+	button.focus_mode = Control.FOCUS_NONE
+	button.custom_minimum_size = Vector2(60, 34)
+	button.add_theme_font_size_override("font_size", 16)
+	_ink_bar.add_child(button)
+	return button
+
+func _position_ink_bar() -> void:
+	var factor := _ui_scale()
+	_ink_bar.reset_size()
+	_ink_bar.scale = Vector2.ONE * factor
+	_ink_bar.position = Vector2((size.x - _ink_bar.size.x * factor) * 0.5, size.y - 44.0 * factor).round()
+
+func _select_ink(index: int) -> void:
+	_color_index = index
+	for i in _swatches.size():
+		_swatches[i].text = "◆" if index == i else ""
+	_set_map_tool(MapTool.PEN)
+
+func _set_map_tool(mode: int) -> void:
+	_ink.end()
+	_dragging = false
+	_tool = mode
+	for i in _modes.size():
+		_modes[i].set_pressed_no_signal(i == mode)
+	_undo_btn.disabled = not _ink.can_undo()
+	mouse_default_cursor_shape = Control.CURSOR_ARROW if mode == MapTool.PAN else Control.CURSOR_CROSS
+	queue_redraw()
+
+func _undo_ink() -> void:
+	_ink.undo()
+	_undo_btn.disabled = not _ink.can_undo()
+	queue_redraw()
+
+func restore_notes(rows: Variant) -> void:
+	if _world_def != null:
+		_ink.restore(rows, _world_def.size_m * 0.5)
+		_set_map_tool(MapTool.PAN)
+
+func serialize_notes() -> Array:
+	return _ink.serialize()
+
+func _ink_input(event: InputEvent) -> bool:
+	if _tool == MapTool.PAN or _choosing_destination or _world_def == null:
+		return false
+	if event is InputEventMouseButton:
+		if event.button_index != MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				_ink.end()
+			return false
+		if not event.pressed:
+			if not _ink.active():
+				return false
+			if _tool == MapTool.PEN and _is_inside_dial(event.position / _ui_scale(), 2.0):
+				_sample_ink(event.position)
+			_ink.end()
+			return true
+		if not _is_inside_dial(event.position / _ui_scale(), 2.0):
+			return false
+		_dragging = false
+		_ink.begin(_color_index, _tool == MapTool.ERASE)
+	elif event is InputEventMouseMotion and _ink.active():
+		if not _is_inside_dial(event.position / _ui_scale(), 2.0):
+			_ink.end()
+			return true
+	else:
+		return false
+	_sample_ink(event.position)
+	return true
+
+func _sample_ink(at: Vector2) -> void:
+	var units_per_pixel := _world_def.size_m * 0.5 / (_dial_radius() * _zoom)
+	_ink.sample(_dial_to_world_xz(at), units_per_pixel)
+	_undo_btn.disabled = not _ink.can_undo()
+	queue_redraw()
+
+func _draw_notes(center: Vector2, radius: float) -> void:
+	var scale_factor := _zoom * _dial_radius() * 2.0 / _world_def.size_m
+	var xf := Transform2D(Vector2.RIGHT * scale_factor, Vector2.DOWN * scale_factor, center + _pan_offset)
+	for stroke in _ink.strokes:
+		var points: PackedVector2Array = xf * stroke.points
+		var color: Color = MapInk.COLORS[stroke.color]
+		if points.size() == 1:
+			if _is_inside_dial(points[0], 3.0):
+				draw_circle(points[0], 3.0, MARKER_INK)
+				draw_circle(points[0], 2.0, color)
+			continue
+		var bounds := Rect2(points[0], Vector2.ZERO)
+		for point in points:
+			bounds = bounds.expand(point)
+		var farthest := (bounds.get_center() - center).abs() + bounds.size * 0.5
+		if farthest.length() <= radius - 2.0:
+			draw_polyline(points, MARKER_INK, 4.0, true)
+			draw_polyline(points, color, 2.3, true)
+		elif bounds.intersects(Rect2(center - Vector2.ONE * radius, Vector2.ONE * radius * 2.0), true):
+			for width in [4.0, 2.3]:
+				for i in range(1, points.size()):
+					_draw_clipped_dial_line(points[i-1], points[i], center, radius - 2.0, MARKER_INK if width == 4.0 else color, width)
 
 func setup(controller: WorldController, subject: Node3D) -> void:
 	world = controller
@@ -98,6 +245,7 @@ func setup(controller: WorldController, subject: Node3D) -> void:
 
 func setup_tutorial_chart(size_m: float = 28.0) -> void:
 	hide()
+	_ink.reset()
 	_tutorial_mode = true
 	_debug_reveal_all = false
 	var def := WorldDefinition.new()
@@ -159,6 +307,7 @@ func _start_chart(definition: WorldDefinition) -> void:
 	hide()
 	_tutorial_mode = false
 	_debug_reveal_all = false
+	_ink.reset()
 	_world_def = definition
 	_pending_reveals.clear()
 	_chart = Image.create_empty(RESOLUTION, RESOLUTION, false, Image.FORMAT_RGBA8)
@@ -323,6 +472,7 @@ func get_pan_offset() -> Vector2:
 	return _pan_offset
 
 func reset_view() -> void:
+	_ink.end()
 	_zoom = MIN_ZOOM
 	_pan_offset = Vector2.ZERO
 	_dragging = false
@@ -415,11 +565,18 @@ func _portal_at(local_point: Vector2) -> Node3D:
 func _input(event: InputEvent) -> void:
 	if not visible:
 		return
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_R:
-		reset_view()
-		get_viewport().set_input_as_handled()
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_R:
+			reset_view()
+			get_viewport().set_input_as_handled()
+		elif event.keycode == KEY_Z and event.is_command_or_control_pressed() and not _choosing_destination:
+			_undo_ink()
+			get_viewport().set_input_as_handled()
 
 func _gui_input(event: InputEvent) -> void:
+	if _ink_input(event):
+		accept_event()
+		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
@@ -476,7 +633,7 @@ func _gui_input(event: InputEvent) -> void:
 		_drag_last_pos = mm.position
 
 func _get_tooltip(at_position: Vector2) -> String:
-	if _world_def == null:
+	if _world_def == null or _tool != MapTool.PAN:
 		return ""
 	var gate := _portal_at(at_position)
 	if gate != null:
@@ -830,6 +987,7 @@ func _draw() -> void:
 	_disc(center, r + rim_width, RIM)
 	_disc(center, r, FOG)
 	_draw_clipped_chart(center, radius, r)
+	_draw_notes(center, r)
 	_ring(center, r, _UIPanelStyle.LINE)
 	_ring(center, r + rim_width, MARKER_INK)
 	for tick in range(72):
@@ -882,6 +1040,13 @@ func _draw() -> void:
 		footer = "点击传送门" if available > 0 else "暂无可用传送门"
 	elif _is_view_modified():
 		footer += "  ·  %.1f×" % _zoom
+	if not _choosing_destination and _tool != MapTool.PAN:
+		if _tool == MapTool.ERASE:
+			footer = "左键擦除整笔 · 中键移动 · 右键导航"
+		elif _ink.full():
+			footer = "笔迹已满，请先擦除部分标记"
+		else:
+			footer = "左键手绘 · 中键移动 · 右键导航  ·  %.1f×" % _zoom
 	_center_text(footer, center + Vector2(0, radius + rim_width + small_size * 1.55), small_size, _UIPanelStyle.TIP_SOFT)
 
 	if _is_view_modified():

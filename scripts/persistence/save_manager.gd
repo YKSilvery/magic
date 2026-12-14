@@ -792,12 +792,14 @@ func _serialize_exploration_map(map_node: Node) -> Dictionary:
 				var idx := row_offset + x
 				mask[idx >> 3] |= (1 << (idx & 7))
 				explored += 1
+	var notes: Array = map_node.serialize_notes() if map_node.has_method("serialize_notes") else []
 	if explored == 0:
-		return {"resolution": res, "explored_count": 0, "mask_b64": ""}
+		return {"resolution": res, "explored_count": 0, "mask_b64": "", "notes": notes}
 	var compressed := mask.compress(FileAccess.COMPRESSION_DEFLATE)
 	return {
 		"resolution": res,
 		"explored_count": explored,
+		"notes": notes,
 		"raw_bytes": byte_count,
 		"mask_b64": Marshalls.raw_to_base64(compressed),
 	}
@@ -805,6 +807,8 @@ func _serialize_exploration_map(map_node: Node) -> Dictionary:
 func _restore_exploration_map(map_node: Node, world_ctrl: WorldController, map_data: Dictionary) -> void:
 	if map_node == null or world_ctrl == null or map_data.is_empty():
 		return
+	if map_node.has_method("restore_notes"):
+		map_node.restore_notes(map_data.get("notes", []))
 	var b64 := String(map_data.get("mask_b64", ""))
 	if b64.is_empty():
 		return
