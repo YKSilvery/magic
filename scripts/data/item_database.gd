@@ -84,7 +84,7 @@ static func ensure_init() -> void:
 	_register({"id": "mat_metal", "display_name": "金属矿物", "mass_kg": 1.3, "color": Color("#8f9a99"),
 		"description": "从矿脉开采的金属结核，可作高级合成平台的底座。获取：用镐开采金属矿脉，或击败古代巡逻者、开启遗迹宝箱获得。"})
 	_register({"id": "mat_parts", "display_name": "机械零件", "mass_kg": 0.65, "color": Color("#a68e64"),
-		"description": "从古代机关回收的齿轮与连杆。获取：用镐拆解机械残骸，或夜间击败古代机关石柱。拆解机关、击败古代巡逻者或晶能浮石、开启遗迹宝箱也可能获得。"})
+		"description": "从古代机关回收的齿轮与连杆。可用镐拆解机械残骸和已触发的机关，或击败古代机关石柱、古代巡逻者、晶能浮石。遗迹宝箱也可能开出。"})
 	_register({"id": "crude_pick", "display_name": "粗制镐子", "category": "tool", "weapon_type": "melee", "mass_kg": 1.5,
 		"max_stack": 1, "color": Color("#82999b"), "actions": {"pick": 24.0, "damage_strength": 0.07},
 		"description": "以石尖打造的粗制镐子，可开采岩石、金属矿脉与辉能晶簇，也可拆解机械残骸与石碑、安全采集荆棘；紧急时可近战横扫防身。"})
@@ -134,7 +134,7 @@ static func ensure_init() -> void:
 		"color": Color(0.35, 0.85, 1.0),
 		"shape_type": "crystal",
 		"is_consumable": false,
-		"description": "棱面分明的冰蓝色矿晶，手感冰凉且分量沉实，内部透出稳定微光。获取：用镐开采辉能晶簇（高地群系丰富），或击败古代巡逻者/晶能浮石、开启遗迹宝箱获得。",
+		"description": "棱面分明的冰蓝色矿晶，手感冰凉且分量沉实，内部透出稳定微光。可用镐开采高地的辉能晶簇，或击败晶能浮石、古代机关石柱。遗迹宝箱也可能开出。",
 	})
 	_register({
 		"id": "mat_moss",
@@ -213,7 +213,7 @@ static func ensure_init() -> void:
 		"description": "巨型甲虫脱落的坚硬甲壳，可用于制作扩展工具包与投石包。获取：击败草原与林地中的巨型甲虫有几率掉落。"})
 	_register({"id": "mat_ancient_core", "display_name": "古代核心", "category": "material", "layer": 1,
 		"mass_kg": 1.2, "volume_units": 0.6, "max_stack": 10, "color": Color("#f0a848"), "shape_type": "crystal",
-		"description": "古代巡逻者与晶能浮石体内蕴含的高阶能量核心，用于打造高阶装备与设施。获取：击败古代巡逻者必定掉落，击败晶能浮石有几率掉落。"})
+		"description": "古代巡逻者与晶能浮石体内蕴含的高阶能量核心，用于打造高阶装备与设施。击败古代巡逻者必定掉落。晶能浮石首胜必掉，之后每次有 25% 概率掉落。"})
 	_register({"id": "mat_spore_sac", "display_name": "高能孢囊", "category": "material", "layer": 1,
 		"mass_kg": 0.28, "volume_units": 0.30, "max_stack": 20, "color": Color("#c94b5e"), "shape_type": "sphere",
 		"description": "巨型孢子花成熟的孢囊，富含粘稠致盲孢粉。可捣制孢子毒浆、精炼浓孢蚀液，或在工作台制作法杖构件「孢囊散射腔」。"})

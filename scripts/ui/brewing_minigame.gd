@@ -374,25 +374,18 @@ func _is_alchemy_recipe(recipe: Dictionary) -> bool:
 	return String(recipe.get("kind", "")) == "alchemy"
 
 func select_recipe_by_id(recipe_id: String) -> bool:
-	if recipe_id.is_empty() or _is_grinding or not _active_inputs.is_empty():
+	if _is_grinding or not _active_inputs.is_empty() or _network_refining:
 		return false
-	for r in RecipeUnlockManager.get_unlocked_mortar_recipes():
-		if String(r.get("id", "")) == recipe_id:
-			_selected_recipe = r
-			_mystery_mode = false
-			_mark_recipe_viewed(recipe_id)
-			_rebuild_recipe_list()
-			_refresh_ui()
-			return true
-	for ar in ItemDatabase.get_alchemy_recipes():
-		if String(ar.get("id", "")) == recipe_id and RecipeUnlockManager.is_unlocked(recipe_id):
-			_selected_recipe = ar
-			_mystery_mode = false
-			_mark_recipe_viewed(recipe_id)
-			_rebuild_recipe_list()
-			_refresh_ui()
-			return true
-	return false
+	var recipe := ItemDatabase.get_recipe(recipe_id)
+	if recipe.get("kind") not in ["mortar", "alchemy"] or RecipeUnlockManager.recipe_state(recipe) == RecipeUnlockManager.RecipeState.HIDDEN:
+		return false
+	_selected_recipe = recipe
+	_mystery_mode = false
+	if RecipeUnlockManager.is_unlocked(recipe_id):
+		_mark_recipe_viewed(recipe_id)
+	_rebuild_recipe_list()
+	_refresh_ui()
+	return true
 
 func _mark_recipe_viewed(recipe_id: String) -> void:
 	if recipe_id.is_empty():
@@ -1798,11 +1791,7 @@ func _update_item_tooltip() -> void:
 		return
 	var cursor := get_viewport().get_mouse_position() if is_inside_tree() else Vector2.ZERO
 	if _hovered_locked:
-		_item_tooltip.show_info({
-			"title": "未解锁的合成表",
-			"body": RecipeUnlockManager.unlock_hint(String(_hovered_control.get_meta("locked_recipe_id", ""))),
-			"accent": _UIPanelStyle.GOLD,
-		}, true, cursor)
+		_item_tooltip.show_info(_hovered_control.get_meta("locked_info"), true, cursor)
 		return
 	if _hovered_item_id.is_empty():
 		_item_tooltip.hide_tooltip(true)
@@ -1817,62 +1806,11 @@ func _attach_unread_glow(btn: Button, recipe_id: String) -> void:
 	btn.add_child(badge)
 	_unread_glow_overlays[recipe_id] = badge
 
-func _make_locked_recipe_row(recipe: Dictionary) -> PanelContainer:
-	var row := PanelContainer.new()
-	row.name = "LockedRecipeRow"
-	row.set_meta("locked_recipe_id", String(recipe.get("id", "")))
-	row.custom_minimum_size = Vector2(54, 58)
-	row.mouse_filter = Control.MOUSE_FILTER_STOP
-	row.tooltip_text = ""
-	var sb := _UIPanelStyle.recessed_slot_box(_UIPanelStyle.PAPER_WELL, 4, 4, 2, 2)
-	row.add_theme_stylebox_override("panel", sb)
-
-	var vb := VBoxContainer.new()
-	vb.alignment = BoxContainer.ALIGNMENT_CENTER
-	vb.add_theme_constant_override("separation", 1)
-	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_child(vb)
-
-	var icon_box := Control.new()
-	icon_box.custom_minimum_size = Vector2(36, 36)
-	icon_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	icon_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vb.add_child(icon_box)
-
-	var sil := TextureRect.new()
-	sil.name = "SilhouetteIcon"
-	sil.texture = Icons.get_icon(String(recipe.get("output_id", "")))
-	sil.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	sil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	sil.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	sil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	sil.self_modulate = Color(0.22, 0.24, 0.28, 0.88)
-	sil.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	icon_box.add_child(sil)
-
-	var qmark := Label.new()
-	qmark.name = "QuestionMark"
-	qmark.text = "?"
-	qmark.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	qmark.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	qmark.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	qmark.add_theme_font_size_override("font_size", 20)
-	qmark.add_theme_color_override("font_color", _UIPanelStyle.SLATE_SOFT)
-	qmark.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	icon_box.add_child(qmark)
-
-	var lbl := Label.new()
-	lbl.name = "LockedTitle"
-	lbl.text = "???"
-	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl.add_theme_font_size_override("font_size", 12)
-	lbl.add_theme_color_override("font_color", _UIPanelStyle.MUTED)
-	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vb.add_child(lbl)
-
-	row.mouse_entered.connect(func(): _set_locked_hover(row))
-	row.mouse_exited.connect(func(): _on_item_hover_exited(row))
-	return row
+func refresh_recipe_catalog() -> void:
+	if RecipeUnlockManager.recipe_state(_selected_recipe) == RecipeUnlockManager.RecipeState.HIDDEN:
+		_selected_recipe = {}
+	_rebuild_recipe_list()
+	_refresh_ui()
 
 func _rebuild_recipe_list() -> void:
 	if _hovered_control != null and (not is_instance_valid(_hovered_control) or _hovered_control.get_parent() == _recipe_list):
@@ -1899,13 +1837,7 @@ func _rebuild_recipe_list() -> void:
 		_attach_unread_glow(button, rid)
 		button.mouse_entered.connect(func(): _set_item_hover(out_id, -1, -1, button, note))
 		button.mouse_exited.connect(func(): _on_item_hover_exited(button))
-		var rec: Dictionary = recipe
-		button.pressed.connect(func():
-			_selected_recipe = rec
-			_mark_recipe_viewed(rid)
-			_rebuild_recipe_list()
-			_refresh_ui()
-		)
+		button.pressed.connect(select_recipe_by_id.bind(rid))
 
 	for recipe in ItemDatabase.get_alchemy_recipes():
 		if not RecipeUnlockManager.is_unlocked(recipe.id):
@@ -1939,14 +1871,7 @@ func _rebuild_recipe_list() -> void:
 		_attach_unread_glow(button, arid)
 		button.mouse_entered.connect(func(): _set_item_hover(out_id, -1, -1, button, note))
 		button.mouse_exited.connect(func(): _on_item_hover_exited(button))
-		var arec: Dictionary = recipe
-		button.pressed.connect(func():
-			_selected_recipe = arec
-			_mystery_mode = false
-			_mark_recipe_viewed(arid)
-			_rebuild_recipe_list()
-			_refresh_ui()
-		)
+		button.pressed.connect(select_recipe_by_id.bind(arid))
 
 	if _mystery_mode:
 		var mystery := Button.new()
@@ -1955,10 +1880,7 @@ func _rebuild_recipe_list() -> void:
 		mystery.disabled = true
 		_recipe_list.add_child(mystery)
 
-	for locked_r in RecipeUnlockManager.get_locked_mortar_recipes():
-		_recipe_list.add_child(_make_locked_recipe_row(locked_r))
-	for locked_ar in RecipeUnlockManager.get_locked_alchemy_recipes():
-		_recipe_list.add_child(_make_locked_recipe_row(locked_ar))
+	_add_locked_rows(_recipe_list, false)
 
 	_clear_row(_alchemy_box)
 	_alchemy_box.visible = false
@@ -1968,6 +1890,8 @@ func _rebuild_recipe_list() -> void:
 func _rebuild_recipe_drawer() -> void:
 	if _recipe_drawer_list == null:
 		return
+	if _hovered_locked:
+		_clear_item_hover()
 	_clear_row(_recipe_drawer_list)
 	var browse := _mode == "browse"
 	var station := _mode == "station"
@@ -2077,6 +2001,14 @@ func _rebuild_recipe_drawer() -> void:
 			_action_state(ref_btn, "精炼 %s" % title, reason)
 			ref_btn.pressed.connect(func(): _on_alchemy_refine(ar))
 			row.add_child(ref_btn)
+
+	_add_locked_rows(_recipe_drawer_list, true)
+
+func _add_locked_rows(parent: Control, drawer: bool) -> void:
+	var kinds := ["mortar"] if drawer and _mode != "station" else ["mortar", "alchemy"]
+	var busy := _is_grinding or not _active_inputs.is_empty() or _network_refining
+	Workshop.add_locked_recipes(parent, RecipeUnlockManager.locked_recipes(kinds),
+		String(_selected_recipe.get("id", "")), busy, select_recipe_by_id, _set_locked_hover, _on_item_hover_exited, drawer)
 
 func _refresh_recipe_preview() -> void:
 	var is_multi_mix := bool(_active_plan.get("valid", false)) and (_active_plan.get("matches", []) as Array).size() > 1
@@ -2310,7 +2242,10 @@ func _refresh_mix_preview() -> void:
 
 	_mix_preview_effort_lbl.visible = true
 	_mix_preview_effort_lbl.add_theme_color_override("font_color", _UIPanelStyle.MUTED)
-	if is_alchemy:
+	if not RecipeUnlockManager.is_unlocked(_selected_recipe.id):
+		_mix_preview_effort_lbl.add_theme_color_override("font_color", _UIPanelStyle.GOLD)
+		_mix_preview_effort_lbl.text = "预览 · " + Workshop.preview_note(_selected_recipe)
+	elif is_alchemy:
 		_mix_preview_effort_lbl.text = "炼药台精炼 · 消耗耐久 %s" % ItemInstance.format_units(REFINEMENT_WEAR)
 	else:
 		var work_req := maxf(20.0, float(_selected_recipe.get("work_required", 100.0)))
@@ -2375,7 +2310,10 @@ func _refresh_ui() -> void:
 	var reason := ""
 	var start_desc := "按配方投入原料并开始捣药"
 	var stage_hint := "选择配方开始捣药，或从背包拖入原料。按住药杵向下敲击，或在碗底左右研磨。"
-	if is_alchemy_selected:
+	if not _mystery_mode and not _selected_recipe.is_empty() and not RecipeUnlockManager.is_unlocked(_selected_recipe.id):
+		reason = Workshop.preview_note(_selected_recipe)
+		stage_hint = reason
+	elif is_alchemy_selected:
 		var out_item := ItemDatabase.get_item(String(_selected_recipe.get("output_id", "")))
 		var title := out_item.display_name if out_item != null else String(_selected_recipe.get("name", ""))
 		start_desc = "精炼 %s（消耗炼药台 %s 点耐久）" % [title, ItemInstance.format_units(REFINEMENT_WEAR)]

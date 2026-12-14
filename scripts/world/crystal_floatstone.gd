@@ -1,5 +1,6 @@
 extends CharacterBody3D
 
+const HuntLoot := preload("res://scripts/data/hunt_loot.gd")
 const StatusEffects := preload("res://scripts/core/actor_status_effects.gd")
 const ALCHEMICAL_FORCES := preload("res://scripts/interaction/alchemical_forces.gd")
 const FloatstoneBoltScript := preload("res://scripts/world/floatstone_bolt.gd")
@@ -917,8 +918,7 @@ func apply_interaction(accepted: Dictionary, context: Dictionary) -> Dictionary:
 			get_tree().call_group("world_particles", "dust", global_position + Vector3.UP * 0.2, 1.2)
 			if RecipeUnlockManager.claim_first_win("crystal_floatstone") or _rng.randf() < 0.25:
 				get_tree().call_group("world_loot_spawners", "spawn_burst_loot", "mat_ancient_core", 1, global_position)
-			var secondary_id: String = ["mat_parts", "mat_crystal"][_rng.randi_range(0, 1)]
-			get_tree().call_group("world_loot_spawners", "spawn_burst_loot", secondary_id, 1, global_position)
+			HuntLoot.spawn(self, "crystal_floatstone", _rng)
 		queue_free()
 	else:
 		if direct_hit:
@@ -968,6 +968,7 @@ func get_hover_info(detailed: bool) -> Dictionary:
 	var body := "古代浮游晶石"
 	if detailed:
 		body = "悬浮于低空的结晶异体，受惊苏醒后会与目标拉开距离，凝聚并齐射锐利晶刺。\n晶壳 %.0f / %.0f" % [hp, MAX_HP]
+		body += "\n击败可得%s。首胜必掉古代核心，之后有 25%% 概率掉落。" % HuntLoot.describe("crystal_floatstone")
 		var status := effects.describe()
 		if not status.is_empty():
 			body += "\n" + status

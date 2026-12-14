@@ -173,7 +173,7 @@ func has_available_workbench(minimum_tier: int = 1) -> bool:
 	return find_nearby_workbench(minimum_tier) != null
 
 func _required_station_tier(recipe: Dictionary) -> int:
-	return int(recipe.get("station_tier", 1 if recipe.get("requires_workbench", false) else 0))
+	return _CraftChain.get_recipe_station_tier(recipe)
 
 func _required_station_name(recipe: Dictionary) -> String:
 	return ItemDatabase.get_station_tier_name(_required_station_tier(recipe))
@@ -247,18 +247,19 @@ func open_panel(station: PhysicalItem = null) -> void:
 	_bar_canvas.queue_redraw()
 
 func select_recipe_by_id(recipe_id: String) -> bool:
-	if recipe_id.is_empty() or _is_forging:
+	if _is_forging:
 		return false
-	for r in RecipeUnlockManager.get_unlocked_craft_recipes():
-		if String(r.get("id", "")) == recipe_id:
-			_selected_recipe = r
-			_last_cursor = -1.0
-			_last_result_text = ""
-			_mark_recipe_viewed(recipe_id)
-			_rebuild_recipe_list()
-			_refresh_ui()
-			return true
-	return false
+	var recipe := ItemDatabase.get_recipe(recipe_id)
+	if recipe.get("kind") != "craft" or RecipeUnlockManager.recipe_state(recipe) == RecipeUnlockManager.RecipeState.HIDDEN:
+		return false
+	_selected_recipe = recipe
+	_last_cursor = -1.0
+	_last_result_text = ""
+	if RecipeUnlockManager.is_unlocked(recipe_id):
+		_mark_recipe_viewed(recipe_id)
+	_rebuild_recipe_list()
+	_refresh_ui()
+	return true
 
 func _mark_recipe_viewed(recipe_id: String) -> void:
 	if recipe_id.is_empty():
@@ -677,11 +678,7 @@ func _update_item_tooltip() -> void:
 		return
 	if _hovered_locked:
 		var cursor := get_viewport().get_mouse_position() if is_inside_tree() else Vector2.ZERO
-		_item_tooltip.show_info({
-			"title": "未解锁的合成表",
-			"body": RecipeUnlockManager.unlock_hint(String(_hovered_control.get_meta("locked_recipe_id", ""))),
-			"accent": _UIPanelStyle.GOLD,
-		}, true, cursor)
+		_item_tooltip.show_info(_hovered_control.get_meta("locked_info"), true, cursor)
 		return
 	if _hovered_item_id.is_empty():
 		_item_tooltip.hide_tooltip()
@@ -776,7 +773,7 @@ func _update_3d_preview_item(item_id: String) -> void:
 		return
 	_current_preview_id = item_id
 	if _blueprint_icon != null:
-		_blueprint_icon.texture = Icons.get_icon(item_id)
+		_blueprint_icon.texture = null if item_id.is_empty() else Icons.get_icon(item_id)
 		_sync_stage_visibility()
 	for c in _item_holder.get_children():
 		c.queue_free()
@@ -811,62 +808,11 @@ func _attach_unread_glow(btn: Button, recipe_id: String) -> void:
 	btn.add_child(badge)
 	_unread_glow_overlays[recipe_id] = badge
 
-func _make_locked_recipe_row(recipe: Dictionary) -> PanelContainer:
-	var row := PanelContainer.new()
-	row.name = "LockedRecipeRow"
-	row.set_meta("locked_recipe_id", String(recipe.get("id", "")))
-	row.custom_minimum_size = Vector2(54, 58)
-	row.mouse_filter = Control.MOUSE_FILTER_STOP
-	row.tooltip_text = ""
-	var sb := _UIPanelStyle.recessed_slot_box(_UIPanelStyle.PAPER_WELL, 4, 4, 2, 2)
-	row.add_theme_stylebox_override("panel", sb)
-
-	var vb := VBoxContainer.new()
-	vb.alignment = BoxContainer.ALIGNMENT_CENTER
-	vb.add_theme_constant_override("separation", 1)
-	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_child(vb)
-
-	var icon_box := Control.new()
-	icon_box.custom_minimum_size = Vector2(36, 36)
-	icon_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	icon_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vb.add_child(icon_box)
-
-	var sil := TextureRect.new()
-	sil.name = "SilhouetteIcon"
-	sil.texture = Icons.get_icon(String(recipe.get("output_id", "")))
-	sil.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	sil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	sil.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	sil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	sil.self_modulate = Color(0.22, 0.24, 0.28, 0.88)
-	sil.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	icon_box.add_child(sil)
-
-	var qmark := Label.new()
-	qmark.name = "QuestionMark"
-	qmark.text = "?"
-	qmark.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	qmark.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	qmark.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	qmark.add_theme_font_size_override("font_size", 20)
-	qmark.add_theme_color_override("font_color", _UIPanelStyle.SLATE_SOFT)
-	qmark.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	icon_box.add_child(qmark)
-
-	var lbl := Label.new()
-	lbl.name = "LockedTitle"
-	lbl.text = "???"
-	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl.add_theme_font_size_override("font_size", 12)
-	lbl.add_theme_color_override("font_color", _UIPanelStyle.MUTED)
-	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vb.add_child(lbl)
-
-	row.mouse_entered.connect(func(): _set_locked_hover(row))
-	row.mouse_exited.connect(func(): _on_item_hover_exited(row))
-	return row
+func refresh_recipe_catalog() -> void:
+	if RecipeUnlockManager.recipe_state(_selected_recipe) == RecipeUnlockManager.RecipeState.HIDDEN:
+		_selected_recipe = {}
+	_rebuild_recipe_list()
+	_refresh_ui()
 
 func _rebuild_recipe_list() -> void:
 	_unread_glow_overlays.clear()
@@ -895,18 +841,9 @@ func _rebuild_recipe_list() -> void:
 		_attach_unread_glow(btn, rid)
 		btn.mouse_entered.connect(func(): _set_item_hover(out_id, -1, -1, btn, note))
 		btn.mouse_exited.connect(func(): _on_item_hover_exited(btn))
-		var rec: Dictionary = r
-		btn.pressed.connect(func():
-			if not _is_forging:
-				_selected_recipe = rec
-				_last_cursor = -1.0
-				_last_result_text = ""
-				_mark_recipe_viewed(rid)
-				_rebuild_recipe_list()
-				_refresh_ui()
-		)
-	for r in RecipeUnlockManager.get_locked_craft_recipes():
-		_recipe_list.add_child(_make_locked_recipe_row(r))
+		btn.pressed.connect(select_recipe_by_id.bind(rid))
+	Workshop.add_locked_recipes(_recipe_list, RecipeUnlockManager.get_locked_craft_recipes(),
+		String(_selected_recipe.get("id", "")), _is_forging, select_recipe_by_id, _set_locked_hover, _on_item_hover_exited)
 
 func _sync_stage_visibility() -> void:
 	if _blueprint_icon != null:
@@ -942,11 +879,21 @@ func _refresh_ui() -> void:
 	if _selected_recipe.is_empty():
 		_start_btn.disabled = true
 		_start_btn.tooltip_text = "尚未解锁制作配方"
+		_recipe_title_lbl.text = ""
+		_update_3d_preview_item("")
+		_output_count_icon.tooltip_text = ""
+		_mass_icon.tooltip_text = ""
+		_bar_canvas.tooltip_text = ""
+		_vp_container.tooltip_text = ""
+		for child in _ingredient_list.get_children():
+			_ingredient_list.remove_child(child)
+			child.queue_free()
 		if _chain_note_lbl != null:
 			_chain_note_lbl.visible = false
 			_chain_note_lbl.text = ""
 		return
 	_update_3d_preview_item(String(_selected_recipe.get("output_id", "")))
+	var preview := not RecipeUnlockManager.is_unlocked(_selected_recipe.id)
 	_recipe_title_lbl.text = String(_selected_recipe["name"])
 	var product := ItemDatabase.get_item(String(_selected_recipe.output_id))
 	_blueprint_icon.tooltip_text = ""
@@ -997,20 +944,23 @@ func _refresh_ui() -> void:
 
 	var chain_summary := _format_chain_summary(plan) if (has_mat and used_chain) else ""
 	if _chain_note_lbl != null:
-		_chain_note_lbl.visible = not chain_summary.is_empty()
-		_chain_note_lbl.text = chain_summary
+		_chain_note_lbl.visible = preview or not chain_summary.is_empty()
+		_chain_note_lbl.add_theme_color_override("font_color", _UIPanelStyle.GOLD if preview else _UIPanelStyle.MINT)
+		_chain_note_lbl.text = "预览 · " + Workshop.preview_note(_selected_recipe) if preview else chain_summary
 
 	var locked := _needs_station(_selected_recipe)
-	_start_btn.disabled = _is_forging or locked or not has_mat
+	_start_btn.disabled = preview or _is_forging or locked or not has_mat
 
 	_start_btn.tooltip_text = ("开始锻造（链式合成）\n" + chain_summary + "\n" + STRIKE_HINT) if (used_chain and has_mat) else ("开始锻造\n" + STRIKE_HINT)
-	if _is_forging:
+	if preview:
+		_start_btn.tooltip_text = Workshop.preview_note(_selected_recipe)
+	elif _is_forging:
 		_start_btn.tooltip_text = STRIKE_HINT
 	elif locked:
 		_start_btn.tooltip_text = "需要靠近%s才能制作此物品。" % _required_station_name(_selected_recipe)
 	elif not has_mat:
 		_start_btn.tooltip_text = "材料不足。将指针移到原料上可查看所需数量。"
-	_bar_canvas.tooltip_text = STRIKE_HINT if _last_result_text.is_empty() else _last_result_text
+	_bar_canvas.tooltip_text = _start_btn.tooltip_text if preview else (STRIKE_HINT if _last_result_text.is_empty() else _last_result_text)
 	_vp_container.tooltip_text = _bar_canvas.tooltip_text
 	_bar_canvas.queue_redraw()
 
@@ -1082,7 +1032,9 @@ func _release_strike() -> void:
 		_last_result_color = _UIPanelStyle.EMBER
 
 	var plan := _resolve_recipe(_selected_recipe)
-	if _needs_station(_selected_recipe):
+	if not RecipeUnlockManager.is_unlocked(_selected_recipe.id):
+		_last_result_text = "配方未解锁，材料已保留。"
+	elif _needs_station(_selected_recipe):
 		_last_result_text = "%s不可用，材料已保留。" % _required_station_name(_selected_recipe)
 	elif _CraftChain.consume_resolved(inventory, plan):
 		var out_id := String(_selected_recipe["output_id"])

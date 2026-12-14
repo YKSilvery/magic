@@ -1,6 +1,9 @@
 class_name RecipeUnlockManager
 extends Node
 
+# Presentation is derived, never saved or used as permission to consume materials.
+enum RecipeState { KNOWN, PREVIEW, HIDDEN }
+signal catalog_changed
 signal recipe_unlocked(recipe_id: String, kind: String)
 signal recipe_viewed(recipe_id: String)
 signal first_win(enemy: String, learned: Array[String])
@@ -39,6 +42,19 @@ static func enter_layer(layer: int) -> void:
 		var is_basic_liquid := (kind == "mortar" or kind == "alchemy")
 		if String(recipe.get("grade", "normal")) == "normal" and (int(recipe.get("layer", 1)) <= current_layer or is_basic_liquid):
 			_unlocked[recipe.id] = true
+	_notify_catalog_changed()
+
+static func _notify_catalog_changed() -> void:
+	if is_instance_valid(_active_instance):
+		_active_instance.catalog_changed.emit()
+
+static func recipe_state(recipe: Dictionary) -> RecipeState:
+	if recipe.is_empty():
+		return RecipeState.HIDDEN
+	# Normal basic liquids and explicitly granted recipes may already be known.
+	if is_unlocked(recipe.id):
+		return RecipeState.KNOWN
+	return RecipeState.PREVIEW if int(recipe.get("layer", 1)) <= current_layer else RecipeState.HIDDEN
 
 static func first_win_ids() -> Array:
 	ensure_init()
@@ -54,16 +70,24 @@ static func claim_first_win(enemy: String, silent := false) -> bool:
 		if not is_unlocked(id):
 			_unlocked[id] = true
 			ids.append(id)
+	_notify_catalog_changed()
 	if not silent and is_instance_valid(_active_instance):
 		_active_instance.first_win.emit(enemy, ids)
 	return true
 
 static func unlock_hint(id: String) -> String:
-	var enemy := String(ItemDatabase.get_recipe(id).get("first_win", ""))
-	if enemy.is_empty():
-		return "在认知祭坛用认知水晶与对应样本研究。"
-	var reward: Dictionary = ItemDatabase.FIRST_WINS[enemy]
-	return "首次击败%s自动掌握%s。进入下一层后也可在认知祭坛补学。" % [reward.enemy, reward.tech]
+	var recipe := ItemDatabase.get_recipe(id)
+	if recipe_state(recipe) == RecipeState.HIDDEN:
+		return "抵达后续层后可查看配方。"
+	if is_unlocked(id):
+		return ""
+	var enemy := String(recipe.get("first_win", ""))
+	if not enemy.is_empty() and not _first_wins.has(enemy):
+		var hint := "首次击败%s解锁" % ItemDatabase.FIRST_WINS[enemy].enemy
+		if current_layer > int(recipe.layer):
+			hint += "，也可在认知祭坛补学"
+		return hint
+	return "在认知祭坛投入认知水晶和一种配方材料研究"
 
 static func is_unlocked(recipe_id: String) -> bool:
 	ensure_init()
@@ -79,23 +103,27 @@ static func unlock_recipe(recipe_id: String) -> bool:
 static func _can_research(recipe: Dictionary) -> bool:
 	return recipe.grade == "advanced" and int(recipe.layer) <= current_layer and not is_unlocked(recipe.id)
 
-static func _grant(recipe: Dictionary) -> bool:
+static func _grant(recipe: Dictionary, notify_catalog := true) -> bool:
 	var recipe_id := String(recipe.id)
 	if is_unlocked(recipe_id):
 		return false
 	_unlocked[recipe_id] = true
+	if notify_catalog:
+		_notify_catalog_changed()
 	if _active_instance != null and is_instance_valid(_active_instance):
 		_active_instance.recipe_unlocked.emit(recipe_id, recipe.kind)
 	return true
 
 static func lock_recipe(recipe_id: String) -> void:
 	ensure_init()
-	_unlocked.erase(recipe_id)
+	if _unlocked.erase(recipe_id):
+		_notify_catalog_changed()
 
 static func unlock_all() -> void:
 	ensure_init()
 	for recipe in ItemDatabase.get_all_recipes():
-		_grant(recipe)
+		_grant(recipe, false)
+	_notify_catalog_changed()
 
 static func get_unlocked_mortar_recipes() -> Array[Dictionary]:
 	ensure_init()
@@ -119,7 +147,7 @@ static func is_viewed(recipe_id: String) -> bool:
 
 static func mark_viewed(recipe_id: String) -> void:
 	ensure_init()
-	if recipe_id.is_empty() or bool(_viewed.get(recipe_id, false)):
+	if not is_unlocked(recipe_id) or bool(_viewed.get(recipe_id, false)):
 		return
 	_viewed[recipe_id] = true
 	if _active_instance != null and is_instance_valid(_active_instance):
@@ -142,29 +170,29 @@ static func load_viewed_ids(ids: Array) -> void:
 		if not s.is_empty():
 			_viewed[s] = true
 
-static func get_locked_craft_recipes() -> Array[Dictionary]:
+static func locked_recipes(kinds: Array) -> Array[Dictionary]:
 	ensure_init()
-	var out: Array[Dictionary] = []
-	for r in ItemDatabase.get_craft_recipes():
-		if not is_unlocked(String(r["id"])) and int(r.get("layer", 1)) <= current_layer:
-			out.append(r)
-	return out
+	var previews: Array[Dictionary] = []
+	var hidden: Array[Dictionary] = []
+	for recipe in ItemDatabase.get_all_recipes():
+		if recipe.kind not in kinds:
+			continue
+		match recipe_state(recipe):
+			RecipeState.PREVIEW:
+				previews.append(recipe)
+			RecipeState.HIDDEN:
+				hidden.append(recipe)
+	previews.append_array(hidden)
+	return previews
+
+static func get_locked_craft_recipes() -> Array[Dictionary]:
+	return locked_recipes(["craft"])
 
 static func get_locked_mortar_recipes() -> Array[Dictionary]:
-	ensure_init()
-	var out: Array[Dictionary] = []
-	for r in ItemDatabase.get_mortar_recipes():
-		if not is_unlocked(String(r["id"])) and int(r.get("layer", 1)) <= current_layer:
-			out.append(r)
-	return out
+	return locked_recipes(["mortar"])
 
 static func get_locked_alchemy_recipes() -> Array[Dictionary]:
-	ensure_init()
-	var out: Array[Dictionary] = []
-	for r in ItemDatabase.get_alchemy_recipes():
-		if not is_unlocked(String(r["id"])) and int(r.get("layer", 1)) <= current_layer:
-			out.append(r)
-	return out
+	return locked_recipes(["alchemy"])
 
 static func research_choices(material_id: String = "") -> Array[String]:
 	ensure_init()

@@ -340,6 +340,11 @@ func _connect_signals() -> void:
 			_stop_wand_autofire()
 	)
 	if recipe_unlock_manager != null:
+		recipe_unlock_manager.catalog_changed.connect(func():
+			for panel in [crafting_ui, brewing_ui]:
+				if is_instance_valid(panel) and panel.visible:
+					panel.refresh_recipe_catalog()
+		, CONNECT_DEFERRED)
 		recipe_unlock_manager.recipe_unlocked.connect(func(recipe_id: String, kind: String):
 			if recipe_unlock_banner != null and not in_prep_lab:
 				recipe_unlock_banner.show_unlock(recipe_id, kind)

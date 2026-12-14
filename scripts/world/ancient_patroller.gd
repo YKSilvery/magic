@@ -1,5 +1,6 @@
 extends CharacterBody3D
 
+const HuntLoot := preload("res://scripts/data/hunt_loot.gd")
 const Precinct = preload("res://scripts/world/ancient_courtyard.gd")
 const StatusEffects := preload("res://scripts/core/actor_status_effects.gd")
 const ALCHEMICAL_FORCES := preload("res://scripts/interaction/alchemical_forces.gd")
@@ -1341,7 +1342,7 @@ func apply_interaction(accepted: Dictionary, context: Dictionary) -> Dictionary:
 			get_tree().call_group("world_particles", "dust", global_position + Vector3.UP * 0.1, 1.55)
 			RecipeUnlockManager.claim_first_win("ancient_patroller")
 			get_tree().call_group("world_loot_spawners", "spawn_burst_loot", "mat_ancient_core", 1, global_position)
-			get_tree().call_group("world_loot_spawners", "spawn_burst_loot", ["mat_metal", "mat_parts", "mat_crystal"][_rng.randi_range(0, 2)], 1, global_position)
+			HuntLoot.spawn(self, "ancient_patroller", _rng)
 			var mod: ItemInstance = TreasureChest.roll_enemy_wand_module(1, _rng)
 			if mod != null:
 				get_tree().call_group("world_loot_spawners", "spawn_burst_loot", mod.item_id, 1, global_position)
@@ -1392,6 +1393,7 @@ func get_hover_info(detailed: bool) -> Dictionary:
 	var body := "古代机关"
 	if detailed:
 		body = "遗迹中仍在运转的古老构装体，躯壳沉重，会沿固定轨迹巡弋并驱逐入侵者。\n机壳 %.0f / %.0f" % [hp, MAX_HP]
+		body += "\n击败可得古代核心 ×1、%s，还有机会获得法杖构件。" % HuntLoot.describe("ancient_patroller")
 		var status := effects.describe()
 		if not status.is_empty():
 			body += "\n" + status

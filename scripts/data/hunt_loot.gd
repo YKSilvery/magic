@@ -1,6 +1,6 @@
 extends RefCounted
 
-# Only renewable, ordinary materials. First wins, unique drops and bonus rolls
+# Only ordinary materials. First wins, unique drops and bonus rolls
 # remain on their existing paths. Use -- --hunt-baseline for a control run.
 const CONTROL := {
 	"pillar": {"mat_parts": Vector2i(1, 2), "mat_crystal": Vector2i(1, 1)},
@@ -13,14 +13,33 @@ const TRIAL := {
 	"frog": {"mat_moss": Vector2i(3, 5), "mat_bubble_fruit": Vector2i(2, 3)},
 }
 
+# Ancient enemies used to roll just one of these materials.
+const ANCIENT_CHOICES := {
+	"crystal_floatstone": ["mat_parts", "mat_crystal"],
+	"ancient_patroller": ["mat_metal", "mat_parts", "mat_crystal"],
+}
+const ANCIENT_TRIAL := {
+	"crystal_floatstone": {"mat_parts": Vector2i(1, 2), "mat_crystal": Vector2i(2, 3)},
+	"ancient_patroller": {"mat_parts": Vector2i(3, 5), "mat_metal": Vector2i(2, 4)},
+}
+
 static var use_control := OS.get_cmdline_user_args().has("--hunt-baseline")
 
 static func trial_enabled() -> bool:
 	return RecipeUnlockManager.current_layer == 1 and not use_control
 
+static func _ranges(kind: String, trial: bool) -> Dictionary:
+	if ANCIENT_TRIAL.has(kind):
+		return ANCIENT_TRIAL[kind]
+	return TRIAL[kind] if trial else CONTROL[kind]
+
 static func roll(kind: String, rng: RandomNumberGenerator, trial: bool) -> Dictionary:
 	var drops := {}
-	var ranges: Dictionary = TRIAL[kind] if trial else CONTROL[kind]
+	if not trial and ANCIENT_CHOICES.has(kind):
+		var choices: Array = ANCIENT_CHOICES[kind]
+		drops[choices[rng.randi_range(0, choices.size() - 1)]] = 1
+		return drops
+	var ranges := _ranges(kind, trial)
 	for id in ranges:
 		var bounds: Vector2i = ranges[id]
 		drops[id] = bounds.x if bounds.x == bounds.y else rng.randi_range(bounds.x, bounds.y)
@@ -39,8 +58,12 @@ static func spawn(actor: Node3D, kind: String, rng: RandomNumberGenerator) -> vo
 		actor.get_tree().call_group("world_loot_spawners", "spawn_burst_loot", id, drops[id], actor.global_position)
 
 static func describe(kind: String) -> String:
-	var ranges: Dictionary = TRIAL[kind] if trial_enabled() else CONTROL[kind]
 	var items := PackedStringArray()
+	if not trial_enabled() and ANCIENT_CHOICES.has(kind):
+		for id in ANCIENT_CHOICES[kind]:
+			items.append(ItemDatabase.get_item(id).display_name)
+		return "、".join(items) + "中的随机一种 ×1"
+	var ranges := _ranges(kind, trial_enabled())
 	for id in ranges:
 		var bounds: Vector2i = ranges[id]
 		var quantity := str(bounds.x) if bounds.x == bounds.y else "%d–%d" % [bounds.x, bounds.y]
