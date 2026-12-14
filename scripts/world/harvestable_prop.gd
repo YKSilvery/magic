@@ -185,6 +185,7 @@ func get_hover_info(detailed: bool) -> Dictionary:
 
 
 func trigger_hit_shake(intensity: float = 0.14, duration: float = 0.28, hit_dir: Vector3 = Vector3.ZERO) -> void:
+	set_process(true)
 	if _shake_fx == null:
 		_shake_fx = ShakeFXScript.new()
 	var dir_2d := Vector2(hit_dir.x, hit_dir.z)
@@ -199,6 +200,7 @@ func get_active_leaf_count() -> int:
 	return _active_leaves.size()
 
 func _spawn_falling_leaves(count: int = 12) -> void:
+	set_process(true)
 	if count <= 0:
 		return
 	if _leaf_fx_root == null or not is_instance_valid(_leaf_fx_root):
@@ -315,6 +317,8 @@ func _process(delta: float) -> void:
 			_shake_was_active = false
 
 	_update_leaves(delta)
+	if not _shake_was_active and _active_leaves.is_empty():
+		set_process(false)
 
 func get_interaction_responses(_context: Dictionary) -> Dictionary:
 	if is_depleted or is_collapsed_disabled:

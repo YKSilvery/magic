@@ -117,143 +117,11 @@ var _root_attach_offsets: Array[Vector3] = []
 var _throat_mat: ShaderMaterial = null
 var _rim_mat: ShaderMaterial = null
 var _shell_materials: Array[ShaderMaterial] = []
-var _slam_ring: MeshInstance3D = null
-var _slam_ring_mat: StandardMaterial3D = null
-var _slam_fill: MeshInstance3D = null
-var _slam_fill_mat: ShaderMaterial = null
-var _slam_telegraph_baked_pos := Vector3.INF
+var _slam: GroundTelegraph
 var _hp_bar_mesh: MeshInstance3D = null
 var _hp_bar_mat: ShaderMaterial = null
 
-static var _telegraph_fill_shader: Shader = null
-
-static func _get_telegraph_fill_shader() -> Shader:
-	if _telegraph_fill_shader == null:
-		_telegraph_fill_shader = Shader.new()
-		_telegraph_fill_shader.code = """
-shader_type spatial;
-render_mode unshaded, cull_disabled, depth_draw_never;
-uniform vec4 tint_color : source_color = vec4(0.95, 0.24, 0.14, 0.22);
-uniform float fill_progress = 1.0;
-void fragment() {
-	if (UV.x > fill_progress) {
-		discard;
-	}
-	ALBEDO = tint_color.rgb;
-	ALPHA = tint_color.a;
-}
-"""
-	return _telegraph_fill_shader
-
-static func sample_telegraph_surface_y(world: Node, wx: float, wz: float, fallback_y: float) -> float:
-	var y := fallback_y
-	if world != null and is_instance_valid(world):
-		var probe := Vector3(wx, fallback_y, wz)
-		if world.has_method("get_ground_height_at"):
-			y = float(world.get_ground_height_at(probe))
-		if world.has_method("get_water_depth_at") and float(world.get_water_depth_at(probe)) > 0.0 and y < WorldController.WATER_LEVEL:
-			y = WorldController.WATER_LEVEL
-	return y
-
-static func build_conforming_ring_mesh(
-	world: Node,
-	center: Vector3,
-	outer_radius: float,
-	band_width: float,
-	y_offset: float = 0.11,
-	segments: int = 36
-) -> ArrayMesh:
-	var inner_r := maxf(0.05, outer_radius - band_width)
-	var verts := PackedVector3Array()
-	var uvs := PackedVector2Array()
-	var indices := PackedInt32Array()
-	verts.resize((segments + 1) * 2)
-	uvs.resize((segments + 1) * 2)
-	for i in range(segments + 1):
-		var t := float(i) / float(segments)
-		var angle := t * TAU
-		var ca := cos(angle)
-		var sa := sin(angle)
-		var ix := ca * inner_r
-		var iz := sa * inner_r
-		var ox := ca * outer_radius
-		var oz := sa * outer_radius
-		var iy := sample_telegraph_surface_y(world, center.x + ix, center.z + iz, center.y) - center.y + y_offset
-		var oy := sample_telegraph_surface_y(world, center.x + ox, center.z + oz, center.y) - center.y + y_offset
-		verts[i * 2] = Vector3(ix, iy, iz)
-		verts[i * 2 + 1] = Vector3(ox, oy, oz)
-		uvs[i * 2] = Vector2(0.0, t)
-		uvs[i * 2 + 1] = Vector2(1.0, t)
-	indices.resize(segments * 6)
-	for i in range(segments):
-		var a := i * 2
-		var b := a + 1
-		var c := a + 2
-		var d := a + 3
-		indices[i * 6] = a
-		indices[i * 6 + 1] = b
-		indices[i * 6 + 2] = c
-		indices[i * 6 + 3] = b
-		indices[i * 6 + 4] = d
-		indices[i * 6 + 5] = c
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = verts
-	arrays[Mesh.ARRAY_TEX_UV] = uvs
-	arrays[Mesh.ARRAY_INDEX] = indices
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	return mesh
-
-static func build_conforming_disc_mesh(
-	world: Node,
-	center: Vector3,
-	outer_radius: float,
-	y_offset: float = 0.07,
-	segments: int = 36,
-	rings: int = 4
-) -> ArrayMesh:
-	var verts := PackedVector3Array()
-	var uvs := PackedVector2Array()
-	var indices := PackedInt32Array()
-	var stride := segments + 1
-	verts.resize((rings + 1) * stride)
-	uvs.resize((rings + 1) * stride)
-	for r_idx in range(rings + 1):
-		var r_norm := float(r_idx) / float(rings)
-		var r := outer_radius * r_norm
-		for s_idx in range(stride):
-			var t := float(s_idx) / float(segments)
-			var angle := t * TAU
-			var dx := cos(angle) * r
-			var dz := sin(angle) * r
-			var dy := sample_telegraph_surface_y(world, center.x + dx, center.z + dz, center.y) - center.y + y_offset
-			var idx := r_idx * stride + s_idx
-			verts[idx] = Vector3(dx, dy, dz)
-			uvs[idx] = Vector2(r_norm, t)
-	indices.resize(rings * segments * 6)
-	var out_i := 0
-	for r_idx in range(rings):
-		for s_idx in range(segments):
-			var a := r_idx * stride + s_idx
-			var b := (r_idx + 1) * stride + s_idx
-			var c := a + 1
-			var d := b + 1
-			indices[out_i] = a
-			indices[out_i + 1] = b
-			indices[out_i + 2] = c
-			indices[out_i + 3] = b
-			indices[out_i + 4] = d
-			indices[out_i + 5] = c
-			out_i += 6
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = verts
-	arrays[Mesh.ARRAY_TEX_UV] = uvs
-	arrays[Mesh.ARRAY_INDEX] = indices
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	return mesh
+const GroundTelegraph := preload("res://scripts/visual/ground_telegraph.gd")
 
 var _rng := RandomNumberGenerator.new()
 var _hit_loot_damage := 0.0
@@ -282,10 +150,7 @@ class SporePellet extends "res://scripts/world/enemy_projectile.gd":
 	var _trail_accum := 0.0
 	var _world: Node = null
 	var _orb_root: Node3D = null
-	var _telegraph_ring: MeshInstance3D = null
-	var _telegraph_mat: StandardMaterial3D = null
-	var _telegraph_fill: MeshInstance3D = null
-	var _telegraph_fill_mat: ShaderMaterial = null
+	var _marker: GroundTelegraph
 
 	func launch_visual(
 		start: Vector3,
@@ -370,53 +235,22 @@ class SporePellet extends "res://scripts/world/enemy_projectile.gd":
 	func _build_telegraph() -> void:
 		if not _landing.is_finite():
 			return
-		_landing.y = GiantSporeFlower.sample_telegraph_surface_y(_world, _landing.x, _landing.z, _landing.y)
-
-		_telegraph_ring = MeshInstance3D.new()
-		_telegraph_ring.name = "LandingTelegraph"
-		_telegraph_ring.top_level = true
-		_telegraph_ring.mesh = GiantSporeFlower.build_conforming_ring_mesh(_world, _landing, _splash_radius, 0.13, 0.11, 32)
-		_telegraph_mat = StandardMaterial3D.new()
-		_telegraph_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_telegraph_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		_telegraph_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		_telegraph_mat.render_priority = 4
-		_telegraph_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		_telegraph_mat.albedo_color = Color(0.92, 0.22, 0.48, 0.55)
-		_telegraph_ring.material_override = _telegraph_mat
-		_telegraph_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(_telegraph_ring)
-		_telegraph_ring.global_position = _landing
-		_telegraph_ring.global_rotation = Vector3.ZERO
-
-		_telegraph_fill = MeshInstance3D.new()
-		_telegraph_fill.name = "LandingTelegraphFill"
-		_telegraph_fill.top_level = true
-		_telegraph_fill.mesh = GiantSporeFlower.build_conforming_disc_mesh(_world, _landing, _splash_radius, 0.07, 32, 4)
-		_telegraph_fill_mat = ShaderMaterial.new()
-		_telegraph_fill_mat.shader = GiantSporeFlower._get_telegraph_fill_shader()
-		_telegraph_fill_mat.render_priority = 3
-		_telegraph_fill_mat.set_shader_parameter("tint_color", Color(0.88, 0.18, 0.44, 0.10))
-		_telegraph_fill_mat.set_shader_parameter("fill_progress", 0.16)
-		_telegraph_fill.material_override = _telegraph_fill_mat
-		_telegraph_fill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(_telegraph_fill)
-		_telegraph_fill.global_position = _landing
-		_telegraph_fill.global_rotation = Vector3.ZERO
+		_marker = GroundTelegraph.new(self, _splash_radius)
+		_marker.place(_world, _landing)
+		_landing.y = _marker.ring.global_position.y
+		_update_telegraph_visual()
 
 	func _update_telegraph_visual() -> void:
 		var progress := clampf(_time / _flight_time, 0.0, 1.0)
 		var pulse := 0.5 + 0.5 * sin(_time * 20.0)
 		var urgent := clampf((progress - 0.65) / 0.35, 0.0, 1.0)
-		if _telegraph_mat != null:
-			var ring_col := Color(0.92, 0.22, 0.48, 1.0).lerp(Color(1.0, 0.32, 0.56, 1.0), progress * 0.7)
-			ring_col.a = clampf(lerpf(0.45, 0.94, progress) + urgent * pulse * 0.08, 0.0, 0.98)
-			_telegraph_mat.albedo_color = ring_col
-		if _telegraph_fill_mat != null:
-			var fill_col := Color(0.88, 0.18, 0.44, 1.0).lerp(Color(0.98, 0.26, 0.50, 1.0), progress * 0.6)
-			fill_col.a = clampf(lerpf(0.10, 0.30, progress) * lerpf(1.0, 0.85 + 0.25 * pulse, urgent), 0.0, 0.38)
-			_telegraph_fill_mat.set_shader_parameter("tint_color", fill_col)
-			_telegraph_fill_mat.set_shader_parameter("fill_progress", lerpf(0.16, 1.0, progress))
+		if _marker == null:
+			return
+		var ring_col := Color(0.92, 0.22, 0.48).lerp(Color(1.0, 0.32, 0.56), progress * 0.7)
+		ring_col.a = clampf(lerpf(0.45, 0.94, progress) + urgent * pulse * 0.08, 0.0, 0.98)
+		var fill_col := Color(0.88, 0.18, 0.44).lerp(Color(0.98, 0.26, 0.50), progress * 0.6)
+		fill_col.a = clampf(lerpf(0.10, 0.30, progress) * lerpf(1.0, 0.85 + 0.25 * pulse, urgent), 0.0, 0.38)
+		_marker.paint(ring_col, fill_col, lerpf(0.16, 1.0, progress))
 
 	func _physics_process(delta: float) -> void:
 		if not is_inside_tree():
@@ -811,51 +645,9 @@ func _build_visuals() -> void:
 
 
 func _build_slam_telegraph() -> void:
-	_slam_ring = MeshInstance3D.new()
-	_slam_ring.name = "SlamTelegraphRing"
-	_slam_ring.top_level = true
-	_slam_ring_mat = StandardMaterial3D.new()
-	_slam_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_slam_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_slam_ring_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	_slam_ring_mat.render_priority = 4
-	_slam_ring_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_slam_ring_mat.albedo_color = Color(0.95, 0.28, 0.18, 0.72)
-	_slam_ring.material_override = _slam_ring_mat
-	_slam_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_slam_ring.visible = false
-	add_child(_slam_ring)
-
-	_slam_fill = MeshInstance3D.new()
-	_slam_fill.name = "SlamTelegraphFill"
-	_slam_fill.top_level = true
-	_slam_fill_mat = ShaderMaterial.new()
-	_slam_fill_mat.shader = _get_telegraph_fill_shader()
-	_slam_fill_mat.render_priority = 3
-	_slam_fill_mat.set_shader_parameter("tint_color", Color(0.95, 0.26, 0.16, 0.16))
-	_slam_fill_mat.set_shader_parameter("fill_progress", 0.35)
-	_slam_fill.material_override = _slam_fill_mat
-	_slam_fill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_slam_fill.visible = false
-	add_child(_slam_fill)
-	_slam_telegraph_baked_pos = Vector3.INF
-
-
-func _refresh_slam_telegraph_geometry() -> void:
-	if _slam_ring == null or _slam_fill == null or not is_inside_tree():
-		return
-	var center := global_position
-	if _slam_telegraph_baked_pos.is_finite() and _slam_telegraph_baked_pos.distance_squared_to(center) <= 0.0025:
-		return
-	var world := get_tree().get_first_node_in_group("world_controller")
-	center.y = sample_telegraph_surface_y(world, center.x, center.z, center.y)
-	_slam_ring.mesh = build_conforming_ring_mesh(world, center, SLAM_RADIUS, 0.16, 0.11, 40)
-	_slam_ring.global_position = center
-	_slam_ring.global_rotation = Vector3.ZERO
-	_slam_fill.mesh = build_conforming_disc_mesh(world, center, SLAM_RADIUS, 0.07, 40, 4)
-	_slam_fill.global_position = center
-	_slam_fill.global_rotation = Vector3.ZERO
-	_slam_telegraph_baked_pos = global_position
+	_slam = GroundTelegraph.new(self, SLAM_RADIUS, 0.16, 40, "SlamTelegraph")
+	_slam.paint(Color(0.95, 0.28, 0.18, 0.72), Color(0.95, 0.26, 0.16, 0.16), 0.35)
+	_set_telegraph_visible(false)
 
 
 func _make_cylinder(bottom_r: float, top_r: float, height: float, mat: Material) -> MeshInstance3D:
@@ -1214,12 +1006,12 @@ func _enter(next: int) -> void:
 
 
 func _set_telegraph_visible(on: bool) -> void:
-	if on:
-		_refresh_slam_telegraph_geometry()
-	if _slam_ring != null:
-		_slam_ring.visible = on
-	if _slam_fill != null:
-		_slam_fill.visible = on
+	if _slam == null:
+		return
+	if on and is_inside_tree():
+		_slam.place(get_tree().get_first_node_in_group("world_controller"), global_position)
+	_slam.ring.visible = on
+	_slam.fill.visible = on
 
 
 func _update_root_stretches(crown_y: float) -> void:
@@ -1243,6 +1035,8 @@ func _update_root_stretches(crown_y: float) -> void:
 
 
 func _animate_flower(delta: float) -> void:
+	if mode == Mode.DORMANT and ActorStatusVisuals.outside_view(self):
+		return
 	if _base_root == null or _crown_root == null or _stem_mesh == null or _throat_pivot == null:
 		return
 	_idle_phase += delta
@@ -1375,16 +1169,11 @@ func _animate_flower(delta: float) -> void:
 
 
 func _update_slam_telegraph_visual(scale_mult: float, alpha: float, apex_shudder: bool) -> void:
-	if _slam_ring == null or _slam_fill == null:
+	if _slam == null:
 		return
-	var progress := clampf(scale_mult, 0.1, 1.0)
-	if _slam_ring_mat != null:
-		var col := Color(1.0, 0.30, 0.16, clampf(alpha, 0.0, 0.95)) if apex_shudder else Color(0.92, 0.34, 0.18, clampf(alpha, 0.0, 0.85))
-		_slam_ring_mat.albedo_color = col
-	if _slam_fill_mat != null:
-		var fill_a := clampf(alpha * (0.28 if apex_shudder else 0.18), 0.0, 0.34)
-		_slam_fill_mat.set_shader_parameter("tint_color", Color(0.95, 0.24, 0.14, fill_a))
-		_slam_fill_mat.set_shader_parameter("fill_progress", progress)
+	var col := Color(1.0, 0.30, 0.16, clampf(alpha, 0.0, 0.95)) if apex_shudder else Color(0.92, 0.34, 0.18, clampf(alpha, 0.0, 0.85))
+	var fill_a := clampf(alpha * (0.28 if apex_shudder else 0.18), 0.0, 0.34)
+	_slam.paint(col, Color(0.95, 0.24, 0.14, fill_a), clampf(scale_mult, 0.1, 1.0))
 
 
 func _update_wetness(delta: float) -> void:
@@ -1416,7 +1205,17 @@ func blocks_wet_drip(point: Vector3, clearance: float) -> bool:
 	return center.distance_to(point) <= BODY_RADIUS + clearance
 
 
+var _idle_elapsed := 0.0
+
 func _physics_process(delta: float) -> void:
+	# Batch idle work only between perception checks on local, offscreen actors.
+	if mode == Mode.DORMANT and _dormant_timer > _idle_elapsed + delta and _hit_flash <= 0.0:
+		if effects.is_inactive() and (not multiplayer.has_multiplayer_peer() or multiplayer.multiplayer_peer is OfflineMultiplayerPeer) and ActorStatusVisuals.outside_view(self):
+			_idle_elapsed += delta
+			return
+	if mode == Mode.DORMANT and effects.is_inactive():
+		delta += _idle_elapsed
+	_idle_elapsed = 0.0
 	_update_hit_flash(delta)
 	_update_frost_visual(delta)
 	var network := _enemy_network()
@@ -1698,6 +1497,8 @@ func _tick_damage(dt: float) -> float:
 
 
 func tick_status_effects(dt: float) -> void:
+	if _flame_interval <= 0.0 and effects.is_inactive():
+		return
 	_flame_interval = maxf(0.0, _flame_interval - dt)
 	var burning := effects.get_strength(StatusEffects.BURNING)
 	if _flame_interval <= 0.0 and burning > 0.0 and hp > 0.0 and is_inside_tree():

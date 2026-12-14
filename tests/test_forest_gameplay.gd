@@ -67,12 +67,12 @@ func run() -> void:
 	var pick_at := game.camera_rig.camera.unproject_position(altar.global_position + Vector3.UP * 0.68)
 	game._handle_world_left_click(pick_at)
 	await frames(3)
-	check(game.research_ui.visible and player.input_locked_by_ui, "Selecting the real altar opens its modal from the world view")
+	check(game.research_ui.visible and player.input_locked_by_ui and game.inventory_ui.get_right_mode() == "research", "Selecting the real altar opens the backpack workspace")
 	if game.research_ui.visible:
-		for button: Button in game.research_ui._samples.get_children():
-			if button.tooltip_text.begins_with("金属矿物"):
-				button.pressed.emit()
-				break
+		game.research_ui._tabs[1].pressed.emit()
+		for stack in inv.stacks:
+			if stack.item_id in ["mat_metal", "cognition_crystal"]:
+				game.inventory_ui._grid_widget.item_clicked.emit({"inst": stack})
 		check(game.research_ui._submit.disabled and RecipeUnlockManager.is_unlocked("craft_advanced_platform")
 				and inv.get_item_count("mat_metal") == 1 and inv.get_item_count("cognition_crystal") == 1,
 				"The first-layer altar keeps both offerings when every available blueprint is already known")

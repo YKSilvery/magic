@@ -385,41 +385,63 @@ func _rebuild_visuals() -> void:
 	wick_orb.rings = 4
 	_wick_mesh = _add_part(_mesh_root, "WickCrystal", wick_orb, WICK_LOCAL_POS, Vector3.ZERO, _wick_mat)
 
-	_wick_halo_mat = StandardMaterial3D.new()
-	_wick_halo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_wick_halo_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	_wick_halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_wick_halo_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	_wick_halo_mat.cull_mode = BaseMaterial3D.CULL_FRONT
-	_wick_halo_mat.render_priority = 8
-	var halo_col := _get_variant_light_color()
-	_wick_halo_mat.albedo_color = Color(halo_col.r, halo_col.g, halo_col.b, 0.42)
-	var halo_sphere := SphereMesh.new()
-	halo_sphere.radius = 0.21
-	halo_sphere.height = 0.44
-	halo_sphere.radial_segments = 10
-	halo_sphere.rings = 6
-	_wick_halo_mesh = _add_part(_mesh_root, "WickGlowHalo", halo_sphere, WICK_LOCAL_POS, Vector3.ZERO, _wick_halo_mat)
-	_wick_halo_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_wick_halo_mesh = _make_halo(_mesh_root, _get_variant_light_color())
+	_wick_halo_mat = _wick_halo_mesh.material_override as StandardMaterial3D
 	_wick_halo_mesh.visible = false
 
 	# 7. Variant-specific visual landmarks
 	_build_variant_details(_mesh_root)
 
 	# 8. OmniLight3D for warm illumination when lit
-	_omni_light = OmniLight3D.new()
-	_omni_light.name = "LanternOmniLight"
-	_omni_light.position = WICK_LOCAL_POS + Vector3(0.0, 0.04, 0.0)
-	_omni_light.light_color = _get_variant_light_color()
-	_omni_light.light_energy = 0.0
-	_omni_light.omni_range = 11.5
-	_omni_light.omni_attenuation = 1.25
-	_omni_light.shadow_enabled = false
+	_omni_light = _make_light(_get_variant_light_color())
 	_omni_light.visible = false
 	add_child(_omni_light)
 
 	_bind_toon_world_fixtures(self)
 	_visuals_built = true
+
+
+static func _make_halo(parent: Node3D, halo_col: Color) -> MeshInstance3D:
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.cull_mode = BaseMaterial3D.CULL_FRONT
+	mat.render_priority = 8
+	mat.albedo_color = Color(halo_col.r, halo_col.g, halo_col.b, 0.42)
+	var halo_sphere := SphereMesh.new()
+	halo_sphere.radius = 0.21
+	halo_sphere.height = 0.44
+	halo_sphere.radial_segments = 10
+	halo_sphere.rings = 6
+	var halo := _add_part(parent, "WickGlowHalo", halo_sphere, WICK_LOCAL_POS, Vector3.ZERO, mat)
+	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return halo
+
+
+static func _make_light(color: Color) -> OmniLight3D:
+	var light := OmniLight3D.new()
+	light.name = "LanternOmniLight"
+	light.position = WICK_LOCAL_POS + Vector3(0.0, 0.04, 0.0)
+	light.light_color = color
+	light.light_energy = 0.0
+	light.omni_range = 11.5
+	light.omni_attenuation = 1.25
+	light.shadow_enabled = false
+	return light
+
+
+static func prewarm_visuals(parent: Node3D) -> void:
+	# Render the same resources without registering an interactable or awarding loot.
+	var color := Color(1.0, 0.86, 0.44)
+	_make_halo(parent, color)
+	var light := _make_light(color)
+	light.light_energy = 2.45
+	parent.add_child(light)
+	var origin := parent.to_global(WICK_LOCAL_POS)
+	GuideStream.spawn_stream(parent, origin, origin + Vector3.RIGHT * 4.0, color, 1)
+	GuideStream.spawn_ambient_burst(parent, origin, color, 2)
 
 
 func _build_variant_details(parent: Node3D) -> void:

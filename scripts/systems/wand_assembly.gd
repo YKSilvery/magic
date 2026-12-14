@@ -947,8 +947,7 @@ static func _apply_reflux_save_to_delivery(wand: ItemInstance, delivery: Diction
 
 static func _build_streams_from_outlets(
 	outlet_map: Dictionary,
-	coupler_side_packets: Dictionary = {},
-	outlet_layout: String = "fan"
+	coupler_side_packets: Dictionary = {}
 ) -> Array[Dictionary]:
 	var streams: Array[Dictionary] = []
 	if outlet_map.is_empty():
@@ -1117,19 +1116,8 @@ static func _build_streams_from_outlets(
 		var power_scale := maxf(0.1, merge_power * potency_mult)
 		var pierce_count := maxi(0, merge_pierce + extra_pierce)
 
-		var angle_offset_deg := 0.0
-		var lateral_offset := 0.0
-		if outlet_layout == "parallel":
-			lateral_offset = (float(idx) - float(count - 1) * 0.5) * 0.45
-		else:
-			if count == 2:
-				angle_offset_deg = -10.0 if idx == 0 else 10.0
-			elif count == 3:
-				angle_offset_deg = -14.0 if idx == 0 else (0.0 if idx == 1 else 14.0)
-			elif count > 3:
-				var spread := minf(14.0 + 3.0 * float(count - 3), 24.0)
-				angle_offset_deg = lerpf(-spread, spread, float(idx) / float(count - 1))
-		angle_offset_deg += angle_add
+		# Outlets translate the launch point; only installed modules change aim.
+		var lateral_offset := (float(idx) - float(count - 1) * 0.5) * 0.45
 
 		var inlet_shares := _normalize_inlet_shares(agg_weights)
 		if inlet_shares.is_empty() and not inlet_indices.is_empty():
@@ -1172,7 +1160,7 @@ static func _build_streams_from_outlets(
 			"power_scale": power_scale,
 			"potency_mult": potency_mult,
 			"pierce_count": pierce_count,
-			"angle_offset_deg": angle_offset_deg,
+			"angle_offset_deg": angle_add,
 			"lateral_offset": lateral_offset,
 			"delay_s": max_delay,
 			"cooldown_mult": cd_mult * form_cd_mult,
@@ -1226,6 +1214,42 @@ static func _build_cast_plan(streams: Array[Dictionary], is_ready: bool, wand: I
 		"inlet_doses": inlet_doses,
 		"deliveries": streams,
 	}
+
+
+# Trim open ends before routing: a matching neighbour alone must not take a
+# share of flow, light up, or occupy a turn on an alternator. Keep inlet and
+# outlet ports as external connections, including feeds to coupler side ports.
+static func _trim_open_branches(ports_map: Dictionary, inlets: Array, outlet_rows: Dictionary, grid_w: int) -> void:
+	var external := {}
+	for inlet in inlets:
+		var key := _cell_key(int(inlet.col), int(inlet.row))
+		var dir: int = SIDE_TO_DIR.get(inlet.side, DIR_LEFT)
+		if dir in ports_map.get(key, []):
+			external[key] = int(external.get(key, 0)) + 1
+	for row in outlet_rows:
+		var key := _cell_key(grid_w - 1, row)
+		if DIR_RIGHT in ports_map.get(key, []):
+			external[key] = int(external.get(key, 0)) + 1
+	var neighbours := {}
+	var pending: Array[String] = []
+	for key in ports_map:
+		var pos := String(key).split(",")
+		var links: Array[String] = []
+		for dir in ports_map[key]:
+			var offset := dir_offset(dir)
+			var other := _cell_key(int(pos[0]) + offset.x, int(pos[1]) + offset.y)
+			if opposite_dir(dir) in ports_map.get(other, []):
+				links.append(other)
+		neighbours[key] = links
+		if links.size() + int(external.get(key, 0)) < 2:
+			pending.append(key)
+	while not pending.is_empty():
+		var key: String = pending.pop_back()
+		ports_map.erase(key)
+		for other in neighbours[key]:
+			neighbours[other].erase(key)
+			if neighbours[other].size() + int(external.get(other, 0)) == 1:
+				pending.append(other)
 
 
 static func _trace_circuit_pass(
@@ -1559,6 +1583,7 @@ static func evaluate_circuit(wand: ItemInstance, extra_module_specs: Dictionary 
 	var dominant_color := _compute_dominant_color(combined_contents)
 	var cast_counter := get_cast_counter(wand)
 
+	_trim_open_branches(ports_map, inlets, outlet_row_set, grid_w)
 	var structural_trace := _trace_circuit_pass(
 		inlets, active_inlet_set, ports_map, module_map, outlet_row_set, grid_w, grid_h, false, cast_counter
 	)
@@ -1583,9 +1608,8 @@ static func evaluate_circuit(wand: ItemInstance, extra_module_specs: Dictionary 
 	var has_loop := bool(structural_trace["has_loop"]) or bool(active_trace["has_loop"])
 	var accumulator_skipped := bool(active_trace["accumulator_skipped"])
 
-	var outlet_layout := String(asm.get("outlet_layout", "fan"))
 	var structural_connected := not structural_outlet_map.is_empty()
-	var streams := _build_streams_from_outlets(active_outlet_map, active_coupler_side, outlet_layout) if has_liquid else ([] as Array[Dictionary])
+	var streams := _build_streams_from_outlets(active_outlet_map, active_coupler_side) if has_liquid else ([] as Array[Dictionary])
 	var is_connected := (not streams.is_empty() or (accumulator_skipped and structural_connected)) if has_liquid else structural_connected
 
 	var is_ready := false
@@ -1609,7 +1633,7 @@ static func evaluate_circuit(wand: ItemInstance, extra_module_specs: Dictionary 
 		active_plan["accumulator_period"] = int(active_trace.get("accumulator_period", 3))
 	var total_dose_per_shot := float(active_plan["total_dose_per_shot"])
 	if streams.is_empty() and structural_connected:
-		var preview_streams := _build_streams_from_outlets(structural_outlet_map, structural_coupler_side, outlet_layout)
+		var preview_streams := _build_streams_from_outlets(structural_outlet_map, structural_coupler_side)
 		var preview_plan := _build_cast_plan(preview_streams, false, wand)
 		total_dose_per_shot = float(preview_plan["total_dose_per_shot"])
 

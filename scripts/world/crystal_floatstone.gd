@@ -474,6 +474,8 @@ func _apply_face_offsets(offset: float) -> void:
 		_face_meshes[i].position = _face_normals[i] * offset
 
 func _animate_shell(delta: float) -> void:
+	if mode == Mode.DORMANT and ActorStatusVisuals.outside_view(self):
+		return
 	if _body_root == null:
 		return
 	_idle_phase += delta
@@ -946,6 +948,8 @@ func apply_interaction(accepted: Dictionary, context: Dictionary) -> Dictionary:
 	return result
 
 func tick_status_effects(dt: float) -> void:
+	if _flame_interval <= 0.0 and effects.is_inactive():
+		return
 	_flame_interval = maxf(0.0, _flame_interval - dt)
 	var burning := effects.get_strength(StatusEffects.BURNING)
 	if _flame_interval <= 0.0 and burning > 0.0 and hp > 0.0 and is_inside_tree():

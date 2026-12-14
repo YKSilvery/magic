@@ -5,6 +5,7 @@ const Rhino := preload("res://scripts/world/rhino_beetle.gd")
 const Fixtures := preload("res://tests/test_giant_beetle.gd")
 const Icons := preload("res://scripts/ui/pixel_icons.gd")
 const Spawn := preload("res://scripts/world/debug_spawn.gd")
+const Sweep := preload("res://scripts/interaction/melee_sweep.gd")
 
 class Target extends Fixtures.DummyPlayer:
 	var burn := 0.0
@@ -41,6 +42,7 @@ func run() -> void:
 	arena.add_child(spy)
 	RecipeUnlockManager.reset_defaults()
 	await test_fire()
+	test_fire_contact()
 	await test_rhino()
 	check(spy.drops.is_empty(), "No incidental spore or beetle drops")
 	await rewards(Fire, "giant_flame_flower", "mat_blaze_core", 2, "mod_flame_burst", spy)
@@ -60,7 +62,7 @@ func test_fire() -> void:
 		await physics_frame
 	check(flower.mode == Fire.Mode.DORMANT and not flower._throat_pivot.visible and target.hits == 0, "Night closes petals and prevents attacks")
 	DayNightController.current_daylight = 1.0
-	for frame in 160:
+	for frame in 170:
 		await physics_frame
 	check(target.hits == 3 and target.burn > 0.9 and is_equal_approx(target.damage_taken, 24.0), "Three distinct fireballs hit and ignite")
 	target.hits = 0
@@ -74,6 +76,11 @@ func test_fire() -> void:
 	for frame in 75:
 		await physics_frame
 	check(target.hits == 0 and flower._remaining == 0, "Dodging works and dusk cancels remaining shots")
+	flower.take_damage(25)
+	flower.apply_interaction({InteractionResolver.DAMAGE_STRENGTH: 1.0}, {})
+	flower.apply_status_effect("frost", 1.0)
+	check(flower.hp == flower.MAX_HP and flower.effects.get_strength("frost") == 0, "Closed flower blocks hits and status")
+	DayNightController.current_daylight = 1.0
 	flower.apply_status_effect("burning", 1.0)
 	flower.apply_interaction({"burning": 1.0}, {})
 	check(flower.effects.get_strength("burning") == 0.0, "Immune to local and forwarded burning")
@@ -86,38 +93,67 @@ func test_fire() -> void:
 	flower.tick_status_effects(1.0)
 	ordinary.tick_status_effects(1.0)
 	check(ordinary.hp < ordinary.MAX_HP and is_equal_approx(flower.MAX_HP - flower.hp, 3 * (ordinary.MAX_HP - ordinary.hp)), "Triple frost damage")
+	var before := flower.hp
+	DayNightController.current_daylight = 0.0
+	flower.tick_status_effects(0.5)
+	check(flower.hp == before, "Existing frost cannot hurt a closed flower")
 	ordinary.free()
 	flower.free()
 	DayNightController.current_daylight = 1.0
 
+func test_fire_contact() -> void:
+	var player := PlayerController.new()
+	player.slime_stats = SlimeStats.new()
+	arena.add_child(player)
+	var flower := Fire.new()
+	arena.add_child(flower)
+	flower.setup(Vector3.FORWARD)
+	flower.position = Vector3.FORWARD
+	var stats := player.slime_stats
+	flower.take_damage(1.0, {"source": "法杖飞弹", "direct": true})
+	check(stats.effects.get_strength("burning") == 0.0, "Ranged damage does not ignite the player")
+	Sweep.perform(player, flower, Sweep.make_profile(null))
+	check(is_equal_approx(stats.effects.get_strength("burning"), Fire.CONTACT_BURN), "Bare-hand sweep ignites the attacker")
+	var pick := Sweep.make_profile(ItemInstance.new("crude_pick"))
+	Sweep.perform(player, flower, pick)
+	check(is_equal_approx(stats.effects.get_strength("burning"), 2 * Fire.CONTACT_BURN), "Tool contact adds one burn")
+	DayNightController.current_daylight = 0.0
+	Sweep.perform(player, flower, pick)
+	check(is_equal_approx(stats.effects.get_strength("burning"), 2 * Fire.CONTACT_BURN), "Closed flower does not retaliate")
+	DayNightController.current_daylight = 1.0
+	flower.free()
+	player.free()
+	stats.free()
+
 func test_rhino() -> void:
-	for dodge in [false, true]:
+	for behind in [false, true]:
 		var bug := Rhino.new()
 		arena.add_child(bug)
 		bug.setup()
 		target.hits = 0
-		target.position = Vector3(0, 0, 1.55)
+		target.position = Vector3(0, 0, 1.55 if behind else -1.75)
 		InteractionResolver.apply_damage_points(bug, 20, {"hit_from": Vector3.FORWARD})
 		check(bug.hp == Rhino.RHINO_HP - 2, "Front absorbs 90%")
 		InteractionResolver.apply_damage_points(bug, 20, {"hit_from": Vector3.BACK})
 		check(bug.hp == Rhino.RHINO_HP - 22, "Rear takes full damage")
-		for frame in 40:
+		bug._enter(Rhino.Mode.CHASE)
+		await physics_frame
+		await physics_frame
+		check(bug.mode == Rhino.Mode.CHASE and target.hits == 0, "No strike behind or beyond short reach")
+		if behind:
+			for frame in 180:
+				await physics_frame
+				if bug.mode != Rhino.Mode.CHASE:
+					break
+			check(absf(bug.rotation.y) > 2.8, "Turns to face a target behind it")
+		else:
+			target.position = bug.position + Vector3.FORWARD * 1.55
 			await physics_frame
-		check(bug.mode == Rhino.Mode.CHASE and absf(bug.rotation.y) < 1.0, "Cannot snap around")
-		for frame in 180:
-			await physics_frame
-			if bug.mode == Rhino.Mode.WINDUP:
-				break
-		check(bug.mode == Rhino.Mode.WINDUP, "Faces target before committing")
-		if dodge:
-			target.position.z = -1.55
+		check(bug.mode == Rhino.Mode.RECOVERY and target.hits == 1 and target.last_impulse.y > 6.0, "Immediate launch without windup")
 		for frame in 65:
 			await physics_frame
 		check(bug.mode == Rhino.Mode.RECOVERY, "Punishable recovery")
-		if dodge:
-			check(target.hits == 0, "Side step avoids locked strike")
-		else:
-			check(target.hits == 1 and target.last_impulse.y > 6.0, "Single heavy launch")
+		check(target.hits == 1, "Single heavy launch")
 		bug.free()
 
 func rewards(actor: Script, key: String, item: String, count: int, module: String, spy: Node) -> void:

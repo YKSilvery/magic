@@ -352,6 +352,9 @@ func apply_current_lighting() -> void:
 	if _sun_light != null and is_instance_valid(_sun_light):
 		if rot_changed:
 			_sun_light.rotation_degrees = target_rot
+			# Grazing light makes the PCF footprint self-shadow even flat turf.
+			# Fade the extra bias out as the sun rises to keep contact shadows tight.
+			_sun_light.shadow_normal_bias = lerpf(1.0, 0.35, smoothstep(18.0, 28.0, absf(target_rot.x)))
 		_sun_light.light_color = state["sun_color"] as Color
 		_sun_light.light_energy = float(state["sun_energy"])
 	if rot_changed:

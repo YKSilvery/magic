@@ -409,6 +409,7 @@ func _serialize_inventory(inv: Inventory) -> Dictionary:
 		"stacks": stacks_arr,
 		"hotbar_slots": hotbar_arr,
 		"active_hotbar_index": inv.active_hotbar_index,
+		"module_exchange": inv.serialize_module_exchange(),
 	}
 
 func _deserialize_inventory(inv: Inventory, inv_data: Dictionary) -> void:
@@ -433,6 +434,7 @@ func _deserialize_inventory(inv: Inventory, inv_data: Dictionary) -> void:
 				restored_hotbar.append(null)
 	inv.hotbar_slots = restored_hotbar
 	inv.active_hotbar_index = clampi(int(inv_data.get("active_hotbar_index", 0)), 0, inv.hotbar_slots.size() - 1)
+	inv.restore_module_exchange(inv_data.get("module_exchange"))
 	inv.main_hand_changed.emit(inv.main_hand_item)
 	inv.inventory_changed.emit()
 

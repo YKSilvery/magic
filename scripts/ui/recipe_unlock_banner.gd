@@ -8,6 +8,7 @@ const Icons = preload("res://scripts/ui/pixel_icons.gd")
 
 const DISPLAY_DURATION: float = 6.5
 const FADE_DURATION: float = 0.6
+const TEXT_PADDING := 10.0
 
 var _btn: Button
 var _icon: TextureRect
@@ -32,9 +33,9 @@ func _ready() -> void:
 	_btn.anchor_right = 0.5
 	_btn.anchor_top = 1.0
 	_btn.anchor_bottom = 1.0
-	_btn.offset_left = -220.0
-	_btn.offset_right = 220.0
-	_btn.offset_top = -112.0
+	resized.connect(_fit_width)
+	_fit_width()
+	_btn.offset_top = -114.0
 	_btn.offset_bottom = -58.0
 	_btn.focus_mode = Control.FOCUS_NONE
 	_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -56,8 +57,8 @@ func _ready() -> void:
 	hbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hbox.offset_left = 14.0
 	hbox.offset_right = -14.0
-	hbox.offset_top = 6.0
-	hbox.offset_bottom = -6.0
+	hbox.offset_top = TEXT_PADDING
+	hbox.offset_bottom = -TEXT_PADDING
 	hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hbox.add_theme_constant_override("separation", 12)
 	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -75,9 +76,21 @@ func _ready() -> void:
 	_title_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_title_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_title_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_title_lbl.add_theme_constant_override("line_spacing", 3)
 	_title_lbl.add_theme_font_size_override("font_size", 17)
 	_title_lbl.add_theme_color_override("font_color", _UIPanelStyle.INK)
 	hbox.add_child(_title_lbl)
+	# Grow upward on font changes and wrapping, keeping the bottom clear of the hotbar.
+	hbox.minimum_size_changed.connect(func():
+		_btn.offset_top = _btn.offset_bottom - hbox.get_combined_minimum_size().y - 2.0 * TEXT_PADDING
+	)
+
+
+func _fit_width() -> void:
+	var half_width := minf(220.0, floorf(size.x * 0.5) - 12.0)
+	_btn.offset_left = -half_width
+	_btn.offset_right = half_width
 
 
 func show_first_win(enemy: String, ids: Array[String]) -> void:

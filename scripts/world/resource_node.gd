@@ -137,6 +137,7 @@ func _ready() -> void:
 		collision_layer = 1 << 4 # Allow swimming through aquatic plants while retaining click targeting.
 	collision_mask = 0
 	_bind_or_build_visuals()
+	set_process(has_day_night_cycle() or _shake_was_active)
 	_build_hp_bar()
 	_update_hp_bar()
 
@@ -160,8 +161,10 @@ func _process(delta: float) -> void:
 		_mesh_root.rotation.x = 0.0
 		_mesh_root.rotation.z = 0.0
 		_shake_was_active = false
+		set_process(has_day_night_cycle())
 
 func trigger_hit_shake(intensity: float = 0.14, duration: float = 0.24, hit_dir: Vector3 = Vector3.ZERO) -> void:
+	set_process(true)
 	if _shake_fx == null:
 		_shake_fx = ShakeFXScript.new()
 	var dir_2d := Vector2(hit_dir.x, hit_dir.z)
@@ -195,6 +198,7 @@ func setup(p_item_id: String, p_yield: int, p_pull_dir: Vector2 = Vector2(0, -1)
 	pull_direction = p_pull_dir.normalized() if p_pull_dir.length() > 0.01 else Vector2(0, -1)
 	required_pulls = 3 if p_item_id == "mat_crystal" else 2
 	_bind_or_build_visuals()
+	set_process(has_day_night_cycle() or _shake_was_active)
 	_build_hp_bar()
 	_update_hp_bar()
 

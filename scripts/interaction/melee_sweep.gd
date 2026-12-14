@@ -36,6 +36,7 @@ static func make_profile(weapon: ItemInstance) -> Dictionary:
 		"reach": REACH * InteractionResolver.reach_multiplier(effects, units),
 		"effects": InteractionResolver.actor_effects(effects),
 		"strength": strength,
+		"contact": weapon == null or (definition != null and definition.category == "tool"),
 		"units": units,
 		"blade_fire": float(effects.get("burning", 0.0)) > 0.0,
 		"fire": concentrated,
@@ -89,6 +90,7 @@ static func perform(player: PlayerController, target: Node3D, profile: Dictionar
 			"source": "近战横扫" if direct else ("近战爆炸" if profile.explosive else "火焰溅射"),
 			"direct": harmful_contact,
 			"melee_attack": harmful_contact,
+			"melee_contact": direct and profile.get("contact", false),
 			"hit_from": start,
 		}
 		if splash and profile.explosive:
@@ -96,8 +98,11 @@ static func perform(player: PlayerController, target: Node3D, profile: Dictionar
 		var applied := direct_effects if direct else actor_effects
 		if splash and profile.explosive and not direct:
 			applied = direct_effects
-		if InteractionResolver.resolve(actor, applied, context) != null and actor != player:
+		var result: Variant = InteractionResolver.resolve(actor, applied, context)
+		if result != null and actor != player:
 			hit_count += 1
+			if direct and result is Dictionary and result.has("contact_effects"):
+				InteractionResolver.resolve(player, result.contact_effects, {"source": "近战接触"})
 	return hit_count
 
 static func play_visual(parent: Node, start: Vector3, direction: Vector3, reach: float, fire: bool) -> void:

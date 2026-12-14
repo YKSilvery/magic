@@ -1523,6 +1523,58 @@ func _fill_lantern_graph_holes(max_r: float, max_nodes: int, max_depth: int, lan
 			cell_blocked[target_idx] = true
 
 
+func _island_lantern_spot(island: PondField.Island, max_r: float, landmarks: Array[Dictionary]) -> Vector2:
+	# Only the endpoints of a sea crossing need to be walkable. Try inland
+	# rings when a portal, ruin or steep slope occupies the island center.
+	if _is_valid_lantern_spot(island.center, max_r, landmarks):
+		return island.center
+	for fraction: float in [0.4, 0.65, 0.8]:
+		for step in 12:
+			var p := island.point(TAU * step / 12.0, fraction)
+			if _is_valid_lantern_spot(p, max_r, landmarks):
+				return p
+	return Vector2.INF
+
+
+func _grow_island_lantern_branches(max_r: float, landmarks: Array[Dictionary]) -> void:
+	if lantern_graph_nodes.is_empty():
+		return
+	var islands := ponds.islands.filter(func(island: PondField.Island) -> bool: return island.kind != "start")
+	# Give every starter an outward route before nearer stepping stones can
+	# claim all the islands in its sector.
+	for root_id in lantern_graph_nodes.size():
+		var origin: Vector2 = lantern_graph_nodes[root_id]["pos2d"]
+		var ahead := origin + origin.normalized() * LANTERN_EDGE_MAX_LEN
+		islands.sort_custom(func(a: PondField.Island, b: PondField.Island) -> bool:
+			return a.center.distance_squared_to(ahead) < b.center.distance_squared_to(ahead))
+		for i in islands.size():
+			var p := _island_lantern_spot(islands[i], max_r, landmarks)
+			if p.is_finite():
+				_add_lantern_node(p, 1, root_id, (p - origin).angle())
+				islands.remove_at(i)
+				break
+
+	# Connect the remaining islands from the inside out, limiting each fork
+	# to three child streams. The last node is always an available parent.
+	islands.sort_custom(func(a: PondField.Island, b: PondField.Island) -> bool:
+		return a.center.length_squared() < b.center.length_squared())
+	for island: PondField.Island in islands:
+		var p := _island_lantern_spot(island, max_r, landmarks)
+		if not p.is_finite():
+			continue
+		var nearest_sq := INF
+		var parent: Dictionary
+		for node in lantern_graph_nodes:
+			if node["children"].size() >= 3:
+				continue
+			var dsq := p.distance_squared_to(node["pos2d"])
+			if dsq < nearest_sq:
+				nearest_sq = dsq
+				parent = node
+		var heading := (p - (parent["pos2d"] as Vector2)).angle()
+		_add_lantern_node(p, parent["depth"] + 1, parent["id"], heading)
+
+
 func _plan_lantern_graph() -> void:
 	lantern_graph_nodes.clear()
 	lantern_graph_edges.clear()
@@ -1541,9 +1593,6 @@ func _plan_lantern_graph() -> void:
 		return
 
 	var landmarks := _collect_lantern_landmarks()
-	var max_nodes := clampi(roundi(_field_area / 5000.0), 6, 20) if is_arch else clampi(roundi(_field_area / 2050.0), 32, 180)
-	var bfs_max_nodes := max_nodes if is_arch else clampi(roundi(float(max_nodes) * 0.72), 24, max_nodes)
-	var max_depth := 4 if is_arch else clampi(ceili(max_r / 28.0), 4, 12)
 
 	# 1. Starter trunk lanterns (depth 0): 6 evenly divided 60-degree sectors at 16..26m outside camp
 	# (3 sectors for archipelago). Sector 0 faces +Z (ship doorway) so the player spots a lantern immediately.
@@ -1552,7 +1601,6 @@ func _plan_lantern_graph() -> void:
 	var queue: Array[int] = []
 	for s in range(starter_sectors):
 		var sector_center := base_sector_angle + TAU * float(s) / float(starter_sectors)
-		var placed_root := false
 		for attempt in range(42):
 			var spread := 0.22 if s == 0 else 0.32
 			var min_d := 18.5 if s == 0 else LANTERN_START_MIN_DIST
@@ -1576,10 +1624,24 @@ func _plan_lantern_graph() -> void:
 				continue
 			var node_id := _add_lantern_node(p2, 0, -1, p2.angle())
 			queue.append(node_id)
-			placed_root = true
 			break
-		if not placed_root and lantern_graph_nodes.size() >= max_nodes:
-			break
+
+	if is_arch:
+		_grow_island_lantern_branches(max_r, landmarks)
+	else:
+		_grow_land_lantern_branches(queue, rng, max_r, landmarks)
+	_snap_lantern_landmarks(landmarks)
+
+	# Assign deterministic variants (~80% normal, ~20% swift/vital/cache, >= 1 in opening ring).
+	var variant_rng := RandomNumberGenerator.new()
+	variant_rng.seed = world_seed ^ 0x4C564152
+	_assign_lantern_variants(variant_rng)
+
+
+func _grow_land_lantern_branches(queue: Array[int], rng: RandomNumberGenerator, max_r: float, landmarks: Array[Dictionary]) -> void:
+	var max_nodes := clampi(roundi(_field_area / 2050.0), 32, 180)
+	var bfs_max_nodes := clampi(roundi(float(max_nodes) * 0.72), 24, max_nodes)
+	var max_depth := clampi(ceili(max_r / 28.0), 4, 12)
 
 	# 2. Outward tree-fork expansion (BFS): branching increases with depth & radius.
 	var q_head := 0
@@ -1602,9 +1664,7 @@ func _plan_lantern_graph() -> void:
 		var r_norm := clampf(p_dist / maxf(1.0, max_r), 0.0, 1.0)
 		var desired_branches := 1
 		var roll := rng.randf()
-		if is_arch:
-			desired_branches = 2 if (depth >= 1 and roll < 0.45) else 1
-		elif depth == 0:
+		if depth == 0:
 			desired_branches = 1
 		elif depth == 1:
 			desired_branches = 2
@@ -1652,10 +1712,9 @@ func _plan_lantern_graph() -> void:
 					continue
 				if depth >= 4 and cand.length() < p_dist - 12.0:
 					continue
-				if not is_arch:
-					var branch_sep := LANTERN_BFS_BRANCH_SPACING if attempt < 11 else 36.0
-					if _has_lantern_node_within(cand, branch_sep, parent_id):
-						continue
+				var branch_sep := LANTERN_BFS_BRANCH_SPACING if attempt < 11 else 36.0
+				if _has_lantern_node_within(cand, branch_sep, parent_id):
+					continue
 				if not _is_valid_lantern_spot(cand, max_r, landmarks, p2, LANTERN_MIN_SPACING):
 					continue
 				var child_id := _add_lantern_node(cand, depth + 1, parent_id, ang)
@@ -1665,6 +1724,8 @@ func _plan_lantern_graph() -> void:
 	# 3. Hole-detection branch-fill pass: eliminate large uncovered land gaps while preserving a single tree.
 	_fill_lantern_graph_holes(max_r, max_nodes, max_depth, landmarks)
 
+
+func _snap_lantern_landmarks(landmarks: Array[Dictionary]) -> void:
 	# 4. Terminal convergence pass: point leaf lanterns toward nearby portals/courtyards/small ruins (<= 55m).
 	var leaf_before_snap := 0
 	for node: Dictionary in lantern_graph_nodes:
@@ -1741,11 +1802,6 @@ func _plan_lantern_graph() -> void:
 	stats["lantern_leaf_snapped_landmarks"] = leaf_snapped_total
 	stats["lantern_leaf_remaining"] = leaf_remaining
 
-	# 5. Assign deterministic variants (~80% normal, ~20% swift/vital/cache, >= 1 in opening ring).
-	var variant_rng := RandomNumberGenerator.new()
-	variant_rng.seed = world_seed ^ 0x4C564152
-	_assign_lantern_variants(variant_rng)
-
 
 func _spawn_waystone_lanterns(parent: Node3D) -> int:
 	if lantern_graph_nodes.is_empty():
@@ -1775,8 +1831,8 @@ func _spawn_waystone_lanterns(parent: Node3D) -> int:
 			targets.append(t as Vector3)
 		lantern.name = "WaystoneLantern_%d" % node_id
 		lantern.position = pos3d
-		parent.add_child(lantern)
 		lantern.call("setup_lantern", targets, variant, ground_tint, node_id, depth)
+		parent.add_child(lantern)
 		spawned += 1
 	return spawned
 

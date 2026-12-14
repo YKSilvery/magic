@@ -100,3 +100,31 @@ static func step_burning_flames(
 		)
 		return FLAME_INTERVAL
 	return next_interval
+
+# Share the camera planes across actors during each physics tick.
+static var _viewport_id := 0
+static var _camera_tick := -1
+static var _planes: Array[Plane] = []
+
+static func outside_view(actor: Node3D) -> bool:
+	if not actor.is_inside_tree():
+		return false
+	var viewport := actor.get_viewport()
+	var tick := Engine.get_physics_frames()
+	if tick != _camera_tick or viewport.get_instance_id() != _viewport_id:
+		# The world lives under Main, but its camera renders into a SubViewport.
+		var camera := viewport.get_camera_3d()
+		if camera == null:
+			var rig := actor.get_tree().get_first_node_in_group("impact_camera")
+			if rig != null:
+				camera = rig.get("camera") as Camera3D
+		if camera == null or not camera.is_inside_tree():
+			return false
+		_planes = camera.get_frustum()
+		_camera_tick = tick
+		_viewport_id = viewport.get_instance_id()
+	var center := actor.global_position
+	for plane in _planes:
+		if plane.distance_to(center) > 5.0:
+			return true
+	return false

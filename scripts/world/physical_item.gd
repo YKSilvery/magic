@@ -546,6 +546,8 @@ func _refresh_scale_and_mass() -> void:
 
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	if not custom_integrator:
+		return
 	state.integrate_forces()
 	if _collision_shape == null or _collision_shape.shape == null or freeze or gravity_scale <= 0.0:
 		return
@@ -564,7 +566,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		return
 	var immersion := WaterPhysics.submerged_fraction(WorldController.WATER_LEVEL, bottom, half_height * 2.0)
 	var motion := state.linear_velocity
-	# The default forces above include gravity. Add only buoyancy and water drag.
+	# Default integration includes gravity. Add only buoyancy and water drag.
 	motion.y += WaterPhysics.buoyancy(-state.total_gravity.y, immersion, _relative_water_density) * state.step
 	motion.y *= WaterPhysics.vertical_damping(motion.y, immersion, state.step)
 	var drag := WaterPhysics.horizontal_damping(immersion, state.step)
@@ -574,10 +576,27 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	state.angular_velocity *= drag
 
 func _physics_process(delta: float) -> void:
-	step_distillation(delta)
-	_update_water_splash()
-	_try_fill_from_water()
+	# Sleeping drops still need to react to terrain edits. Stagger those checks.
+	if sleeping and (Engine.get_physics_frames() + get_instance_id()) % 12 != 0:
+		var definition := get_def()
+		if definition != null and not definition.is_container and not definition.is_distiller_station:
+			return
+	if distiller_fuel != null and distiller_liquid != null:
+		step_distillation(delta)
+	# Native integration lets dry bodies sleep. Near the water keep the
+	# original gravity-before-buoyancy order, including for tilted shapes.
+	var near_water := global_position.y - _base_half_extents.length() < WorldController.WATER_LEVEL
+	if custom_integrator != near_water:
+		custom_integrator = near_water
+	if global_position.y - _base_half_extents.y < WorldController.WATER_LEVEL:
+		_update_water_splash()
+		_try_fill_from_water()
+	elif not is_claimed:
+		_water_state_ready = true
+		_was_in_water = false
 	if _visual_root == null or not is_instance_valid(_visual_root):
+		return
+	if ActorStatusVisuals.outside_view(self):
 		return
 	var target_offset := _compute_dirt_ground_offset()
 	if sleeping and absf(_dirt_visual_offset - target_offset) < 0.0005:

@@ -41,7 +41,10 @@ const MODE_TITLES := {
 	"brewing": "研钵捣药",
 	"crafting": "工作台制作",
 	"wand": "引液杖装配",
+	"research": "认知祭坛",
+	"distiller": "蒸馏器",
 }
+const WORKSPACES := ["brewing", "crafting", "wand", "research", "distiller"]
 
 var slime_stats: SlimeStats
 var inventory: Inventory
@@ -105,6 +108,7 @@ var _workspace_host: Control
 var _brewing_ui: BrewingMinigame = null
 var _crafting_ui: CraftingMinigame = null
 var _wand_ui: WandAssemblyUI = null
+var _stations: Dictionary[String, Control] = {}
 var _main_hand_hud: MainHandHUD = null
 
 var _right_mode: String = "details"
@@ -171,7 +175,7 @@ func _process(_delta: float) -> void:
 	_update_item_tooltip()
 
 func _input(event: InputEvent) -> void:
-	if not is_workspace_open():
+	if not is_workspace_open() or _stations.has(_right_mode):
 		_backpack_press_pos = Vector2.INF
 		return
 	if event is InputEventMouseMotion and _backpack_press_pos.is_finite():
@@ -284,7 +288,31 @@ func get_right_mode() -> String:
 	return _right_mode
 
 func is_workspace_open() -> bool:
-	return is_open() and _right_mode in ["brewing", "crafting", "wand"]
+	return is_open() and _right_mode in WORKSPACES
+
+func attach_station(mode: String, panel: Control) -> void:
+	_stations[mode] = panel
+	panel.reparent(_workspace_host, false)
+	panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	panel.hide()
+	panel.closed.connect(_on_station_closed.bind(mode), CONNECT_DEFERRED)
+
+func _on_station_closed(mode: String) -> void:
+	# A station can disappear while in use. Ignore closes from a workspace switch.
+	if is_open() and _right_mode == mode and not _stations[mode].visible:
+		return_to_details()
+
+func open_station(mode: String, station: Node3D, player: Node3D) -> void:
+	var panel := _stations[mode]
+	_begin_open_mode(mode, panel)
+	if mode == "research":
+		panel.open_for(station, inventory, player)
+	else:
+		panel.open_station_panel(station)
+	if not panel.visible:
+		return_to_details()
+	else:
+		refresh()
 
 func get_hotbar_slot_count() -> int:
 	return inventory.get_hotbar_size() if inventory != null else 1
@@ -355,7 +383,7 @@ func _fade_active_right_content() -> void:
 	var target: Control = _details_view
 	if _right_mode == "transfer":
 		target = _transfer_view
-	elif _right_mode in ["brewing", "crafting", "wand"]:
+	elif _right_mode in WORKSPACES:
 		target = _workspace_host
 	if target == null:
 		return
@@ -513,6 +541,9 @@ func _close_active_workspaces(except: Control = null) -> void:
 		_crafting_ui.close_panel()
 	if _wand_ui != null and _wand_ui != except and _wand_ui.visible:
 		_wand_ui.close_panel()
+	for panel: Control in _stations.values():
+		if panel != except and panel.visible:
+			panel.close_panel()
 
 func _clear_transfer_state() -> void:
 	_transfer_limit = 0.0
@@ -536,7 +567,7 @@ func _sync_right_mode_views() -> void:
 	if _transfer_view != null:
 		_transfer_view.visible = _right_mode == "transfer"
 	if _workspace_host != null:
-		_workspace_host.visible = _right_mode in ["brewing", "crafting", "wand"]
+		_workspace_host.visible = _right_mode in WORKSPACES
 
 func _build_ui() -> void:
 	_UIPanelStyle.apply_pixel_theme_overrides(self)
@@ -987,7 +1018,7 @@ func _compute_right_panel_width() -> float:
 	var vp_w := get_viewport_rect().size.x if is_inside_tree() else size.x
 	if vp_w < 320.0:
 		vp_w = maxf(size.x, 1280.0)
-	if _right_mode in ["brewing", "crafting", "wand"]:
+	if _right_mode in WORKSPACES:
 		return clampf(vp_w - 436.0, 480.0, 720.0)
 	return minf(332.0, maxf(260.0, vp_w - 420.0))
 
@@ -1145,6 +1176,8 @@ func _handle_unified_drop(info: Dictionary, inst: ItemInstance, release_pos: Vec
 	# 2. Wand assembly workspace drop
 	if _right_mode == "wand" and _wand_ui != null and _wand_ui.try_drop_external_item(inst, release_pos, wand_rot):
 		return
+	if _stations.has(_right_mode) and _stations[_right_mode].try_drop_external_item(inst, release_pos):
+		return
 
 	# 3. Liquid pour target (hotbar or grid)
 	var target_hb := _main_hand_hud.hotbar_slot_at(release_pos) if (_main_hand_hud != null and _main_hand_hud.visible) else -1
@@ -1205,6 +1238,9 @@ func _handle_unified_drop(info: Dictionary, inst: ItemInstance, release_pos: Vec
 func _handle_right_click_item(inst: ItemInstance) -> void:
 	if inst == null:
 		return
+	if _stations.has(_right_mode):
+		_stations[_right_mode].try_quick_insert_external_item(inst)
+		return
 	var def := inst.get_def()
 	if def == null:
 		return
@@ -1226,6 +1262,9 @@ func _exit_transfer_to_details() -> void:
 	_fade_active_right_content()
 
 func _on_grid_item_clicked(info: Dictionary) -> void:
+	if _stations.has(_right_mode):
+		_stations[_right_mode].try_quick_insert_external_item(info.get("inst"))
+		return
 	_exit_transfer_to_details()
 	_selected_info = info.duplicate()
 	_grid_widget.mark_selected(_selected_info)
@@ -1261,6 +1300,9 @@ func _on_grid_item_dropped_at(info: Dictionary, global_pos: Vector2) -> void:
 # ── MainHandHUD Signals ─────────────────────────────────────────────────────
 func _on_hotbar_slot_clicked(slot_idx: int, item: ItemInstance) -> void:
 	if not visible:
+		return
+	if _stations.has(_right_mode) and item != null:
+		_stations[_right_mode].try_quick_insert_external_item(item)
 		return
 	_exit_transfer_to_details()
 	if item != null:

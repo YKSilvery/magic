@@ -5,7 +5,7 @@ extends Node3D
 # Ctrl-Held Ground Pickup Beacon Arrows
 # - While Ctrl is held, renders a crisp pure-white downward-pointing arrow
 #   floating & gently bobbing above every active PhysicalItem in the world.
-# - Immediately hides and frees all arrows on Ctrl release with zero leaks.
+# - Reuse a bounded pool across presses and only draw pickups near the camera.
 # ==============================================================================
 
 var arrow_base_height: float = 0.52
@@ -13,6 +13,8 @@ var bob_amplitude: float = 0.08
 var bob_speed: float = 4.5
 var arrow_scale: float = 0.13
 
+const POOL_LIMIT := 48
+var _pool: Array[MeshInstance3D] = []
 var active: bool = false
 var _elapsed: float = 0.0
 var _arrow_mesh: ArrayMesh
@@ -50,6 +52,47 @@ func _ensure_resources() -> void:
 		_shadow_material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 		_shadow_material.render_priority = 9
 		_shadow_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+func _make_arrow() -> MeshInstance3D:
+	var arrow := MeshInstance3D.new()
+	arrow.name = "LootBeaconArrow"
+	arrow.mesh = _arrow_mesh
+	arrow.material_override = _arrow_material
+	arrow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	arrow.scale = Vector3.ONE * arrow_scale
+	var shadow := MeshInstance3D.new()
+	shadow.name = "Shadow"
+	shadow.mesh = _shadow_mesh
+	shadow.material_override = _shadow_material
+	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	arrow.add_child(shadow)
+	return arrow
+
+func prewarm_visuals(parent: Node3D) -> void:
+	_ensure_resources()
+	parent.add_child(_make_arrow())
+	while _pool.size() < POOL_LIMIT:
+		var arrow := _make_arrow()
+		arrow.hide()
+		add_child(arrow)
+		_pool.append(arrow)
+
+func _acquire_arrow() -> MeshInstance3D:
+	if _pool.is_empty():
+		var fresh := _make_arrow()
+		add_child(fresh)
+		return fresh
+	var arrow := _pool.pop_back() as MeshInstance3D
+	arrow.scale = Vector3.ONE * arrow_scale
+	arrow.show()
+	return arrow
+
+func _recycle_arrow(arrow: MeshInstance3D) -> void:
+	arrow.hide()
+	if _pool.size() < POOL_LIMIT:
+		_pool.append(arrow)
+	else:
+		arrow.queue_free()
 
 func set_beacons_active(enabled: bool) -> void:
 	if active == enabled:
@@ -94,6 +137,8 @@ func _sync_and_update_arrows() -> void:
 		var pi := node as PhysicalItem
 		if not is_instance_valid(pi) or not pi.is_inside_tree() or not pi.visible or pi.is_claimed or pi.is_queued_for_deletion():
 			continue
+		if ActorStatusVisuals.outside_view(pi):
+			continue
 		valid_items[pi] = true
 
 	# Remove arrows for picked-up, claimed, or freed items
@@ -104,10 +149,7 @@ func _sync_and_update_arrows() -> void:
 	for key in to_remove:
 		var mi = _arrows[key]
 		if is_instance_valid(mi):
-			var p := (mi as Node).get_parent()
-			if p != null:
-				p.remove_child(mi)
-			(mi as Node).queue_free()
+			_recycle_arrow(mi)
 		_arrows.erase(key)
 		_phases.erase(key)
 
@@ -118,19 +160,7 @@ func _sync_and_update_arrows() -> void:
 		if _arrows.has(pi) and is_instance_valid(_arrows[pi]):
 			arrow = _arrows[pi] as MeshInstance3D
 		else:
-			arrow = MeshInstance3D.new()
-			arrow.name = "LootBeaconArrow"
-			arrow.mesh = _arrow_mesh
-			arrow.material_override = _arrow_material
-			arrow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			arrow.scale = Vector3.ONE * arrow_scale
-			var shadow := MeshInstance3D.new()
-			shadow.name = "Shadow"
-			shadow.mesh = _shadow_mesh
-			shadow.material_override = _shadow_material
-			shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			arrow.add_child(shadow)
-			add_child(arrow)
+			arrow = _acquire_arrow()
 			_arrows[pi] = arrow
 			_phases[pi] = fmod(float(absi(pi.get_instance_id()) % 97) * 0.6180339, TAU)
 
@@ -141,10 +171,7 @@ func _sync_and_update_arrows() -> void:
 func _clear_all_arrows() -> void:
 	for mi in _arrows.values():
 		if is_instance_valid(mi):
-			var p := (mi as Node).get_parent()
-			if p != null:
-				p.remove_child(mi)
-			(mi as Node).queue_free()
+			_recycle_arrow(mi)
 	_arrows.clear()
 	_phases.clear()
 

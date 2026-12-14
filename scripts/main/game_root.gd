@@ -7,10 +7,9 @@ extends Node3D
 
 const PortalRuin := preload("res://scripts/world/portal_ruin.gd")
 const Fixture := preload("res://scripts/world/world_fixture.gd")
-const TreasureChest = preload("res://scripts/world/treasure_chest.gd")
+const PipelineWarmup := preload("res://scripts/visual/runtime_pipeline_warmup.gd")
 const SUBPIXEL_COMP_SHADER_PATH := "res://shaders/pixel_subpixel_compensate.gdshader"
 const HoverOutlineControllerScript := preload("res://scripts/visual/hover_outline_controller.gd")
-const WorldHPBar := preload("res://scripts/visual/world_hp_bar.gd")
 const LootBeaconControllerScript := preload("res://scripts/visual/loot_beacon_controller.gd")
 const ResearchPanel := preload("res://scripts/ui/research_panel.gd")
 const ExplorationMap := preload("res://scripts/ui/exploration_map.gd")
@@ -51,7 +50,7 @@ var world_display_material: ShaderMaterial
 var outline_mask_viewport: SubViewport
 var outline_mask_camera: Camera3D
 var hover_outline_controller: Node
-var loot_beacon_controller: Node3D
+var loot_beacon_controller: LootBeaconController
 var sun_light: DirectionalLight3D
 var world_env: WorldEnvironment
 
@@ -317,6 +316,8 @@ func _wire_systems() -> void:
 	crafting_ui.setup(inventory, player)
 	wand_assembly_ui.setup(inventory)
 	inventory_ui.attach_workspaces(brewing_ui, crafting_ui, wand_assembly_ui, main_hand_hud)
+	inventory_ui.attach_station("distiller", distiller_ui)
+	inventory_ui.attach_station("research", research_ui)
 	inventory_ui.is_point_over_player_cb = _is_window_point_over_player
 	inventory_ui.get_player_screen_pos_cb = _get_player_window_pos
 	core_ui.setup(persistent_base, cargo_tracker, slime_stats, inventory, warp_controller, world_controller)
@@ -415,9 +416,9 @@ func _connect_signals() -> void:
 	interaction_controller.open_brewing_requested.connect(_open_brewing_station)
 	interaction_controller.open_distiller_requested.connect(_open_distiller_station)
 	interaction_controller.open_research_requested.connect(func(altar: Node3D):
-		_close_all_modals()
+		_close_non_inventory_modals()
 		player.stop_movement()
-		research_ui.open_for(altar, inventory, player)
+		inventory_ui.open_station("research", altar, player)
 	)
 	interaction_controller.waystone_lantern_interacted.connect(_on_waystone_lantern_interacted)
 	interaction_controller.open_core_requested.connect(func():
@@ -473,6 +474,7 @@ func _connect_signals() -> void:
 	brewing_ui.closed.connect(func(): interaction_controller.clear_active())
 	distiller_ui.status_message.connect(func(msg: String): hud.show_toast(msg))
 	distiller_ui.closed.connect(func(): interaction_controller.clear_active())
+	research_ui.closed.connect(func(): interaction_controller.clear_active())
 
 	crafting_ui.item_crafted.connect(_on_equipment_crafted)
 	crafting_ui.workbench_broken.connect(_on_workbench_broken)
@@ -768,6 +770,7 @@ func _start_initial_session() -> void:
 		return
 	if not DisplayServer.get_name().to_lower().contains("headless"):
 		enter_prep_lab(false)
+		PipelineWarmup.prepare(world_container, player.global_position, loot_beacon_controller, outline_mask_viewport, true)
 		return
 	_start_new_run(false)
 
@@ -1149,149 +1152,12 @@ func _flush_save_and_quit() -> void:
 func _prewarm_runtime_shaders_async() -> void:
 	if _shaders_prewarmed:
 		return
-	_shaders_prewarmed = true
 	StylizedTreeLibrary.ensure_loaded()
 	FallenTreeLog.get_hp_bar_shader()
-	if DisplayServer.get_name() == "headless" or world_container == null:
-		return
 	if loading_screen != null:
-		loading_screen.update_progress(0.96, "正在准备采集与宝箱特效…")
-
-	var rig := Node3D.new()
-	rig.name = "ShaderPrewarmRig"
-	world_container.add_child(rig)
-	var base_pos := player.global_position if (player != null and is_instance_valid(player)) else Vector3(0.0, 0.15, 0.8)
-	rig.global_position = base_pos + Vector3(0.0, 0.45, 0.0)
-
-	# 1. Prewarm felled tree stump + upper trunk/canopy (wood_rings_cut + bark + foliage + shadow pass)
-	var vcount := StylizedTreeLibrary.get_variant_count()
-	for v in range(vcount):
-		var parts := StylizedTreeLibrary.create_felled_tree_parts(
-			v, 1.0, Color(0.42, 0.76, 0.42), Color(0.68, 0.88, 0.44)
-		)
-		var stump_mi := parts.get("stump_mi", null) as MeshInstance3D
-		var upper_mi := parts.get("upper_mi", null) as MeshInstance3D
-		if stump_mi != null:
-			stump_mi.scale = Vector3.ONE * 0.02
-			stump_mi.extra_cull_margin = 100.0
-			rig.add_child(stump_mi)
-		if upper_mi != null:
-			upper_mi.scale = Vector3.ONE * 0.02
-			upper_mi.extra_cull_margin = 100.0
-			rig.add_child(upper_mi)
-
-	# 2. Prewarm WorldHPBar overhead HP bar shader
-	var hp_quad := MeshInstance3D.new()
-	var qm := QuadMesh.new()
-	qm.size = Vector2(0.05, 0.05)
-	hp_quad.mesh = qm
-	hp_quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	hp_quad.material_override = WorldHPBar.create_material()
-	hp_quad.extra_cull_margin = 100.0
-	rig.add_child(hp_quad)
-
-	# 3. Prewarm HarvestableProp shared falling leaf shader, WorldParticles harvest_chips &
-	#    impact_dust MultiMesh pipelines, unshaded alpha FX, and item cel shaders.
-	var leaf_mi := MeshInstance3D.new()
-	leaf_mi.mesh = HarvestableProp.get_leaf_quad_mesh()
-	leaf_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	leaf_mi.material_override = HarvestableProp.get_shared_leaf_material()
-	leaf_mi.set_instance_shader_parameter("leaf_tint", Color(0.45, 0.78, 0.42, 0.85))
-	leaf_mi.scale = Vector3.ONE * 0.02
-	leaf_mi.extra_cull_margin = 100.0
-	rig.add_child(leaf_mi)
-
-	var chip_box := BoxMesh.new()
-	chip_box.size = Vector3.ONE * 0.02
-	var chip_mat := StandardMaterial3D.new()
-	chip_mat.vertex_color_use_as_albedo = true
-	chip_mat.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
-	chip_mat.roughness = 1.0
-	chip_box.material = chip_mat
-	var chip_mm := MultiMesh.new()
-	chip_mm.transform_format = MultiMesh.TRANSFORM_3D
-	chip_mm.use_colors = true
-	chip_mm.mesh = chip_box
-	chip_mm.instance_count = 1
-	chip_mm.visible_instance_count = 1
-	chip_mm.set_instance_transform(0, Transform3D.IDENTITY)
-	chip_mm.set_instance_color(0, Color(0.65, 0.48, 0.30, 1.0))
-	var chip_mmi := MultiMeshInstance3D.new()
-	chip_mmi.multimesh = chip_mm
-	chip_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	chip_mmi.extra_cull_margin = 100.0
-	rig.add_child(chip_mmi)
-
-	var dust_sh := load("res://shaders/impact_dust.gdshader") as Shader
-	if dust_sh != null:
-		var dust_quad := QuadMesh.new()
-		dust_quad.size = Vector2(0.02, 0.02)
-		var dust_mat := ShaderMaterial.new()
-		dust_mat.shader = dust_sh
-		dust_quad.material = dust_mat
-		var dust_mm := MultiMesh.new()
-		dust_mm.transform_format = MultiMesh.TRANSFORM_3D
-		dust_mm.use_colors = true
-		dust_mm.use_custom_data = true
-		dust_mm.mesh = dust_quad
-		dust_mm.instance_count = 1
-		dust_mm.visible_instance_count = 1
-		dust_mm.set_instance_transform(0, Transform3D.IDENTITY)
-		dust_mm.set_instance_color(0, Color(0.80, 0.75, 0.65, 1.0))
-		dust_mm.set_instance_custom_data(0, Color(0.25, 0.5, 0.0, 0.0))
-		var dust_mmi := MultiMeshInstance3D.new()
-		dust_mmi.multimesh = dust_mm
-		dust_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		dust_mmi.extra_cull_margin = 100.0
-		rig.add_child(dust_mmi)
-
-	var fx_quad := MeshInstance3D.new()
-	fx_quad.mesh = qm
-	fx_quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var fx_mat := StandardMaterial3D.new()
-	fx_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	fx_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	fx_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	fx_mat.albedo_color = Color(0.5, 0.78, 0.42, 0.5)
-	fx_quad.material_override = fx_mat
-	fx_quad.extra_cull_margin = 100.0
-	rig.add_child(fx_quad)
-
-	for item_mat in [
-		ItemMeshBuilder.make_toon_material(Color(0.8, 0.8, 0.8)),
-		ItemMeshBuilder.make_toon_alpha_material(Color(0.75, 0.92, 1.0, 0.45)),
-	]:
-		var imi := MeshInstance3D.new()
-		imi.mesh = qm
-		imi.material_override = item_mat
-		imi.extra_cull_margin = 100.0
-		rig.add_child(imi)
-
-	# 4. Prewarm Layer 20 silhouette outline shaders on OutlineMaskViewport
-	if outline_mask_viewport != null and is_instance_valid(outline_mask_viewport):
-		var out_sh := load("res://shaders/white_outline.gdshader") as Shader
-		var out_fol_sh := load("res://shaders/white_outline_foliage.gdshader") as Shader
-		for sh in [out_sh, out_fol_sh]:
-			if sh == null:
-				continue
-			var omi := MeshInstance3D.new()
-			omi.mesh = qm
-			omi.layers = 1 << 19
-			omi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			var omat := ShaderMaterial.new()
-			omat.shader = sh
-			omat.render_priority = 60
-			omi.material_override = omat
-			omi.extra_cull_margin = 100.0
-			rig.add_child(omi)
-		outline_mask_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
-
-	TreasureChest.prewarm_loot_visuals(rig)
-	# Wait for submitted draws, including the particle multimesh.
-	await RenderingServer.frame_post_draw
-	await RenderingServer.frame_post_draw
-	if is_instance_valid(rig):
-		rig.queue_free()
+		loading_screen.update_progress(0.96, "正在准备采集、宝箱、拾取标记与灯光特效…")
+	await PipelineWarmup.prepare(world_container, player.global_position, loot_beacon_controller, outline_mask_viewport)
+	_shaders_prewarmed = true
 
 func _on_feedback_mass_changed(new_mass: float, _old_mass: float) -> void:
 	if _is_spectating:
@@ -1364,7 +1230,7 @@ func _process(delta: float) -> void:
 	var brewing_modal := brewing_ui.visible and not brewing_ui.embedded_mode
 	var crafting_modal := crafting_ui.visible and not crafting_ui.embedded_mode
 	var wand_modal := wand_assembly_ui != null and wand_assembly_ui.visible and not wand_assembly_ui.embedded_mode
-	menu_shade.visible = research_ui.visible or brewing_modal or distiller_ui.visible or crafting_modal or wand_modal or esc_menu.visible or (lab_departure_dialog != null and lab_departure_dialog.visible) or (slime_color_panel != null and slime_color_panel.visible)
+	menu_shade.visible = brewing_modal or crafting_modal or wand_modal or esc_menu.visible or (lab_departure_dialog != null and lab_departure_dialog.visible) or (slime_color_panel != null and slime_color_panel.visible)
 	var show_gameplay_hud := not blocking_modal
 	if main_hand_hud != null:
 		main_hand_hud.visible = show_gameplay_hud and not _is_lab_gameplay_blocked() and not slime_stats.is_dead and not _is_spectating
@@ -1377,7 +1243,7 @@ func _process(delta: float) -> void:
 	_update_selected_outline()
 	if loot_beacon_controller != null:
 		var show_beacons := Input.is_key_pressed(KEY_CTRL) and not _has_blocking_modal()
-		loot_beacon_controller.call("set_beacons_active", show_beacons)
+		loot_beacon_controller.set_beacons_active(show_beacons)
 
 	var mouse_win := get_viewport().get_mouse_position()
 	var vp_pos := _window_to_subviewport_pos(mouse_win)
@@ -1523,11 +1389,6 @@ func _unhandled_input(event: InputEvent) -> void:
 	if is_generating_world:
 		return
 	if chat_hud != null and chat_hud.is_chat_open():
-		return
-	if research_ui.visible:
-		if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
-			research_ui.close_panel()
-			get_viewport().set_input_as_handled()
 		return
 	if exploration_map.visible:
 		if event is InputEventKey and event.pressed and not event.echo:
@@ -2099,7 +1960,7 @@ func _has_blocking_modal() -> bool:
 	var brewing_modal := brewing_ui.visible and not brewing_ui.embedded_mode
 	var crafting_modal := crafting_ui != null and crafting_ui.visible and not crafting_ui.embedded_mode
 	var wand_modal := wand_assembly_ui != null and wand_assembly_ui.visible and not wand_assembly_ui.embedded_mode
-	return is_generating_world or research_ui.visible or (exploration_map != null and exploration_map.visible) or brewing_modal or (distiller_ui != null and distiller_ui.visible) or crafting_modal or wand_modal or core_ui.visible or (esc_menu != null and esc_menu.visible) or (lab_departure_dialog != null and lab_departure_dialog.visible) or (slime_color_panel != null and slime_color_panel.visible) or (prep_lab_tutorial != null and prep_lab_tutorial.has_method("is_confirmation_open") and bool(prep_lab_tutorial.call("is_confirmation_open")))
+	return is_generating_world or (exploration_map != null and exploration_map.visible) or brewing_modal or crafting_modal or wand_modal or core_ui.visible or (esc_menu != null and esc_menu.visible) or (lab_departure_dialog != null and lab_departure_dialog.visible) or (slime_color_panel != null and slime_color_panel.visible) or (prep_lab_tutorial != null and prep_lab_tutorial.has_method("is_confirmation_open") and bool(prep_lab_tutorial.call("is_confirmation_open")))
 
 func _has_any_panel_open() -> bool:
 	return _has_blocking_modal() or inventory_ui.is_open() or debug_menu.visible
@@ -2109,11 +1970,8 @@ func _close_non_inventory_modals() -> void:
 		_developer_console.call("close")
 	if prep_lab_tutorial != null and prep_lab_tutorial.has_method("close_confirmation"):
 		prep_lab_tutorial.call("close_confirmation")
-	research_ui.close_panel()
 	if exploration_map != null:
 		exploration_map.hide()
-	if distiller_ui != null:
-		distiller_ui.close_panel()
 	core_ui.close_panel()
 	if lab_departure_dialog != null:
 		lab_departure_dialog.close_dialog()
@@ -2229,9 +2087,9 @@ func _open_brewing_station(station: PhysicalItem) -> void:
 func _open_distiller_station(station: PhysicalItem) -> void:
 	if is_generating_world or slime_stats.is_dead or warp_controller.is_warping:
 		return
-	_close_all_modals()
+	_close_non_inventory_modals()
 	player.stop_movement()
-	distiller_ui.open_station_panel(station)
+	inventory_ui.open_station("distiller", station, player)
 
 func _open_portable_mortar() -> void:
 	_open_workshop_brewing_tab()

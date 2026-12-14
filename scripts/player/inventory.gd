@@ -10,6 +10,7 @@ const SLING_SHOT_DURABILITY_WEAR := 4.5
 const SLING_AMMO_ID := "mat_pebble"
 const TOOL_BELT_WEAR_RATIO := 0.5
 const TOOL_BELT_ACTION_WEAR := 1.0
+const MODULE_EXCHANGE_COUNT := 3
 
 const PORTAL_METAL_COST := 3
 const PORTAL_FUEL_COST := 1.0
@@ -30,6 +31,9 @@ signal cracked_vial_shattered(event: Dictionary)
 
 var _wand_ready_at_ms := 0
 var _sling_ready_at_ms := 0
+var _module_exchange_seed := RandomNumberGenerator.new().randi()
+var _module_exchange_input := ""
+var _module_exchange_choices: Array[String] = []
 var stacks: Array[ItemInstance] = []
 var hotbar_slots: Array[ItemInstance] = [null]
 var active_hotbar_index: int = 0
@@ -55,6 +59,9 @@ func setup(stats: SlimeStats) -> void:
 
 func reset() -> void:
 	_wand_ready_at_ms = 0
+	_module_exchange_seed = RandomNumberGenerator.new().randi()
+	_module_exchange_input = ""
+	_module_exchange_choices.clear()
 	stacks.clear()
 	hotbar_slots = [null]
 	active_hotbar_index = 0
@@ -837,6 +844,71 @@ func discover_recipe(sample: String, from_scroll: bool = false, scroll: ItemInst
 	inventory_changed.emit()
 	return {"ok": true, "effect": "research", "recipe_id": id,
 		"message": "学会配方 · " + String(ItemDatabase.get_recipe(id).name)}
+
+func get_module_exchange_choices() -> Array[String]:
+	return _module_exchange_choices.duplicate()
+
+static func _module_exchange_pool(item_id: String) -> Array[String]:
+	if not WandModuleCatalog.is_valid_module(item_id):
+		return []
+	var pool := WandModuleCatalog.get_all_module_ids_by_rarity(WandModuleCatalog.get_rarity(item_id))
+	pool.erase(item_id)
+	return pool
+
+func begin_module_exchange(item_id: String) -> Dictionary:
+	if not _module_exchange_choices.is_empty():
+		return {"ok": false, "reason": "请先领取上次的构件。"}
+	var pool := _module_exchange_pool(item_id)
+	if pool.size() < MODULE_EXCHANGE_COUNT:
+		return {"ok": false, "reason": "没有足够的同等级构件可供转换。"}
+	var costs := [{"item_id": "cognition_crystal", "count": 1}, {"item_id": item_id, "count": 1}]
+	if take_ingredients(costs, false).is_empty():
+		return {"ok": false, "reason": "背包中需要一枚认知水晶和一个所选构件。"}
+
+	# Save the next draw as well as paid offers: loading a pre-payment save
+	# and repeating the same exchange must not reroll it.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _module_exchange_seed
+	_module_exchange_input = item_id
+	for i in MODULE_EXCHANGE_COUNT:
+		_module_exchange_choices.append(pool.pop_at(rng.randi_range(0, pool.size() - 1)))
+	_module_exchange_seed = rng.randi()
+	inventory_changed.emit()
+	return {"ok": true, "choices": get_module_exchange_choices(), "message": "请选择一个构件，其余两个将销毁。"}
+
+func claim_module_exchange(item_id: String) -> Dictionary:
+	if not _module_exchange_choices.has(item_id):
+		return {"ok": false, "reason": "请选择本次提供的构件。"}
+	# add_item emits inventory_changed on success. Retire the offer before
+	# notifying listeners, and restore it unchanged on insufficient capacity.
+	var choices := _module_exchange_choices
+	var source := _module_exchange_input
+	_module_exchange_choices = []
+	_module_exchange_input = ""
+	if add_item(item_id, 1) != 1:
+		_module_exchange_choices = choices
+		_module_exchange_input = source
+		return {"ok": false, "reason": "背包负重不足，腾出空间后可再来领取。"}
+	return {"ok": true, "item_id": item_id, "message": "获得构件 · " + ItemDatabase.get_item(item_id).display_name}
+
+func serialize_module_exchange() -> Dictionary:
+	return {"seed": _module_exchange_seed, "input": _module_exchange_input, "choices": get_module_exchange_choices()}
+
+# Called after reset(), before restored inventory observers are notified.
+func restore_module_exchange(data: Variant) -> void:
+	if not data is Dictionary:
+		return
+	if data.get("seed") is int or data.get("seed") is float:
+		_module_exchange_seed = int(data.seed)
+	if not data.get("input") is String or not data.get("choices") is Array or data.choices.size() != MODULE_EXCHANGE_COUNT:
+		return
+	var pool := _module_exchange_pool(data.input)
+	for id in data.choices:
+		if not id is String or not pool.has(id):
+			return
+		pool.erase(id)
+	_module_exchange_input = data.input
+	_module_exchange_choices.assign(data.choices)
 
 func damage_instance(inst: ItemInstance, amount: float) -> bool:
 	if inst == null or amount <= 0.0:

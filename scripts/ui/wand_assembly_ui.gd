@@ -1393,14 +1393,19 @@ func _update_tooltip() -> void:
 func _build_bag_item_tooltip(inst: ItemInstance, kind: String) -> Dictionary:
 	if kind == "bottle":
 		return _build_bottle_tooltip(inst, "拖拽装配 / 单击快装")
-	var def := inst.get_def()
-	var item_name := def.display_name if def != null else inst.item_id
+	return build_module_tooltip(inst.item_id, inst.count)
+
+
+# The altar previews a possible reward, without inventory or assembly actions.
+static func build_module_tooltip(item_id: String, held_count: int = 0) -> Dictionary:
+	var def := ItemDatabase.get_item(item_id)
+	var item_name := def.display_name if def != null else item_id
 	var mass := def.mass_kg if def != null else 0.0
-	var ports := _get_ui_rotated_ports(inst.item_id, 0)
-	var spec := _get_ui_module_spec(inst.item_id)
+	var ports := _get_ui_rotated_ports(item_id, 0)
+	var spec := _get_ui_module_spec(item_id)
 	var form := String(spec.get("form", ""))
 	var lines: PackedStringArray = [
-		"单件质量：%.2f kg（持有 ×%d）" % [mass, inst.count],
+		"单件质量：%.2f kg" % mass + ("（持有 ×%d）" % held_count if held_count > 0 else ""),
 		"默认接口：%s" % _format_ports(ports),
 	]
 	var coupler_line := _format_coupler_ports(spec, 0)
@@ -1410,11 +1415,14 @@ func _build_bag_item_tooltip(inst: ItemInstance, kind: String) -> Dictionary:
 		lines.append("成型形态：%s" % WandAssembly.get_form_label(form))
 	if def != null and not def.description.is_empty():
 		lines.append(def.description)
-	lines.append("拖拽装配 / 单击快装（拖拽中按 R 或右键旋转）")
+	if held_count > 0:
+		lines.append("拖拽装配 / 单击快装（拖拽中按 R 或右键旋转）")
+	else:
+		item_name += " · " + String(_ModuleCatalog.RARITY_LABELS[_ModuleCatalog.get_rarity(item_id)])
 	return {
 		"title": item_name,
 		"body": "\n".join(lines),
-		"accent": _get_ui_rarity_color(inst.item_id, COL_BRASS_HI),
+		"accent": _get_ui_rarity_color(item_id, COL_BRASS_HI),
 	}
 
 

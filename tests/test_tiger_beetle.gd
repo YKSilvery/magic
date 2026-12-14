@@ -31,7 +31,7 @@ func run() -> void:
 	water.water_min_x = 14.0
 	arena.add_child(water)
 	water.add_to_group("world_controller")
-	for scenario in ["hit", "dodge", "shore"]:
+	for scenario in ["hit", "retreat", "dodge", "shore"]:
 		var bug := Tiger.new()
 		arena.add_child(bug)
 		bug.setup()
@@ -39,19 +39,26 @@ func run() -> void:
 		player.position = Vector3(8, 0, 0)
 		for i in 120:
 			await physics_frame
-			if bug.mode == Tiger.Mode.WINDUP:
+			if bug.mode == Tiger.Mode.CHASE:
 				break
-		check(bug.mode == Tiger.Mode.WINDUP and bug._marks.visible and bug.position.x > 1.5, scenario + " chases and telegraphs")
+		await physics_frame
+		var initial := bug.velocity.x
+		check(bug.mode == Tiger.Mode.STRIKE and initial > 0, scenario + " rushes immediately")
+		for i in 18:
+			await physics_frame
+		check(bug.velocity.x > initial + 2.0, scenario + " builds speed")
 		if scenario == "dodge":
 			player.position.z += 2.5
 		if scenario == "shore":
 			water.water_min_x = 5.0
 		for i in 105:
+			if scenario == "retreat" and player.position.x < 12.0:
+				player.position.x += 0.08
 			await physics_frame
 			if bug.mode == Tiger.Mode.RECOVERY:
 				break
-		check(bug.mode == Tiger.Mode.RECOVERY and not bug._marks.visible, scenario + " recovery")
-		if scenario == "hit":
+		check(bug.mode == Tiger.Mode.RECOVERY, scenario + " recovery")
+		if scenario in ["hit", "retreat"]:
 			check(player.hits == 1 and player.last_impulse.x > 6 and player.last_impulse.y > 3, "One hit and directional launch")
 		else:
 			check(player.hits == 0, scenario + " avoids damage")
@@ -59,6 +66,34 @@ func run() -> void:
 			check(bug.position.x < 5, "Stops before water")
 		if scenario == "dodge":
 			check(bug.position.x > 8.0 and absf(bug.position.z) < 0.2, "Miss follows locked line")
+			var brake_x := bug.position.x
+			var peak := bug.velocity.x
+			for i in 8:
+				await physics_frame
+			check(bug.position.x > brake_x + 0.5 and bug.velocity.x > 0 and bug.velocity.x < peak, "Slides forward while braking")
+		if scenario in ["hit", "dodge"]:
+			for i in 35:
+				if absf(bug.velocity.x) < 0.01:
+					break
+				await physics_frame
+			var stopped := bug.position
+			var rest := 0
+			while bug.mode == Tiger.Mode.RECOVERY and rest < 70:
+				await physics_frame
+				rest += 1
+			var expected := 57 if scenario == "hit" else 39
+			check(abs(rest - expected) <= 2 and stopped.distance_to(bug.position) < 0.05, scenario + " stationary rest after braking")
+		if scenario == "dodge":
+			var before := bug.position.distance_to(player.position)
+			for i in 60:
+				await physics_frame
+			var travelled := before - bug.position.distance_to(player.position)
+			check(bug.mode == Tiger.Mode.CHASE and travelled > 1.7 and travelled < 2.2 and player.hits == 0, "Crawls toward player during cooldown")
+			for i in 70:
+				await physics_frame
+				if player.hits > 0:
+					break
+			check(player.hits == 1 and player.last_impulse.x < 0 and player.last_impulse.z > 0, "Turns and charges again after missing")
 		bug.free()
 	var spy := Fixtures.LootSpy.new()
 	arena.add_child(spy)

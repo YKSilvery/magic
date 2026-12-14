@@ -19,6 +19,8 @@ var world: WorldController
 var player: Node3D
 var _world_def: WorldDefinition
 var _chart: Image
+var _pending_reveals: Array[Dictionary] = []
+const REVEAL_BUDGET_USEC := 1200
 var _texture: ImageTexture
 var _dirty := false
 var _last_cell := Vector2i(-1, -1)
@@ -103,6 +105,7 @@ func setup_tutorial_chart(size_m: float = 28.0) -> void:
 	def.size_m = maxf(8.0, size_m)
 	def.display_name = "准备空间·实操演练场"
 	_world_def = def
+	_pending_reveals.clear()
 	_chart = Image.create_empty(RESOLUTION, RESOLUTION, false, Image.FORMAT_RGBA8)
 	_chart.fill(Color.TRANSPARENT)
 	_land_mask.resize(RESOLUTION * RESOLUTION)
@@ -157,6 +160,7 @@ func _start_chart(definition: WorldDefinition) -> void:
 	_tutorial_mode = false
 	_debug_reveal_all = false
 	_world_def = definition
+	_pending_reveals.clear()
 	_chart = Image.create_empty(RESOLUTION, RESOLUTION, false, Image.FORMAT_RGBA8)
 	_chart.fill(Color.TRANSPARENT)
 	_land_mask.resize(RESOLUTION * RESOLUTION)
@@ -192,6 +196,8 @@ func _process(_delta: float) -> void:
 		if cell != _last_cell and _explored_count < _land_pixels:
 			_last_cell = cell
 			_reveal(grid_pos, meters_per_cell)
+	if not _pending_reveals.is_empty():
+		_process_reveals()
 	if _choosing_destination and not _can_depart():
 		hide()
 	if visible and _dirty:
@@ -215,7 +221,26 @@ func reveal_around_world_pos(world_pos: Vector3, radius: float) -> void:
 	if meters_per_cell <= 0.0:
 		return
 	var grid_pos := (pos / _world_def.size_m + Vector2.ONE * 0.5) * RESOLUTION
-	_reveal(grid_pos, meters_per_cell, radius / meters_per_cell)
+	# Lanterns reveal tens of thousands of texels. Spread terrain sampling
+	# across frames, including when the map is closed.
+	var sight := radius / meters_per_cell
+	for job in _pending_reveals:
+		if job.center == grid_pos and job.radius >= sight:
+			return
+	_pending_reveals.append({"center": grid_pos, "radius": sight, "scale": meters_per_cell,
+			"row": maxi(0, floori(grid_pos.y - sight)), "end": mini(RESOLUTION, ceili(grid_pos.y + sight))})
+
+func _process_reveals() -> void:
+	var deadline := Time.get_ticks_usec() + REVEAL_BUDGET_USEC
+	while not _pending_reveals.is_empty():
+		var job := _pending_reveals[0]
+		if job.row >= job.end:
+			_pending_reveals.pop_front()
+			continue
+		_reveal(job.center, job.scale, job.radius, job.row, job.row + 1)
+		job.row += 1
+		if Time.get_ticks_usec() >= deadline:
+			break
 
 func reveal_all_for_debug() -> bool:
 	if not OS.is_debug_build() or _world_def == null or world == null or world.get_current_world_def() != _world_def:
@@ -226,11 +251,11 @@ func reveal_all_for_debug() -> bool:
 	queue_redraw()
 	return true
 
-func _reveal(grid_pos: Vector2, meters_per_cell: float, sight_cells: float = -1.0) -> void:
+func _reveal(grid_pos: Vector2, meters_per_cell: float, sight_cells: float = -1.0, first_row := 0, end_row := RESOLUTION) -> void:
 	var sight := sight_cells if sight_cells > 0.0 else SIGHT_RADIUS_M / meters_per_cell
 	var start := Vector2i((grid_pos - Vector2.ONE * sight).floor()).max(Vector2i.ZERO)
 	var end := Vector2i((grid_pos + Vector2.ONE * sight).ceil()).min(Vector2i(RESOLUTION, RESOLUTION))
-	for y in range(start.y, end.y):
+	for y in range(maxi(start.y, first_row), mini(end.y, end_row)):
 		for x in range(start.x, end.x):
 			if _chart.get_pixel(x, y).a != 0.0:
 				continue

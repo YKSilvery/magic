@@ -29,6 +29,7 @@ func _run_all() -> void:
 	_test_catalog_and_database_integrity()
 	_test_batch1_effect_ops()
 	_test_batch1_assembly_and_consumption()
+	_test_purify_routing()
 
 	print("test_wand_modules_catalog_and_batch1: checks=%d failures=%d" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
@@ -59,6 +60,34 @@ func _make_single_inlet_wand(mid_modules: Array[String], contents: Dictionary = 
 	for c in range(mid_modules.size(), grid_w):
 		WandAssembly.place_module(wand, "pipe_straight", c, 1, 0)
 	return wand
+
+
+func _test_purify_routing() -> void:
+	for connected in [false, true]:
+		var wand := _make_single_inlet_wand(["pipe_tee"], {"bubble_water": 1.0})
+		WandAssembly.place_module(wand, "pipe_elbow", 0, 0, 2)
+		WandAssembly.place_module(wand, "mod_purify", 1, 0, 0)
+		if connected:
+			WandAssembly.place_module(wand, "pipe_straight", 2, 0, 0)
+		var circuit := WandAssembly.evaluate_circuit(wand)
+		_check(circuit.lit_cells.has("1,0") == connected, "purifier lights only on a complete branch")
+		_check(circuit.structural_cells.has("1,0") == connected, "preview excludes dangling purifier")
+		var inv := Inventory.new()
+		inv.main_hand_item = wand
+		var cast := inv.take_wand_cast()
+		inv.free()
+		_check(cast.ok, "main route remains usable")
+		if not cast.ok:
+			continue
+		_check(cast.cast_plan.deliveries.size() == (2 if connected else 1), "only complete routes fire")
+		for delivery in cast.cast_plan.deliveries:
+			_check(_approx(delivery.flow_ratio, 0.5 if connected else 1.0), "dangling purifier cannot divert flow")
+			var payload := WandAssembly.build_delivery_payload(delivery, cast.samples_by_inlet, cast.contexts_by_inlet)
+			var profile := _WandBolt.cast_profile(payload.sample, false, payload.effect_context, delivery)
+			if delivery.row == 0:
+				_check(profile.effects.size() == 1 and profile.effects.has("wet"), "connected branch purifies")
+			else:
+				_check(profile.effects.has("adhesion") and profile.effects.has("wet"), "main shot retains mixed effects")
 
 
 func _make_multi_inlet_wand(inlet_rows: Array[int], grid_w: int = 3, grid_h: int = 3) -> ItemInstance:

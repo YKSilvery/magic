@@ -592,6 +592,8 @@ func _set_mandible_glow(strength: float) -> void:
 	_mandible_mat.set_shader_parameter("emission_strength", strength)
 
 func _animate_legs(delta: float, speed: float) -> void:
+	if mode == Mode.DORMANT and ActorStatusVisuals.outside_view(self):
+		return
 	_animate_back_bottle(delta, speed)
 	if _leg_meta.is_empty():
 		return
@@ -953,6 +955,9 @@ func blocks_wet_drip(point: Vector3, clearance: float) -> bool:
 
 # Specializations can take over their own attack phases after shared status,
 # knockback, networking and paralysis handling.
+func _begin_attack() -> void:
+	_enter(Mode.WINDUP)
+
 func _can_wind_up(distance: float) -> bool:
 	return distance <= ATTACK_RANGE
 
@@ -967,7 +972,17 @@ func _armor_multiplier(_context: Dictionary) -> float:
 func _step_special_attack(_delta: float, _agility: float) -> bool:
 	return false
 
+var _idle_elapsed := 0.0
+
 func _physics_process(delta: float) -> void:
+	# Batch idle work only between perception checks on local, offscreen actors.
+	if mode == Mode.DORMANT and _dormant_timer > _idle_elapsed + delta and _hit_flash <= 0.0 and is_on_floor() and not _knockback_airborne and _knockback_velocity.is_zero_approx():
+		if effects.is_inactive() and (not multiplayer.has_multiplayer_peer() or multiplayer.multiplayer_peer is OfflineMultiplayerPeer) and ActorStatusVisuals.outside_view(self):
+			_idle_elapsed += delta
+			return
+	if mode == Mode.DORMANT and effects.is_inactive():
+		delta += _idle_elapsed
+	_idle_elapsed = 0.0
 	_update_hit_flash(delta)
 	_update_frost_visual(delta)
 	var network := _enemy_network()
@@ -1176,7 +1191,7 @@ func _physics_process(delta: float) -> void:
 				_enter(Mode.FLEE)
 				return
 			if _can_wind_up(p_dist):
-				_enter(Mode.WINDUP)
+				_begin_attack()
 				return
 
 			var toward := _flat(_player.global_position - global_position)
@@ -1533,6 +1548,8 @@ func _drop_rewards() -> void:
 	get_tree().call_group("world_controller", "notify_giant_beetle_killed")
 
 func tick_status_effects(dt: float) -> void:
+	if _flame_interval <= 0.0 and effects.is_inactive():
+		return
 	_flame_interval = maxf(0.0, _flame_interval - dt)
 	var burning := effects.get_strength(StatusEffects.BURNING)
 	if _flame_interval <= 0.0 and burning > 0.0 and hp > 0.0 and is_inside_tree():

@@ -270,6 +270,20 @@ func _test_telegraph_slope_and_water_conformance() -> void:
 	_verify_mesh_above_slope_and_water(pellet.get_node_or_null("LandingTelegraphFill"), mock_world, "LandingTelegraphFill")
 	pellet.free()
 
+	var bubble := BubbleFlower.BubbleBomb.new()
+	root.add_child(bubble)
+	bubble.launch_visual(Vector3.UP, Vector3.ZERO, landing, 1.5, 1.8)
+	bubble._time = 0.75
+	bubble._update_telegraph_visual()
+	_verify_mesh_above_slope_and_water(bubble._marker.ring, mock_world, "Bubble ring")
+	_verify_mesh_above_slope_and_water(bubble._marker.fill, mock_world, "Bubble fill")
+	bubble._in_water = true
+	bubble.global_position = Vector3(-0.62, -0.4, 0.2)
+	bubble._update_telegraph_visual()
+	_verify_mesh_above_slope_and_water(bubble._marker.ring, mock_world, "Drifting bubble ring")
+	_verify_mesh_above_slope_and_water(bubble._marker.fill, mock_world, "Drifting bubble fill")
+	bubble.free()
+
 	mock_world.free()
 
 func _test_giant_spore_flower_positive_effects_and_drops() -> void:

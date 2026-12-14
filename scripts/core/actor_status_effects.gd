@@ -22,7 +22,7 @@ const BRITTLE := "brittle"
 const BRITTLE_DECAY_SECONDS := 15.0
 const BRITTLE_DAMAGE_MULT := 1.5
 const ARMOR := "armor"
-const ARMOR_DECAY_SECONDS := 15.0
+const ARMOR_DECAY_SECONDS := 45.0
 const ARMOR_DAMAGE_MULT := 0.6
 const BLIND := "blind"
 const BLIND_DECAY_SECONDS := 12.0
@@ -199,7 +199,12 @@ func reset() -> void:
 		_strengths.clear()
 		changed.emit()
 
+func is_inactive() -> bool:
+	return _strengths.is_empty() and _recovery == 0.0
+
 func tick(dt: float) -> float:
+	if _strengths.is_empty():
+		return 0.0
 	if not is_finite(dt) or dt <= 0.0:
 		return 0.0
 	var affected_dt := _decay_elapsed(dt)

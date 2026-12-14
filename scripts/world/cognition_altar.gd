@@ -37,4 +37,4 @@ func available_to(player: Node3D) -> bool:
 	return Vector2(delta.x, delta.z).length() <= GameConfig.INTERACT_DISTANCE + 0.75 and absf(delta.y) < 2.0
 
 func get_hover_info(_detailed: bool = false) -> Dictionary:
-	return {"title": "认知祭坛", "body": "一枚认知水晶与一份研究样本", "accent": Color("#c2dbc3")}
+	return {"title": "认知祭坛", "body": "消耗一枚认知水晶，转换构件或研究配方", "accent": Color("#c2dbc3")}

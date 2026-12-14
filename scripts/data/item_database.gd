@@ -90,7 +90,7 @@ static func ensure_init() -> void:
 		"description": "以石尖打造的粗制镐子，可开采岩石、金属矿脉与辉能晶簇，也可拆解机械残骸与石碑、安全采集荆棘；紧急时可近战横扫防身。"})
 	_register({"id": "cognition_crystal", "display_name": "认知水晶", "category": "material",
 		"mass_kg": 0.4, "color": Color("#a4dcd7"), "shape_type": "crystal",
-		"description": "在认知祭坛投入一枚水晶和一份材料，可研究本层或更早层中使用该材料的未知高级配方。获取：用魔法棘藤与辉能晶直接制作获得。"})
+		"description": "在认知祭坛消耗一枚水晶：投入一个法杖构件，可从另三个同等级构件中选一个；投入一份材料，可研究本层或更早层中使用该材料的未知高级配方。获取：用魔法棘藤与辉能晶直接制作获得。"})
 	_register({"id": "advanced_platform", "display_name": "高级合成平台", "category": "station",
 		"mass_kg": 30.0, "displacement_liters": 6.0, "max_stack": 1, "can_pick_up": false, "station_tier": 2,
 		"color": Color("#8c9d94"), "shape_type": "workbench",

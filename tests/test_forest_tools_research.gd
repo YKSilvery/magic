@@ -128,8 +128,14 @@ func run() -> void:
 	inventory.add_item("cognition_crystal", 2)
 	inventory.add_item("mat_metal", 2)
 	controller._on_interact_target_reached(altar)
-	check(panel.visible and panel._submit.disabled and panel._samples.get_child_count() == 1, "Arriving at the altar opens sample selection")
-	panel._samples.get_child(0).pressed.emit()
+	check(panel.visible and panel._submit.disabled and panel._tabs[0].button_pressed, "Arriving at the altar opens module conversion")
+	panel._tabs[1].pressed.emit()
+	for stack in inventory.stacks:
+		if stack.item_id == "mat_metal":
+			panel.try_quick_insert_external_item(stack)
+	check(panel._submit.disabled, "Research requires a crystal in its slot")
+	panel._crystal.pressed.emit()
+	check(not panel._submit.disabled, "Loading both research ingredients enables submission")
 	panel._submit.pressed.emit()
 	check(RecipeUnlockManager.is_unlocked("test_metal_research") and inventory.get_item_count("cognition_crystal") == 1 and inventory.get_item_count("mat_metal") == 1, "Submitting the selected material spends exactly one sample and crystal")
 	check(not inventory.discover_recipe("mat_metal").ok and inventory.get_item_count("mat_metal") == 1 and inventory.get_item_count("cognition_crystal") == 1, "Exhausted research costs nothing")

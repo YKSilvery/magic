@@ -102,12 +102,10 @@ class BubbleBomb extends "res://scripts/world/enemy_projectile.gd":
 	var _sample: Dictionary = {}
 	var _time := 0.0
 	var _drip_accum := 0.0
-	var _world: WorldController = null
+	var _world: Node = null
 	var _orb_root: Node3D = null
-	var _telegraph_ring: MeshInstance3D = null
-	var _telegraph_mat: StandardMaterial3D = null
-	var _telegraph_fill: MeshInstance3D = null
-	var _telegraph_fill_mat: StandardMaterial3D = null
+	const GroundTelegraph := preload("res://scripts/visual/ground_telegraph.gd")
+	var _marker: GroundTelegraph
 	var _in_water := false
 	var _water_time := 0.0
 	var _water_fuse := WATER_FUSE_TIME
@@ -144,7 +142,7 @@ class BubbleBomb extends "res://scripts/world/enemy_projectile.gd":
 		_sample = sample.duplicate()
 		global_position = start
 		if is_inside_tree():
-			_world = get_tree().get_first_node_in_group("world_controller") as WorldController
+			_world = get_tree().get_first_node_in_group("world_controller")
 		_build_visuals()
 		_build_telegraph()
 
@@ -193,51 +191,9 @@ class BubbleBomb extends "res://scripts/world/enemy_projectile.gd":
 	func _build_telegraph() -> void:
 		if not _landing.is_finite():
 			return
-		if _world != null and _world.get_water_depth_at(_landing) > 0.0 and _landing.y < WorldController.WATER_LEVEL:
-			_landing.y = WorldController.WATER_LEVEL
-		_telegraph_ring = MeshInstance3D.new()
-		_telegraph_ring.name = "LandingTelegraph"
-		_telegraph_ring.top_level = true
-		var torus := TorusMesh.new()
-		torus.inner_radius = maxf(0.05, _splash_radius - 0.08)
-		torus.outer_radius = _splash_radius
-		torus.rings = 24
-		torus.ring_segments = 8
-		_telegraph_ring.mesh = torus
-		_telegraph_mat = StandardMaterial3D.new()
-		_telegraph_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_telegraph_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		_telegraph_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		_telegraph_mat.render_priority = 4
-		_telegraph_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		_telegraph_mat.albedo_color = Color(0.35, 0.94, 1.0, 0.65)
-		_telegraph_ring.material_override = _telegraph_mat
-		_telegraph_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(_telegraph_ring)
-		_telegraph_ring.global_position = _landing + Vector3.UP * 0.05
-		_telegraph_ring.scale = Vector3(1.0, 0.18, 1.0)
-
-		_telegraph_fill = MeshInstance3D.new()
-		_telegraph_fill.name = "LandingTelegraphFill"
-		_telegraph_fill.top_level = true
-		var disc := CylinderMesh.new()
-		disc.top_radius = _splash_radius
-		disc.bottom_radius = _splash_radius
-		disc.height = 0.02
-		disc.radial_segments = 24
-		_telegraph_fill.mesh = disc
-		_telegraph_fill_mat = StandardMaterial3D.new()
-		_telegraph_fill_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_telegraph_fill_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		_telegraph_fill_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		_telegraph_fill_mat.render_priority = 3
-		_telegraph_fill_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		_telegraph_fill_mat.albedo_color = Color(0.35, 0.94, 1.0, 0.14)
-		_telegraph_fill.material_override = _telegraph_fill_mat
-		_telegraph_fill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(_telegraph_fill)
-		_telegraph_fill.global_position = _landing + Vector3.UP * 0.03
-		_telegraph_fill.scale = Vector3(0.15, 1.0, 0.15)
+		_marker = GroundTelegraph.new(self, _splash_radius, 0.08)
+		_marker.place(_world, _landing)
+		_update_telegraph_visual()
 
 	func _physics_process(delta: float) -> void:
 		var world_3d := get_world_3d()
@@ -316,7 +272,7 @@ class BubbleBomb extends "res://scripts/world/enemy_projectile.gd":
 			remaining -= dt
 			_water_time += dt
 
-			var depth := _world.get_water_depth_at(global_position) if _world != null else 1.5
+			var depth: float = _world.get_water_depth_at(global_position) if _world != null else 1.5
 			var in_pool := depth > 0.0
 			var bottom_y := global_position.y - ORB_RADIUS
 			var sub := clampf((WorldController.WATER_LEVEL - bottom_y) / (ORB_RADIUS * 2.0), 0.0, 1.0) if in_pool else 0.0
@@ -353,7 +309,7 @@ class BubbleBomb extends "res://scripts/world/enemy_projectile.gd":
 				if not s_hit.is_empty():
 					var hit_pos: Vector3 = s_hit.position
 					var hit_norm: Vector3 = s_hit.normal
-					var hit_underwater := _world != null and _world.get_water_depth_at(hit_pos) > 0.0 and hit_pos.y < WorldController.WATER_LEVEL - 0.05
+					var hit_underwater: bool = _world != null and _world.get_water_depth_at(hit_pos) > 0.0 and hit_pos.y < WorldController.WATER_LEVEL - 0.05
 					if hit_underwater and hit_norm.y > 0.55:
 						next = hit_pos + Vector3.UP * ORB_RADIUS
 						_cur_vel.y = maxf(absf(_cur_vel.y) * 0.35, 1.8)
@@ -400,33 +356,21 @@ class BubbleBomb extends "res://scripts/world/enemy_projectile.gd":
 		return false
 
 	func _update_telegraph_visual() -> void:
+		if _marker == null:
+			return
+		var edge := Color(0.35, 0.94, 1.0)
 		if _in_water:
-			var water_progress := clampf(_water_time / maxf(0.01, _water_fuse), 0.0, 1.0)
-			var surf_pos := Vector3(global_position.x, WorldController.WATER_LEVEL, global_position.z)
-			if _telegraph_ring != null and is_instance_valid(_telegraph_ring):
-				_telegraph_ring.global_position = surf_pos + Vector3.UP * 0.05
-			if _telegraph_fill != null and is_instance_valid(_telegraph_fill):
-				_telegraph_fill.global_position = surf_pos + Vector3.UP * 0.03
-				var fill_scale := lerpf(0.70, 1.0, water_progress)
-				_telegraph_fill.scale = Vector3(fill_scale, 1.0, fill_scale)
+			var progress := clampf(_water_time / maxf(0.01, _water_fuse), 0.0, 1.0)
+			_marker.place(_world, Vector3(global_position.x, WorldController.WATER_LEVEL, global_position.z))
 			var pulse := 0.5 + 0.5 * sin(_water_time * 18.0)
-			var ring_col := Color(0.35, 0.94, 1.0, 1.0).lerp(Color(0.85, 0.98, 1.0, 1.0), water_progress * 0.65)
-			if _telegraph_mat != null:
-				ring_col.a = lerpf(0.75, 0.98, maxf(water_progress, pulse * 0.5))
-				_telegraph_mat.albedo_color = ring_col
-			if _telegraph_fill_mat != null:
-				var fill_col := ring_col
-				fill_col.a = lerpf(0.18, 0.38, water_progress) * lerpf(0.85, 1.0, pulse)
-				_telegraph_fill_mat.albedo_color = fill_col
+			edge = edge.lerp(Color(0.85, 0.98, 1.0), progress * 0.65)
+			edge.a = lerpf(0.75, 0.98, maxf(progress, pulse * 0.5))
+			var alpha := lerpf(0.18, 0.38, progress) * lerpf(0.85, 1.0, pulse)
+			_marker.paint(edge, Color(edge, alpha), lerpf(0.70, 1.0, progress))
 		else:
 			var progress := clampf(_time / _flight_time, 0.0, 1.0)
-			if _telegraph_fill != null and is_instance_valid(_telegraph_fill):
-				var fill_scale := lerpf(0.18, 1.0, progress)
-				_telegraph_fill.scale = Vector3(fill_scale, 1.0, fill_scale)
-			if _telegraph_mat != null:
-				_telegraph_mat.albedo_color.a = lerpf(0.45, 0.92, progress)
-			if _telegraph_fill_mat != null:
-				_telegraph_fill_mat.albedo_color.a = lerpf(0.10, 0.30, progress)
+			edge.a = lerpf(0.45, 0.92, progress)
+			_marker.paint(edge, Color(edge, lerpf(0.10, 0.30, progress)), lerpf(0.18, 1.0, progress))
 
 	func _contact(space: PhysicsDirectSpaceState3D, a: Vector3, b: Vector3) -> Dictionary:
 		var hit := raycast_segment(space, a, b, HIT_MASK, true)
@@ -474,7 +418,7 @@ class BubbleBomb extends "res://scripts/world/enemy_projectile.gd":
 			Combustion.burst(self, at, actor_eff, area, get_shooter())
 			var fx_units := maxf(units, 1.0)
 			var fx_at := at
-			var in_pond := _in_water or (_world != null and _world.get_water_depth_at(at) > 0.0 and at.y <= WorldController.WATER_LEVEL + 0.1)
+			var in_pond: bool = _in_water or (_world != null and _world.get_water_depth_at(at) > 0.0 and at.y <= WorldController.WATER_LEVEL + 0.1)
 			if in_pond:
 				fx_at.y = maxf(fx_at.y, WorldController.WATER_LEVEL + 0.06)
 				get_tree().call_group("pond_wake", "add_splash", Vector3(at.x, WorldController.WATER_LEVEL, at.z), 1.35, _splash_radius * 0.65)
@@ -938,6 +882,8 @@ func _enter(next: Mode) -> void:
 
 
 func _animate_flower(delta: float) -> void:
+	if mode == Mode.DORMANT and ActorStatusVisuals.outside_view(self):
+		return
 	if _stem_root == null or _head_root == null or _sac_pivot == null:
 		return
 	_idle_phase += delta
@@ -1037,7 +983,17 @@ func blocks_wet_drip(point: Vector3, clearance: float) -> bool:
 	return center.distance_to(point) <= BODY_RADIUS + clearance
 
 
+var _idle_elapsed := 0.0
+
 func _physics_process(delta: float) -> void:
+	# Batch idle work only between perception checks on local, offscreen actors.
+	if mode == Mode.DORMANT and _dormant_timer > _idle_elapsed + delta and _hit_flash <= 0.0:
+		if effects.is_inactive() and (not multiplayer.has_multiplayer_peer() or multiplayer.multiplayer_peer is OfflineMultiplayerPeer) and ActorStatusVisuals.outside_view(self):
+			_idle_elapsed += delta
+			return
+	if mode == Mode.DORMANT and effects.is_inactive():
+		delta += _idle_elapsed
+	_idle_elapsed = 0.0
 	_update_hit_flash(delta)
 	_update_frost_visual(delta)
 	var network := _enemy_network()
@@ -1239,6 +1195,8 @@ func apply_interaction(accepted: Dictionary, context: Dictionary) -> Dictionary:
 
 
 func tick_status_effects(dt: float) -> void:
+	if _flame_interval <= 0.0 and effects.is_inactive():
+		return
 	_flame_interval = maxf(0.0, _flame_interval - dt)
 	var burning := effects.get_strength(StatusEffects.BURNING)
 	if _flame_interval <= 0.0 and burning > 0.0 and hp > 0.0 and is_inside_tree():
