@@ -79,7 +79,7 @@ func test_drinking() -> void:
 	inv.add_instance(vial)
 	var first := inv.use_item_at(0)
 	check(first.ok and is_equal_approx(stats.mass, 50.0) and is_equal_approx(first.healed, 9.0) and is_equal_approx(vial.contents.gel_paste, 0.75), "Inventory sip uses three parts gel to one part jump")
-	check(is_equal_approx(stats.effects.get_seconds_remaining("agility"), 37.5) and is_equal_approx(stats.effects.get_jump_horizontal_multiplier(), 1.075) and is_equal_approx(stats.effects.get_jump_vertical_multiplier(), 1.0375), "Agility boosts scale with the actual quarter dose")
+	check(is_equal_approx(stats.effects.get_seconds_remaining("agility"), 37.5) and is_equal_approx(stats.effects.get_jump_horizontal_multiplier(), 1.1625) and is_equal_approx(stats.effects.get_jump_vertical_multiplier(), 1.08125), "Quarter dose uses the mobility curve and linear duration")
 	inv.use_item_at(0)
 	check(is_equal_approx(stats.effects.get_strength(SlimeStats.StatusEffects.RECOVERY), 0.18) and vial.contents.is_empty(), "Second sip consumes complementary quantities")
 	check(is_equal_approx(stats.effects.get_strength("agility"), 0.25), "Two sips add to the same agility status")

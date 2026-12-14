@@ -265,6 +265,13 @@ func _decay_wall_time(elapsed: float) -> float:
 	var acceleration := ADHESION_MAX_DECAY_REDUCTION / ADHESION_DECAY_SECONDS
 	return 2.0 * elapsed / (initial_rate + sqrt(initial_rate * initial_rate + 2.0 * acceleration * elapsed))
 
+# Only motion uses the early bonus. Raw dose still controls decay, damage and reactions.
+static func mobility_response(strength: float) -> float:
+	var s := clampf(strength, 0.0, 1.0)
+	if s <= 0.10:
+		return 2.5 * s
+	return remap(s, 0.10, 1.0, 0.25, 1.0)
+
 func modifier_multiplier(channel: String) -> float:
 	var multiplier := 1.0
 	for id in _strengths:
@@ -272,6 +279,8 @@ func modifier_multiplier(channel: String) -> float:
 		var modifiers: Dictionary = profile.get("modifiers", {})
 		if modifiers.has(channel):
 			var strength := get_strength(id) / float(profile.maximum)
+			if (id == AGILITY or id == FROST) and (channel == MOVEMENT or channel == JUMP_HORIZONTAL or channel == JUMP_VERTICAL):
+				strength = mobility_response(strength)
 			multiplier *= lerpf(1.0, float(modifiers[channel]), strength)
 	return multiplier
 

@@ -17,7 +17,7 @@ enum MoveState { IDLE, MOVING, CHARGING, AIRBORNE }
 
 # Layer 7 contains only the inside faces of the shoreline, extended above the lip.
 const SUNKEN_BANK_LAYER := 7
-const SHORE_JUMP_ABILITY := 0.35
+const SHORE_JUMP_AGILITY := 0.35
 const CARGO_PUSH_RESPONSE := 3.0
 const PondBlocks := preload("res://scripts/world/pond_blocks.gd")
 const BUN_HEIGHT_PER_RADIUS := 1.54
@@ -933,7 +933,9 @@ func handle_space_released() -> void:
 	if _immersion > 0.0 and is_on_floor():
 		var jump_ability := slime_stats.effects.get_effective_jump_ability() if slime_stats != null else 0.0
 		var depth := _world_controller.get_water_depth_at(global_position)
-		_shore_jump = not can_float_in_water() and jump_ability + 0.000001 >= SHORE_JUMP_ABILITY and is_equal_approx(depth, PondBlocks.STEP_HEIGHT)
+		# Keep the loaded shore jump gated at the same dose as the movement curve changes.
+		var required_ability := SlimeStats.StatusEffects.mobility_response(SHORE_JUMP_AGILITY)
+		_shore_jump = not can_float_in_water() and jump_ability + 0.000001 >= required_ability and is_equal_approx(depth, PondBlocks.STEP_HEIGHT)
 		if _shore_jump:
 			set_collision_mask_value(SUNKEN_BANK_LAYER, false)
 		if _immersion >= 0.98 or _shore_jump:

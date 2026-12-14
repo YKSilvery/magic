@@ -725,10 +725,10 @@ func _attack_speed_multiplier() -> float:
 	var speed := 1.0
 	var agility := effects.get_strength(StatusEffects.AGILITY)
 	if agility > 0.0:
-		speed *= lerpf(1.0, 1.35, agility)
+		speed *= lerpf(1.0, 1.35, StatusEffects.mobility_response(agility))
 	var frost := effects.get_strength(StatusEffects.FROST)
 	if frost > 0.0:
-		speed *= lerpf(1.0, StatusEffects.FROST_MOBILITY_MULT, frost)
+		speed *= lerpf(1.0, StatusEffects.FROST_MOBILITY_MULT, StatusEffects.mobility_response(frost))
 	return maxf(0.25, speed)
 
 
