@@ -283,7 +283,8 @@ func _test_t10_warp_atomic_and_cargo_survival() -> void:
 	var ok_start := warp.start_warp()
 	_assert_true(ok_start["ok"], "T10: Warp starts when fuel sufficient and player inside")
 	_assert_near(base.core_fuel_units, 2.0, 0.01, "T10: Atomic fuel deduction (8.0 - 6 = 2.0)")
-	_assert_true(base.door_barrier_mesh.visible, "T10: Ship door barrier active during 10s countdown")
+	_assert_true(not base.door_barrier_mesh.visible, "T10: Blue energy barrier visual remains hidden during warp")
+	_assert_true(base.is_door_locked() and base.door_barrier_body.collision_layer != 0, "T10: Physical ship doors seal doorway during 10s countdown")
 
 	# Advance 10.1s of warp countdown -> enters visual transition (2.0s total: 1.0 dissolve + 1.0 reconstruct)
 	warp._process(10.1)

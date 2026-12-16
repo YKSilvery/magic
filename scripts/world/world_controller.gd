@@ -122,19 +122,39 @@ func contains_point(point: Vector2) -> bool:
 	var turf := get_turf_map()
 	return turf == null or turf.rim.contains(point)
 
+func get_spring_at(world_pos: Vector3) -> BiomeWorldGenerator.PondField.Spring:
+	if _generator == null:
+		return null
+	return _generator.ponds.spring_at(Vector2(world_pos.x, world_pos.z))
+
 func get_water_depth_at(world_pos: Vector3) -> float:
-	return _generator.water_depth(world_pos.x, world_pos.z) if _generator != null else 0.0
+	if _generator == null:
+		return 0.0
+	var depth := _generator.water_depth(world_pos.x, world_pos.z)
+	if depth == BiomeWorldGenerator.PondField.PondBlocks.SPRING_DEPTH:
+		var spring := get_spring_at(world_pos)
+		if spring != null and not spring.available():
+			return 0.0
+	return depth
+
+## World containers and carried vessels sample the same liquid at the contact point.
+## Ordinary water is unbounded. A dry reservoir never falls back to plain water.
+func draw_map_liquid(point: Vector3, units: float) -> Dictionary:
+	if not is_finite(units) or units <= 0.0 or point.y > WATER_LEVEL or get_water_depth_at(point) <= 0.0:
+		return {}
+	var source := get_spring_at(point)
+	return source.draw(units) if source != null else {"water": units}
 
 func can_draw_pond_water(feet: Vector3) -> bool:
 	if feet.y > WATER_LEVEL + 1.2:
 		return false
-	if get_water_depth_at(feet) > 0.0:
+	if get_water_depth_at(feet) > 0.0 and get_spring_at(feet) == null:
 		return true
 	if feet.y < WATER_LEVEL - 1.2:
 		return false
 	for side in 8:
 		var offset := Vector3.RIGHT.rotated(Vector3.UP, TAU * side / 8.0) * 1.2
-		if get_water_depth_at(feet + offset) > 0.0:
+		if get_water_depth_at(feet + offset) > 0.0 and get_spring_at(feet + offset) == null:
 			return true
 	return false
 

@@ -11,6 +11,9 @@ extends RefCounted
 
 const ORE_DISTRICT_NAME := "菌林 · 金属矿带"
 const THORN_DISTRICT_NAME := "菌林 · 魔法荆棘丛"
+const RouteCoverage = preload("res://scripts/world/route_coverage.gd")
+const ExplorationCatalog = preload("res://scripts/world/exploration_catalog.gd")
+const ExplorationPlanner = preload("res://scripts/world/exploration_planner.gd")
 const PondField = preload("res://scripts/world/pond_field.gd")
 const AncientCourtyard = preload("res://scripts/world/ancient_courtyard.gd")
 const RuinRelief = preload("res://scripts/world/ruin_relief.gd")
@@ -241,6 +244,8 @@ func configure(def: WorldDefinition, p_seed: int = 0) -> void:
 	courtyard = courtyards.front() if not courtyards.is_empty() else null
 	if not world_def.is_archipelago:
 		ponds.fill_area(world_seed, radius, island_area * world_def.pond_area_share, courtyards)
+	if is_world_a:
+		_plan_springs(2.0 * radius / cells)
 	turf_map.ponds = ponds
 	if art_style != null:
 		turf_map.edge_noise_scale = art_style.edge_noise_scale
@@ -263,6 +268,9 @@ func configure(def: WorldDefinition, p_seed: int = 0) -> void:
 	_grass_gradient = TurfMap.create_default_grass_gradient(is_world_a)
 	_placed_positions.clear()
 	_max_placed_radius = 0.0
+	for basin in ponds.basins:
+		if not basin.spring_effects.is_empty():
+			_record_placed(basin.center.x, basin.center.y, ponds.blocks.spacing + 1.4)
 	_plan_small_ruins()
 	_plan_trap_pits()
 	var stone_sites: Array = []
@@ -273,7 +281,7 @@ func configure(def: WorldDefinition, p_seed: int = 0) -> void:
 	stats = {
 		"seed": world_seed,
 		"island_area_m2": island_area, "field_area_m2": _field_area,
-		"water_area_m2": water_area, "ponds": ponds.basins.size(), "islands": ponds.islands.size(),
+		"water_area_m2": water_area, "springs": ponds.blocks.spring_cells.size(), "ponds": ponds.basins.size() - ponds.blocks.spring_cells.size(), "islands": ponds.islands.size(),
 		"courtyard_area_m2": court_area, "courtyards": courtyards.size(),
 		"chunks": chunk_grid * chunk_grid,
 		"resources": 0,
@@ -306,7 +314,7 @@ func sample_height(x: float, z: float) -> float:
 	var logical := ponds.blocks.logical_at(Vector2(x, z))
 	var level := int(ponds.blocks.levels.get(Vector2i(logical.floor()), 0))
 	if level > 0:
-		return WATER_LEVEL - level * PondField.PondBlocks.STEP_HEIGHT
+		return WATER_LEVEL - ponds.blocks.cell_depth(Vector2i(logical.floor()))
 	var height := _interpolate_land(logical)
 	if _relief_faces.has(Vector2i(logical.floor())):
 		for relief in reliefs:
@@ -417,8 +425,10 @@ func get_biome_name_at(world_pos: Vector3) -> String:
 func get_debug_landmarks(kind: String) -> PackedVector2Array:
 	var points := PackedVector2Array()
 	match kind:
-		"pond":
+		"pond", "spring":
 			for basin in ponds.basins:
+				if (kind == "spring") != (not basin.spring_effects.is_empty()):
+					continue
 				if water_depth(basin.center.x, basin.center.y) > 0.0:
 					points.append(basin.center)
 		"ore", "thicket":
@@ -727,7 +737,12 @@ func _populate_biomes(root: Node3D) -> void:
 	hazards += int(trap_pit_res.get("hazards", 0))
 	# Plan and spawn the branching lantern graph before field resources/props so it acts as a spatial backbone.
 	_plan_lantern_graph()
-	stats["waystone_lanterns"] = _spawn_waystone_lanterns(props_grp)
+	# Reserve footprints before terrain dressing. Choose cache variants only
+	# after the encounters are known; lamp positions and IDs stay unchanged.
+	if is_world_a:
+		_reserve_lanterns()
+	else:
+		stats["waystone_lanterns"] = _spawn_waystone_lanterns(props_grp)
 	stats["lantern_graph_nodes"] = lantern_graph_nodes.size()
 	stats["lantern_graph_edges"] = lantern_graph_edges.size()
 	var prop_idx := 0
@@ -739,14 +754,17 @@ func _populate_biomes(root: Node3D) -> void:
 	var cell := sqrt(10000.0 / (WorldDefinition.BIOME_SITES_PER_HA * maxf(0.001, world_def.resource_richness)))
 	if world_def.is_archipelago:
 		cell *= 0.72
+	# Full-cell jitter cancels the 16 m lattice harmonic at normal richness.
+	# Avoid moving a site across the entire map at extremely low richness.
+	var jitter := minf(cell * 0.5, 16.0) if is_world_a else 3.8
 	var min_coord := -radius + 8.0
 	var max_coord := radius - 8.0
 	var gy := min_coord
 	while gy <= max_coord and world_def.resource_richness > 0.0:
 		var gx := min_coord
 		while gx <= max_coord:
-			var cx := gx + _rng.randf_range(-3.8, 3.8)
-			var cz := gy + _rng.randf_range(-3.8, 3.8)
+			var cx := gx + _rng.randf_range(-jitter, jitter)
+			var cz := gy + _rng.randf_range(-jitter, jitter)
 			var r := Vector2(cx, cz).length()
 			if r >= 9.5 and r <= radius - 6.0:
 				var biome := sample_biome(cx, cz)
@@ -828,87 +846,84 @@ func _populate_biomes(root: Node3D) -> void:
 	stats["bubble_fruit"] = _spawn_bubble_fruit(res_grp)
 	stats["ink_sacs"] = _spawn_archipelago_ink_sacs(res_grp)
 	stats["reef_shells"] = _spawn_archipelago_reef_shells(res_grp)
-	stats["giant_beetles"] = _spawn_giant_beetles(props_grp)
-	stats["bubble_flowers"] = _spawn_bubble_flowers(props_grp)
 	stats["guide_bugs"] = _spawn_guide_bug_flocks(props_grp)
-	stats["giant_frogs"] = _spawn_giant_frogs(props_grp)
 	stats["giant_spore_flowers"] = _spawn_giant_spore_flowers(props_grp)
 	stats["ancient_laser_pillars"] = _spawn_ancient_laser_pillars(props_grp)
 	stats["thorn_caged_chests"] = _wrap_dry_thorn_chests(root)
+	var encounters: ExplorationPlanner
+	if is_world_a:
+		encounters = ExplorationPlanner.new(world_seed, turf_map.rim.inner_radius, lantern_graph_nodes, lantern_graph_edges, props_grp)
+	stats["bubble_flowers"] = _spawn_shore_group(props_grp, encounters, false)
+	stats["giant_frogs"] = _spawn_shore_group(props_grp, encounters, true)
 	var elite_positions: Array[Vector3] = []
-	stats["tiger_beetles"] = _spawn_grassland_elites(props_grp, TigerBeetleScript, "TigerBeetle", 0x54494752, elite_positions)
-	stats["giant_flame_flowers"] = _spawn_grassland_elites(props_grp, FireFlowerScript, "GiantFlameFlower", 0x46495245, elite_positions)
-	stats["rhino_beetles"] = _spawn_grassland_elites(props_grp, RhinoScript, "RhinoBeetle", 0x5248494e, elite_positions)
+	stats["tiger_beetles"] = _spawn_grassland_group(props_grp, TigerBeetleScript, "TigerBeetle", 0x54494752, TigerBeetleScript.DETECT, encounters, elite_positions)
+	stats["giant_flame_flowers"] = _spawn_grassland_group(props_grp, FireFlowerScript, "GiantFlameFlower", 0x46495245, GiantSporeFlower.VOLLEY_MAX_RANGE, encounters, elite_positions)
+	stats["rhino_beetles"] = _spawn_grassland_group(props_grp, RhinoScript, "RhinoBeetle", 0x5248494e, GiantBeetleScript.SIGHT, encounters, elite_positions)
+	stats["giant_beetles"] = _spawn_grassland_group(props_grp, GiantBeetleScript, "GiantBeetle", 0x42454554, GiantBeetleScript.SIGHT, encounters, elite_positions)
+	if encounters != null:
+		for basin in ponds.basins:
+			if not basin.spring_effects.is_empty():
+				encounters.register_reward(basin.center)
+		encounters.distribute_caches(lantern_graph_nodes, world_seed)
+		stats["waystone_lanterns"] = _spawn_waystone_lanterns(props_grp, false)
 	stats["resources"] = res_idx
 	stats["props"] = prop_idx + site_props
 	stats["hazards"] = hazards
 
-func _spawn_grassland_elites(parent: Node3D, actor: Script, prefix: String, salt: int, occupied: Array[Vector3]) -> int:
-	if not is_world_a:
+func _spawn_grassland_group(parent: Node3D, actor: Script, prefix: String, salt: int,
+		sight: float, planner: ExplorationPlanner, elites: Array[Vector3]) -> int:
+	if planner == null:
 		return 0
-	# Place after the other encounters. Use a separate stream to preserve existing seeds.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = world_seed ^ salt
+	var elite := actor != GiantBeetleScript
+	var target := clampi(roundi(_field_area / 28000.0), 5, 15) if elite else clampi(roundi(_field_area / 5000.0), 14, 78)
 	var spots: Array[Vector3] = []
-	var target := clampi(roundi(_field_area / 44000.0), 4, 9)
-	for attempt in 256:
-		if spots.size() >= target:
-			break
-		var pos := find_grassland_beetle_spawn(rng, Vector3.ZERO, 32.0)
+	# Elites stay out of attack range of the centreline. Common beetles
+	# can approach the verge after the first stretch out of camp.
+	var best := Vector3.INF
+	var best_key := INF
+	var valid := 0
+	for attempt in range(target * 72):
+		var pos := find_grassland_beetle_spawn(rng, Vector3.ZERO, 46.0 if elite else 32.0)
 		if not pos.is_finite():
+			break
+		var point := Vector2(pos.x, pos.z)
+		var clearance := sight + 0.5 if elite or point.length() < 48.0 else 7.0
+		if _distance_to_lantern_edges(point, clearance) < clearance:
 			continue
-		if spots.is_empty() and attempt < 120 and pos.length() > 80.0:
+		if not elite and not _can_place(pos.x, pos.z, 1.8):
 			continue
-		if spots.any(func(other: Vector3): return pos.distance_to(other) < 34.0):
+		if elite and spots.any(func(other: Vector3): return pos.distance_to(other) < 34.0):
 			continue
-		if occupied.any(func(other: Vector3): return pos.distance_to(other) < 22.0):
+		if elites.any(func(other: Vector3): return pos.distance_to(other) < 22.0):
 			continue
-		var elite: Node3D = actor.new()
-		elite.name = "%s_%d" % [prefix, spots.size() + 1]
-		elite.position = pos
-		elite.rotation.y = rng.randf_range(0.0, TAU)
-		parent.add_child(elite)
-		elite.setup()
-		occupied.append(pos)
-		spots.append(pos)
-		_record_placed(pos.x, pos.z, 2.5)
+		var key := planner.draw_key(point, rng)
+		if not is_finite(key):
+			continue
+		if key < best_key:
+			best_key = key
+			best = pos
+		valid += 1
+		if valid < 14 and attempt < target * 60:
+			continue
+		var enemy: Node3D = actor.new()
+		enemy.name = "%s_%d" % [prefix, spots.size() + 1]
+		enemy.position = best
+		enemy.rotation.y = rng.randf_range(0.0, TAU)
+		parent.add_child(enemy)
+		enemy.setup()
+		if elite:
+			elites.append(best)
+		spots.append(best)
+		planner.register(Vector2(best.x, best.z))
+		_record_placed(best.x, best.z, 2.5)
+		if spots.size() == target:
+			break
+		best_key = INF
+		valid = 0
 	return spots.size()
 
-func _spawn_giant_beetles(parent: Node3D) -> int:
-	if not is_world_a:
-		return 0
-	# Dedicated RNG stream at the end of _populate_biomes so existing terrain/prop rolls are untouched.
-	_rng.seed = world_seed ^ 0x42454554
-	var target_count := clampi(roundi(_field_area / 13500.0), 10, 30)
-	var min_r := 20.0
-	var max_r := maxf(min_r + 2.0, radius - 8.0)
-	var spawned := 0
-	var max_attempts := target_count * 40
-	for _attempt in range(max_attempts):
-		if spawned >= target_count:
-			break
-		var ang := _rng.randf_range(0.0, TAU)
-		var dist := sqrt(_rng.randf_range(min_r * min_r, max_r * max_r))
-		var bx := cos(ang) * dist
-		var bz := sin(ang) * dist
-		if water_depth(bx, bz) > 0.0:
-			continue
-		if is_under_ruin_or_chest(Vector2(bx, bz)):
-			continue
-		var biome := sample_biome(bx, bz)
-		if biome != BiomeId.CLEARING and biome != BiomeId.GROVE:
-			continue
-		if not _can_place(bx, bz, 1.8):
-			continue
-		var beetle := GiantBeetleScript.new()
-		beetle.name = "GiantBeetle_%d" % (spawned + 1)
-		beetle.position = Vector3(bx, sample_height(bx, bz) + 0.02, bz)
-		beetle.rotation.y = _rng.randf_range(0.0, TAU)
-		parent.add_child(beetle)
-		beetle.setup()
-		_record_placed(bx, bz, 2.5)
-		spawned += 1
-	return spawned
 
 func find_grassland_beetle_spawn(rng: RandomNumberGenerator, avoid_pos: Vector3 = Vector3.INF, min_avoid_dist: float = 20.0) -> Vector3:
 	if not is_world_a:
@@ -937,49 +952,59 @@ func find_grassland_beetle_spawn(rng: RandomNumberGenerator, avoid_pos: Vector3 
 		return Vector3(bx, sample_height(bx, bz) + 0.02, bz)
 	return Vector3.INF
 
-func _spawn_bubble_flowers(parent: Node3D) -> int:
-	if not is_world_a or ponds == null or ponds.basins.is_empty():
+func _spawn_shore_group(parent: Node3D, planner: ExplorationPlanner, frog: bool) -> int:
+	if planner == null or ponds == null:
 		return 0
 	var rng := RandomNumberGenerator.new()
-	rng.seed = world_seed ^ 0x42464C57
+	rng.seed = world_seed ^ (0x46524F47 if frog else 0x42464C57)
+	var sites := RandomNumberGenerator.new()
+	sites.seed = rng.seed ^ 0x53495445
 	var spawned := 0
-	for index in range(ponds.basins.size()):
-		var basin := ponds.basins[index]
-		if rng.randf() > 0.30:
+	for basin in ponds.basins:
+		if not basin.spring_effects.is_empty():
 			continue
-		var want := 2 if (basin.axes.x >= 7.5 and rng.randf() < 0.45) else 1
-		var pond_placed: Array[Vector2] = []
-		for _slot in range(want):
-			for _attempt in range(28):
-				var angle := rng.randf_range(0.0, TAU)
-				var radial := rng.randf_range(1.06, 1.18)
-				var p := basin.point(angle, radial)
-				if p.length() < 12.0 or p.length() > turf_map.rim.inner_radius - 6.0:
+		var chance := minf(1.0, (0.68 if frog else 0.42) * ExplorationPlanner.depth_weight(basin.center.length(), turf_map.rim.inner_radius))
+		if rng.randf() > chance:
+			continue
+		var large := basin.axes.x >= (8.0 if frog else 7.5)
+		var want := 2 if large and rng.randf() < (0.35 if frog else 0.45) else 1
+		for slot in want:
+			var best := Vector2.INF
+			var best_key := INF
+			for attempt in 20:
+				var radial := sites.randf_range(1.04, 1.20) if frog else sites.randf_range(1.06, 1.18)
+				var p := basin.point(sites.randf() * TAU, radial)
+				if p.length() < 27.0 or p.length() > turf_map.rim.inner_radius - 6.0:
 					continue
-				if water_depth(p.x, p.y) > 0.12:
+				if water_depth(p.x, p.y) > (0.14 if frog else 0.12) or is_under_ruin_or_chest(p):
 					continue
-				if is_under_ruin_or_chest(p):
+				var h := sample_height(p.x, p.y)
+				if absf(sample_height(p.x + 1.0, p.y) - h) > 0.48 or absf(sample_height(p.x, p.y + 1.0) - h) > 0.48:
 					continue
-				var too_close := false
-				for prev in pond_placed:
-					if prev.distance_squared_to(p) < 25.0:
-						too_close = true
-						break
-				if too_close:
-					continue
-				var h0 := sample_height(p.x, p.y)
-				if absf(sample_height(p.x + 1.0, p.y) - h0) > 0.48 or absf(sample_height(p.x, p.y + 1.0) - h0) > 0.48:
-					continue
-				var flower := BubbleFlowerScript.new()
-				spawned += 1
-				flower.name = "BubbleFlower_%d" % spawned
-				flower.position = Vector3(p.x, h0, p.y)
-				parent.add_child(flower)
-				flower.setup(flower.position)
-				_record_placed(p.x, p.y, 1.35)
-				pond_placed.append(p)
+				var key := planner.shore_key(p, sites)
+				if key < best_key:
+					best = p
+					best_key = key
+			if not best.is_finite():
 				break
+			var pos := Vector3(best.x, sample_height(best.x, best.y), best.y)
+			spawned += 1
+			if frog:
+				var actor := GiantFrogScript.new()
+				actor.name = "GiantFrog_%d" % spawned
+				actor.position = pos + Vector3.UP * 0.02
+				parent.add_child(actor)
+				actor.setup(actor.position, Vector3(basin.center.x, WATER_LEVEL, basin.center.y))
+			else:
+				var flower := BubbleFlowerScript.new()
+				flower.name = "BubbleFlower_%d" % spawned
+				flower.position = pos
+				parent.add_child(flower)
+				flower.setup(pos)
+			planner.register(best)
+			_record_placed(best.x, best.y, 1.45 if frog else 1.35)
 	return spawned
+
 
 func _spawn_guide_bug_flocks(parent: Node3D) -> int:
 	if not is_world_a:
@@ -1070,58 +1095,13 @@ func _spawn_guide_bug_flocks(parent: Node3D) -> int:
 		spawned_bugs += flock.size()
 	return spawned_bugs
 
-func _spawn_giant_frogs(parent: Node3D) -> int:
-	if not is_world_a or ponds == null or ponds.basins.is_empty():
-		return 0
-	var rng := RandomNumberGenerator.new()
-	rng.seed = world_seed ^ 0x46524F47
-	var spawned := 0
-	for index in range(ponds.basins.size()):
-		var basin := ponds.basins[index]
-		if rng.randf() > 0.55:
-			continue
-		var want := 2 if (basin.axes.x >= 8.0 and rng.randf() < 0.35) else 1
-		var pond_placed: Array[Vector2] = []
-		var pond_center := Vector3(basin.center.x, WATER_LEVEL, basin.center.y)
-		for _slot in range(want):
-			for _attempt in range(28):
-				var angle := rng.randf_range(0.0, TAU)
-				var radial := rng.randf_range(1.04, 1.20)
-				var p := basin.point(angle, radial)
-				if p.length() < 12.0 or p.length() > turf_map.rim.inner_radius - 6.0:
-					continue
-				if water_depth(p.x, p.y) > 0.14:
-					continue
-				if is_under_ruin_or_chest(p):
-					continue
-				var too_close := false
-				for prev in pond_placed:
-					if prev.distance_squared_to(p) < 20.0:
-						too_close = true
-						break
-				if too_close:
-					continue
-				var h0 := sample_height(p.x, p.y)
-				if absf(sample_height(p.x + 1.0, p.y) - h0) > 0.48 or absf(sample_height(p.x, p.y + 1.0) - h0) > 0.48:
-					continue
-				var frog := GiantFrogScript.new()
-				spawned += 1
-				frog.name = "GiantFrog_%d" % spawned
-				frog.position = Vector3(p.x, h0 + 0.02, p.y)
-				parent.add_child(frog)
-				frog.setup(frog.position, pond_center)
-				_record_placed(p.x, p.y, 1.45)
-				pond_placed.append(p)
-				break
-	return spawned
-
 func _spawn_giant_spore_flowers(parent: Node3D) -> int:
 	if not is_world_a:
 		return 0
 	var rng := RandomNumberGenerator.new()
 	rng.seed = world_seed ^ 0x53504F52
 	var area_ratio := clampf(_field_area / 350000.0, 0.2, 1.25)
-	var target_count := clampi(roundi(7.0 * area_ratio), 2, 9)
+	var target_count := clampi(roundi(11.0 * area_ratio), 3, 14)
 	var min_r := 34.0
 	var max_r := maxf(min_r + 2.0, radius - 10.0)
 	var min_spacing_sq := 28.0 * 28.0
@@ -1165,8 +1145,49 @@ func _spawn_giant_spore_flowers(parent: Node3D) -> int:
 		placed.append(p2)
 	return spawned
 
+# Water has to be carved before the terrain mesh and lamp graph are built.
+# Give springs their own RNG stream, then let the graph discover the sites.
+func _plan_springs(step: float) -> void:
+	var limit := turf_map.rim.inner_radius - 14.0
+	if limit < 42.0 or world_def.resource_richness <= 0.0:
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = world_seed ^ 0x53505247
+	var target := clampi(roundi(turf_map.rim.area_m2 / 21000.0), 1, 24)
+	var selected := PackedVector2Array()
+	for attempt in target * 48:
+		if selected.size() == target:
+			break
+		var far := minf(limit, 80.0) if selected.is_empty() and attempt < 32 else limit
+		var distance := sqrt(rng.randf_range(32.0 ** 2, far ** 2))
+		var raw := Vector2.from_angle(rng.randf() * TAU) * distance
+		var cell := ((raw + Vector2.ONE * radius) / step).floor()
+		var p := (cell + Vector2.ONE * 0.5) * step - Vector2.ONE * radius
+		if ponds.fraction_at(p.x, p.y) < 1.85 or absf(_vertex_height(p.x, p.y)) > 0.14:
+			continue
+		var blocked := false
+		for site in courtyards:
+			if site.contains(p, 7.0) or site.overlaps_masonry(p, 5.0):
+				blocked = true
+				break
+		for other in selected:
+			if p.distance_squared_to(other) < 52.0 ** 2:
+				blocked = true
+				break
+		if blocked:
+			continue
+		var depth := smoothstep(15.0, turf_map.rim.inner_radius, p.length())
+		ponds.add_spring(p, step, PondField.Spring.roll(rng, depth))
+		selected.append(p)
+
+
 func _collect_lantern_landmarks() -> Array[Dictionary]:
 	var landmarks: Array[Dictionary] = []
+	for basin in ponds.basins:
+		if not basin.spring_effects.is_empty():
+			var p := basin.center
+			landmarks.append({"kind": "spring", "priority": 1, "pos2d": p,
+				"pos3d": Vector3(p.x, WATER_LEVEL, p.y), "claimed": false})
 	for pp in _portal_positions:
 		var p2 := Vector2(pp.x, pp.z)
 		# Skip doorway anchor portal right outside camp so starter lanterns grow outward.
@@ -1803,13 +1824,17 @@ func _snap_lantern_landmarks(landmarks: Array[Dictionary]) -> void:
 	stats["lantern_leaf_remaining"] = leaf_remaining
 
 
-func _spawn_waystone_lanterns(parent: Node3D) -> int:
-	if lantern_graph_nodes.is_empty():
-		return 0
-	# Always reserve lantern footprints even if the script is not yet present on disk.
+func _reserve_lanterns() -> void:
 	for node: Dictionary in lantern_graph_nodes:
 		var p2: Vector2 = node["pos2d"]
 		_record_placed(p2.x, p2.y, LANTERN_BODY_CLEARANCE)
+
+func _spawn_waystone_lanterns(parent: Node3D, reserve := true) -> int:
+	if lantern_graph_nodes.is_empty():
+		return 0
+	# Always reserve lantern footprints even if the script is not yet present on disk.
+	if reserve:
+		_reserve_lanterns()
 	if not ResourceLoader.exists(WAYSTONE_LANTERN_SCRIPT_PATH):
 		push_warning("WaystoneLantern script not found at %s; skipped instantiation (%d planned nodes)." % [WAYSTONE_LANTERN_SCRIPT_PATH, lantern_graph_nodes.size()])
 		return 0
@@ -1910,50 +1935,21 @@ func _is_in_lantern_core_band(x: float, z: float, half_width: float = LANTERN_CO
 	return false
 
 
-func _pick_lantern_hook_resource(biome: int, is_secondary: bool, rng: RandomNumberGenerator) -> String:
+func _pick_archipelago_resource(secondary: bool, rng: RandomNumberGenerator) -> String:
 	var roll := rng.randf()
-	if is_world_a:
-		if is_secondary:
-			if biome == BiomeId.HAZARD_BOG and roll < 0.35:
-				return ResourceNode.ADHESIVE_FRUIT
-			if biome == BiomeId.THICKET and roll < 0.35:
-				return ResourceNode.EXTENSION_LEAF
-			if roll < 0.28:
-				return "mat_crystal"
-			if roll < 0.54:
-				return "mat_metal"
-			if roll < 0.74:
-				return "mat_parts"
-			if roll < 0.88:
-				return ResourceNode.FLAME_PETAL
-			return ResourceNode.NIGHT_FROST_FRUIT
-		else:
-			if biome == BiomeId.THICKET and roll < 0.28:
-				return "mat_fiber"
-			if biome == BiomeId.HAZARD_BOG and roll < 0.28:
-				return ResourceNode.ADHESIVE_FRUIT
-			if roll < 0.34:
-				return "mat_crystal"
-			if roll < 0.62:
-				return "mat_metal"
-			if roll < 0.84:
-				return "mat_fiber"
+	if secondary:
+		if roll < 0.42:
+			return "mat_crystal"
+		if roll < 0.70:
 			return "mat_parts"
-	else:
-		if is_secondary:
-			if roll < 0.42:
-				return "mat_crystal"
-			if roll < 0.70:
-				return "mat_parts"
-			if roll < 0.85:
-				return ResourceNode.EXTENSION_LEAF
-			return ResourceNode.ADHESIVE_FRUIT
-		else:
-			if roll < 0.55:
-				return "mat_crystal"
-			if roll < 0.80:
-				return "mat_parts"
+		if roll < 0.85:
 			return ResourceNode.EXTENSION_LEAF
+		return ResourceNode.ADHESIVE_FRUIT
+	if roll < 0.55:
+		return "mat_crystal"
+	if roll < 0.80:
+		return "mat_parts"
+	return ResourceNode.EXTENSION_LEAF
 
 
 func _spawn_lantern_hook_chest(parent: Node3D, chest_name: String, pos2d: Vector2, face_target: Vector2, existing_chests: Array[Vector2], min_chest_dist: float) -> bool:
@@ -1987,6 +1983,84 @@ func _spawn_lantern_hook_chest(parent: Node3D, chest_name: String, pos2d: Vector
 	return true
 
 
+func _dry_approach(a: Vector2, b: Vector2) -> bool:
+	for i in range(1, 6):
+		var p := a.lerp(b, float(i) / 6.0)
+		if water_depth(p.x, p.y) > 0.0 or is_under_ruin_or_chest(p):
+			return false
+	return true
+
+
+func _route_material(biome: int, depth: float, detour: bool, rng: RandomNumberGenerator) -> String:
+	var local_crop := ""
+	if biome == BiomeId.HAZARD_BOG:
+		local_crop = ResourceNode.ADHESIVE_FRUIT
+	elif biome == BiomeId.THICKET:
+		local_crop = ResourceNode.EXTENSION_LEAF
+	return ExplorationCatalog.choose(depth, detour, local_crop, rng)
+
+
+func _place_route_sites(field: RouteCoverage, res_grp: Node3D, props_grp: Node3D,
+		placed_chests: Array[Vector2], res_idx: int, budget: int, chest_limit: int) -> int:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = world_seed ^ 0x524F4144
+	var loot := RandomNumberGenerator.new()
+	loot.seed = world_seed ^ 0x53555050
+	# Bounded even when every edge is obstructed. Retry both sides independently.
+	for _trial in budget * 5:
+		if _lantern_hook_primaries.size() >= budget:
+			break
+		var anchor := field.next_anchor()
+		if anchor.is_empty():
+			break
+		var edge := lantern_graph_edges[anchor.edge_idx]
+		var a: Vector2 = edge.from
+		var b: Vector2 = edge.to
+		var direction := a.direction_to(b)
+		for attempt in 6:
+			var side := direction.orthogonal() * (-1.0 if rng.randf() < 0.5 else 1.0)
+			var spine := Geometry2D.get_closest_point_to_segment(
+				anchor.point + direction * rng.randf_range(-4.0, 4.0), a, b)
+			var p := spine + side * lerpf(LANTERN_CORE_BAND_HALF_WIDTH, 14.5, pow(rng.randf(), 1.45))
+			if p.length() < 12.0 or p.length() > turf_map.rim.inner_radius - 6.0:
+				continue
+			if _is_in_lantern_core_band(p.x, p.y) or not _can_place(p.x, p.y, 1.8):
+				continue
+			if water_depth(p.x, p.y) > 0.0 or is_under_ruin_or_chest(p) or not _dry_approach(spine, p):
+				continue
+
+			var path_m: float = anchor.path + (spine - Vector2(anchor.point)).dot(direction) + spine.distance_to(p)
+			var depth := field.depth(p, path_m)
+			var chest := false
+			if placed_chests.size() < chest_limit and loot.randf() < 0.16:
+				var title := "LanternRoadChest_%d" % (placed_chests.size() + 1)
+				chest = _spawn_lantern_hook_chest(props_grp, title, p, spine, placed_chests, 34.0)
+			if chest:
+				field.cover(p)
+			else:
+				var kind := _route_material(sample_biome(p.x, p.y), depth, false, loot)
+				# The first member occupies the checked location. A vein gets an
+				# optional second member, subject to the same physical constraints.
+				for member in (2 if loot.randf() < 0.54 else 1):
+					var q := p
+					if member > 0:
+						q += Vector2.from_angle(loot.randf() * TAU) * loot.randf_range(2.85, 4.3)
+						if not _can_place(q.x, q.y, 1.45) or _is_in_lantern_core_band(q.x, q.y):
+							continue
+						if is_under_ruin_or_chest(q) or water_depth(q.x, q.y) > 0.0:
+							continue
+					res_idx += 1
+					_spawn_resource_node(res_grp, "lantern_hook_%s_%d" % [kind, res_idx], kind,
+						loot.randi_range(3, 5), Vector3(q.x, sample_height(q.x, q.y), q.y), _random_pull_dir(loot), loot)
+					_record_placed(q.x, q.y, 1.35)
+					if ExplorationCatalog.is_site(kind):
+						field.cover(q)
+			_lantern_hook_primaries.append({"pos": p, "side_dir": side, "edge_idx": anchor.edge_idx,
+				"kind": "chest" if chest else "resource", "path": path_m})
+			break
+	return res_idx
+
+
 func _populate_lantern_corridor_hooks(res_grp: Node3D, props_grp: Node3D, res_idx: int) -> int:
 	stats["lantern_primary_hooks"] = 0
 	stats["lantern_secondary_hooks"] = 0
@@ -1995,17 +2069,15 @@ func _populate_lantern_corridor_hooks(res_grp: Node3D, props_grp: Node3D, res_id
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = world_seed ^ 0x4C484F4B
-	var primary_count := 0
 	var secondary_count := 0
 	var placed_chests: Array[Vector2] = []
 	var max_primary_chests := 7 if is_world_a else 3
 	var max_secondary_chests := 5 if is_world_a else 2
 	var max_primary_hooks := 68 if is_world_a else 18
 	var max_secondary_hooks := 36 if is_world_a else 10
-	var primary_chests := 0
 	var secondary_chests := 0
 
-	# Collect eligible edges and shuffle deterministically so sampled hooks and chests spread evenly across the whole map.
+	# Skip very short landmark links before allocating the shared site budget.
 	var eligible_edges: Array[int] = []
 	for edge_idx in range(lantern_graph_edges.size()):
 		var edge: Dictionary = lantern_graph_edges[edge_idx]
@@ -2015,13 +2087,96 @@ func _populate_lantern_corridor_hooks(res_grp: Node3D, props_grp: Node3D, res_id
 		if seg_len < 12.0:
 			continue
 		eligible_edges.append(edge_idx)
+	var field: RouteCoverage
+	if is_world_a:
+		field = RouteCoverage.new(world_seed, turf_map.rim.inner_radius, lantern_graph_nodes,
+			lantern_graph_edges, eligible_edges, res_grp, props_grp)
+		res_idx = _place_route_sites(field, res_grp, props_grp, placed_chests, res_idx, max_primary_hooks, max_primary_chests)
+	else:
+		res_idx = _place_archipelago_route_sites(eligible_edges, res_grp, props_grp, placed_chests, res_idx,
+			rng, max_primary_hooks, max_primary_chests)
+
+	# Give forest detours their own stream.
+	if field != null:
+		rng.seed = world_seed ^ 0x44455452
+	for p_hook: Dictionary in _lantern_hook_primaries:
+		if secondary_count >= max_secondary_hooks:
+			break
+		if rng.randf() > (0.43 if is_world_a else 0.68):
+			continue
+		var origin: Vector2 = p_hook["pos"]
+		var outward: Vector2 = (p_hook["side_dir"] as Vector2).normalized()
+		for _attempt in range(10):
+			var arc := 1.32 if is_world_a else 0.52
+			var spread := rng.randf_range(-arc, arc)
+			var detour_dist := rng.randf_range(10.0, 27.0) if is_world_a else rng.randf_range(LANTERN_DETOUR_BAND_MIN, LANTERN_DETOUR_BAND_MAX)
+			var cand := origin + outward.rotated(spread) * detour_dist
+			if cand.length() < 16.0 or cand.length() > turf_map.rim.inner_radius - 6.0:
+				continue
+			if water_depth(cand.x, cand.y) > 0.0 or is_under_ruin_or_chest(cand):
+				continue
+			var clearance := LANTERN_VISIBLE_BAND_MAX + 2.0
+			if is_world_a:
+				clearance = rng.randf_range(12.0, 20.0)
+				if not _dry_approach(origin, cand):
+					continue
+			if _distance_to_lantern_edges(cand, LANTERN_VISIBLE_BAND_MAX + 3.0) < clearance:
+				continue
+			if not _can_place(cand.x, cand.y, 1.8):
+				continue
+
+			var spawned_secondary := false
+			if secondary_chests < max_secondary_chests and rng.randf() < 0.22:
+				if _spawn_lantern_hook_chest(props_grp, "LanternDetourChest_%d" % (secondary_chests + 1), cand, origin, placed_chests, 38.0):
+					secondary_chests += 1
+					spawned_secondary = true
+
+			if not spawned_secondary:
+				var biome := sample_biome(cand.x, cand.y)
+				var item_id: String
+				if field != null:
+					var depth := field.depth(cand, p_hook.path + detour_dist)
+					item_id = _route_material(biome, depth, true, rng)
+				else:
+					item_id = _pick_archipelago_resource(true, rng)
+				var cluster_n := rng.randi_range(2, 3)
+				var cluster_placed := 0
+				for _m in range(cluster_n):
+					var ox := cand.x + rng.randf_range(-2.4, 2.4)
+					var oz := cand.y + rng.randf_range(-2.4, 2.4)
+					if _can_place(ox, oz, 1.45):
+						res_idx += 1
+						var yld := rng.randi_range(4, 6)
+						_spawn_resource_node(res_grp, "lantern_detour_%s_%d" % [item_id, res_idx], item_id, yld, Vector3(ox, sample_height(ox, oz), oz), _random_pull_dir(rng), rng)
+						_record_placed(ox, oz, 1.35)
+						cluster_placed += 1
+				spawned_secondary = cluster_placed > 0
+
+			if spawned_secondary:
+				secondary_count += 1
+				break
+
+	stats["lantern_primary_hooks"] = _lantern_hook_primaries.size()
+	stats["lantern_secondary_hooks"] = secondary_count
+	res_idx = _populate_lantern_leaf_terminals(res_grp, props_grp, placed_chests, res_idx)
+	if is_world_a:
+		res_idx = _populate_off_lantern_pockets(res_grp, props_grp, placed_chests, res_idx, field)
+	return res_idx
+
+
+# Island routes use the archipelago resource table and shorter land corridors.
+func _place_archipelago_route_sites(eligible_edges: Array[int], res_grp: Node3D, props_grp: Node3D,
+		placed_chests: Array[Vector2], res_idx: int, rng: RandomNumberGenerator,
+		max_primary_hooks: int, max_primary_chests: int) -> int:
+	var primary_count := 0
+	var primary_chests := 0
 	for i in range(eligible_edges.size() - 1, 0, -1):
 		var j := rng.randi_range(0, i)
 		var tmp := eligible_edges[i]
 		eligible_edges[i] = eligible_edges[j]
 		eligible_edges[j] = tmp
 
-	# Band 2 (8..18m visible band along sampled lantern edges): primary hooks capped for balance & speed.
+	# Primary sites keep the road clear and share a global budget.
 	var allow_two_per_edge := eligible_edges.size() < max_primary_hooks
 	for edge_idx in eligible_edges:
 		if primary_count >= max_primary_hooks:
@@ -2060,15 +2215,15 @@ func _populate_lantern_corridor_hooks(res_grp: Node3D, props_grp: Node3D, res_id
 
 				var spawned_primary := false
 				var hook_kind := "resource"
-				if primary_chests < max_primary_chests and rng.randf() < 0.16:
+				var chest_chance := 0.16
+				if primary_chests < max_primary_chests and rng.randf() < chest_chance:
 					if _spawn_lantern_hook_chest(props_grp, "LanternRoadChest_%d" % (primary_chests + 1), cand, spine_pt, placed_chests, 34.0):
 						primary_chests += 1
 						spawned_primary = true
 						hook_kind = "chest"
 
 				if not spawned_primary:
-					var biome := sample_biome(cand.x, cand.y)
-					var item_id := _pick_lantern_hook_resource(biome, false, rng)
+					var item_id := _pick_archipelago_resource(false, rng)
 					var cluster_n := rng.randi_range(2, 3)
 					var cluster_placed := 0
 					for _m in range(cluster_n):
@@ -2092,58 +2247,6 @@ func _populate_lantern_corridor_hooks(res_grp: Node3D, props_grp: Node3D, res_id
 					})
 					break
 
-	# Band 3 (15..22m further outward from Band 2 primary hooks): secondary detour hooks.
-	for p_hook: Dictionary in _lantern_hook_primaries:
-		if secondary_count >= max_secondary_hooks:
-			break
-		if rng.randf() > 0.68:
-			continue
-		var origin: Vector2 = p_hook["pos"]
-		var outward: Vector2 = (p_hook["side_dir"] as Vector2).normalized()
-		for _attempt in range(10):
-			var spread := rng.randf_range(-0.52, 0.52)
-			var detour_dist := rng.randf_range(LANTERN_DETOUR_BAND_MIN, LANTERN_DETOUR_BAND_MAX)
-			var cand := origin + outward.rotated(spread) * detour_dist
-			if cand.length() < 16.0 or cand.length() > turf_map.rim.inner_radius - 6.0:
-				continue
-			if water_depth(cand.x, cand.y) > 0.0 or is_under_ruin_or_chest(cand):
-				continue
-			# Ensure secondary hook actually pulls the player outward beyond the visible band.
-			if _distance_to_lantern_edges(cand, LANTERN_VISIBLE_BAND_MAX + 3.0) < LANTERN_VISIBLE_BAND_MAX + 2.0:
-				continue
-			if not _can_place(cand.x, cand.y, 1.8):
-				continue
-
-			var spawned_secondary := false
-			if secondary_chests < max_secondary_chests and rng.randf() < 0.22:
-				if _spawn_lantern_hook_chest(props_grp, "LanternDetourChest_%d" % (secondary_chests + 1), cand, origin, placed_chests, 38.0):
-					secondary_chests += 1
-					spawned_secondary = true
-
-			if not spawned_secondary:
-				var biome := sample_biome(cand.x, cand.y)
-				var item_id := _pick_lantern_hook_resource(biome, true, rng)
-				var cluster_n := rng.randi_range(2, 3)
-				var cluster_placed := 0
-				for _m in range(cluster_n):
-					var ox := cand.x + rng.randf_range(-2.4, 2.4)
-					var oz := cand.y + rng.randf_range(-2.4, 2.4)
-					if _can_place(ox, oz, 1.45):
-						res_idx += 1
-						var yld := rng.randi_range(4, 6)
-						_spawn_resource_node(res_grp, "lantern_detour_%s_%d" % [item_id, res_idx], item_id, yld, Vector3(ox, sample_height(ox, oz), oz), _random_pull_dir(rng), rng)
-						_record_placed(ox, oz, 1.35)
-						cluster_placed += 1
-				spawned_secondary = cluster_placed > 0
-
-			if spawned_secondary:
-				secondary_count += 1
-				break
-
-	stats["lantern_primary_hooks"] = primary_count
-	stats["lantern_secondary_hooks"] = secondary_count
-	res_idx = _populate_lantern_leaf_terminals(res_grp, props_grp, placed_chests, res_idx)
-	res_idx = _populate_off_lantern_pockets(res_grp, props_grp, placed_chests, res_idx)
 	return res_idx
 
 
@@ -2383,7 +2486,7 @@ func _populate_off_lantern_pockets(
 		res_grp: Node3D,
 		props_grp: Node3D,
 		placed_chests: Array[Vector2],
-		res_idx: int) -> int:
+		res_idx: int, field: RouteCoverage) -> int:
 	stats["off_lantern_pockets"] = 0
 	if not is_world_a or turf_map == null or world_def == null or world_def.resource_richness <= 0.0:
 		return res_idx
@@ -2403,12 +2506,13 @@ func _populate_off_lantern_pockets(
 
 	var max_r := turf_map.rim.inner_radius - 10.0
 	var scan_step := 24.0
+	var spread := scan_step * 0.5
 	var barren_candidates: Array[Vector2] = []
 	var gx := -max_r + 12.0
 	while gx <= max_r - 12.0:
 		var gz := -max_r + 12.0
 		while gz <= max_r - 12.0:
-			var cand := Vector2(gx + rng.randf_range(-5.5, 5.5), gz + rng.randf_range(-5.5, 5.5))
+			var cand := Vector2(gx + rng.randf_range(-spread, spread), gz + rng.randf_range(-spread, spread))
 			if cand.length() >= 22.0 and cand.length() <= max_r:
 				if water_depth(cand.x, cand.y) <= 0.0 and not is_under_ruin_or_chest(cand):
 					if _distance_to_lantern_edges(cand, 28.0) >= 26.0:
@@ -2464,7 +2568,9 @@ func _populate_off_lantern_pockets(
 				spawned_any = true
 
 		# Always accompany with a small 2..3 node resource pocket (mix of rare + useful biome material).
-		var rare_id := _pick_lantern_hook_resource(biome, true, rng)
+		var distance := _distance_to_lantern_edges(cand, 60.0)
+		var depth := field.depth(cand, cand.length() + minf(distance, 60.0))
+		var rare_id := _route_material(biome, depth, true, rng)
 		var cluster_n := rng.randi_range(2, 3)
 		for m in range(cluster_n):
 			var ox := cand.x + rng.randf_range(-3.2, 3.2)
@@ -2473,7 +2579,9 @@ func _populate_off_lantern_pockets(
 				continue
 			if not _can_place(ox, oz, 1.45):
 				continue
-			var item_id := rare_id if m == 0 else _pick_lantern_hook_resource(biome, false, rng)
+			var item_id := rare_id
+			if m > 0:
+				item_id = _route_material(biome, depth, false, rng)
 			res_idx += 1
 			var yld := rng.randi_range(3, 5)
 			_spawn_resource_node(res_grp, "off_lantern_%s_%d" % [item_id, res_idx], item_id, yld, Vector3(ox, sample_height(ox, oz), oz), _random_pull_dir(rng), rng)
@@ -2553,6 +2661,8 @@ func _spawn_bubble_fruit(parent: Node3D) -> int:
 				break
 		return count
 	for pond_index in ponds.blocks.by_pond.size():
+		if not ponds.basins[pond_index].spring_effects.is_empty():
+			continue
 		var cells: Array = ponds.blocks.by_pond[pond_index]
 		# Each basin retains its sites when richness is raised on the same seed.
 		rng.seed = world_seed ^ (0x4255424C + pond_index * 7919)
@@ -3798,6 +3908,8 @@ func _populate_pond_edges(props_grp: Node3D) -> void:
 	var reed_material := ShaderMaterial.new()
 	reed_material.shader = preload("res://shaders/pond_reeds.gdshader")
 	for index in range(ponds.basins.size()):
+		if not ponds.basins[index].spring_effects.is_empty():
+			continue
 		var reeds := SurfaceTool.new()
 		reeds.begin(Mesh.PRIMITIVE_TRIANGLES)
 		var reed_rng := RandomNumberGenerator.new()

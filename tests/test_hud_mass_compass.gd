@@ -23,6 +23,7 @@ func _initialize() -> void:
 func run() -> void:
 	print("=== HUD Mass Bar & Compass Tests ===")
 	_test_mass_bar_unbounded_and_carry_overlay()
+	_test_sinking_badge_and_buff_wiggle()
 	_test_compass_yaw_and_qe_sync()
 	_test_game_hud_integration()
 	print("=== Summary: %d passed, %d failed ===" % [_passed, _failed])
@@ -101,6 +102,62 @@ func _test_mass_bar_unbounded_and_carry_overlay() -> void:
 	_assert_near(bar.get_current_max_carry_mass(), 220.0 * GameConfig.SLIME_MAX_CARRY_RATIO, 0.01, "Carry limit scales with unbounded mass")
 
 	bar.queue_free()
+	inv.free()
+	stats.free()
+
+func _test_sinking_badge_and_buff_wiggle() -> void:
+	var stats := SlimeStats.new()
+	var inv := Inventory.new()
+	inv.setup(stats)
+	var bar := _SlimeMassBarHUD.new()
+	root.add_child(bar)
+	bar.setup(stats, inv)
+	var sinking_badge := bar._badges[bar.SINKING_BADGE] as TextureRect
+	inv.add_item("mat_gel", 35)
+	_assert(not sinking_badge.visible, "17.5 kg of cargo is still buoyant at 100 kg body mass")
+	inv.add_item("mat_gel", 5)
+	_assert(sinking_badge.visible and sinking_badge.texture != null, "20 kg of cargo shows a sinking badge on land")
+	bar._show_status(bar.SINKING_BADGE)
+	_assert(bar._status_tip.text.contains("你会沉入水底"), "Sinking badge explains what entering the water will do")
+	inv.add_item("mat_float_sac", 1)
+	_assert(not sinking_badge.visible and not bar._status_tip.visible, "A float sac clears the warning and its tooltip")
+	stats.apply_damage(30.0, false, "test")
+	_assert(sinking_badge.visible, "Losing body mass can make the same cargo sink again")
+
+	var agility_badge := bar._badges[SlimeStats.StatusEffects.AGILITY] as TextureRect
+	var agility_slot := agility_badge.get_parent() as Control
+	stats.effects.apply_properties({SlimeStats.StatusEffects.AGILITY: 1.0})
+	bar._show_status(SlimeStats.StatusEffects.AGILITY)
+	var slot_position := agility_slot.position
+	var tip_position := bar._status_tip.position
+	var step := 1.0 / _SlimeMassBarHUD.BADGE_WIGGLE_FPS
+	var full_offsets: Array[Vector2] = []
+	var distinct_offsets := {}
+	for i in 12:
+		bar._pulse_time = (float(i) + 0.25) * step
+		bar._animate_status_badges()
+		full_offsets.append(agility_badge.position)
+		distinct_offsets[agility_badge.position] = true
+	_assert(distinct_offsets.size() >= 6 and is_zero_approx(agility_badge.rotation),
+		"Strong buffs jitter between several offsets without rotation")
+	bar._process(step * 0.25)
+	_assert(agility_badge.position == full_offsets.back(), "The sampled badge position holds until the next animation step")
+	_assert(agility_slot.position == slot_position and bar._status_tip.position == tip_position,
+		"The hover target and tooltip stay in place as the badge moves")
+	stats.tick(54.0)
+	var full_distance := 0.0
+	var weaker_distance := 0.0
+	for i in full_offsets.size():
+		bar._pulse_time = (float(i) + 0.25) * step
+		bar._animate_status_badges()
+		full_distance += full_offsets[i].length()
+		weaker_distance += agility_badge.position.length()
+	_assert(weaker_distance > 0.0 and weaker_distance < full_distance, "Buff wiggle weakens as concentration decays")
+	stats.tick(111.0)
+	bar._process(0.0)
+	_assert(agility_badge.position == Vector2.ZERO, "Low concentrations stop wiggling")
+
+	bar.free()
 	inv.free()
 	stats.free()
 

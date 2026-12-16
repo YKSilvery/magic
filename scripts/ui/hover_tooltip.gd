@@ -11,6 +11,7 @@ var repair_target: PortalRuin
 var _repair_button: Button
 var _title_lbl: Label
 var _body_lbl: Label
+var _properties_lbl: Label
 var _hint_lbl: Label
 
 var _last_info: Dictionary = {}
@@ -38,6 +39,13 @@ func _ready() -> void:
 	_title_lbl.add_theme_font_size_override("font_size", 18)
 	_title_lbl.add_theme_color_override("font_color", _UIPanelStyle.TIP_TEXT)
 	vbox.add_child(_title_lbl)
+
+	_properties_lbl = Label.new()
+	_properties_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_properties_lbl.add_theme_font_size_override("font_size", 16)
+	_properties_lbl.add_theme_color_override("font_color", _UIPanelStyle.TIP_SOFT)
+	_properties_lbl.hide()
+	vbox.add_child(_properties_lbl)
 
 	_body_lbl = Label.new()
 	_body_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -72,6 +80,7 @@ func show_repair_offer(portal: PortalRuin, inventory: Inventory, cursor: Vector2
 		ItemInstance.format_units(inventory.get_total_fuel_units()), ItemInstance.format_units(Inventory.PORTAL_FUEL_COST)]
 	_body_lbl.show()
 	_hint_lbl.hide()
+	_properties_lbl.hide()
 	_repair_button.show()
 	_repair_button.disabled = not inventory.can_pay_portal_repair()
 	mouse_filter = Control.MOUSE_FILTER_STOP
@@ -155,13 +164,20 @@ func _apply_info(info: Dictionary, detailed: bool, pinned: bool) -> void:
 
 	_title_lbl.text = title
 	_title_lbl.add_theme_color_override("font_color", _title_color(accent))
+	var entries: Array = info.get("property_entries", [])
+	_properties_lbl.visible = not entries.is_empty()
+	if _properties_lbl.visible:
+		var parts := PackedStringArray()
+		for entry in entries:
+			parts.append("%s %s" % [entry.label, entry.value_text])
+		_properties_lbl.text = "   ·   ".join(parts)
 	if detailed and not body.is_empty():
 		_body_lbl.text = body
 		_body_lbl.visible = true
 	else:
 		_body_lbl.text = ""
 		_body_lbl.visible = false
-	if body.is_empty():
+	if body.is_empty() or not entries.is_empty():
 		_hint_lbl.visible = false
 	else:
 		_hint_lbl.visible = true

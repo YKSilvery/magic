@@ -1,5 +1,6 @@
 extends Node
 
+const Spring = preload("res://scripts/world/liquid_spring.gd")
 const PLANT_SCENES := {
 	"perfect_seed": preload("res://scenes/world/perfect_sapling.tscn"),
 	"thorn_seed": preload("res://scenes/world/thorn_sapling.tscn"),
@@ -17,6 +18,7 @@ var _plant_serial := 0
 var _pending := {}
 var _locks := {}
 var _loaded_key := ""
+var _last_immersion := {}
 var _world_root_id := 0
 var _world_history := {}
 var _local_plants := {}
@@ -38,6 +40,7 @@ func _process(_dt: float) -> void:
 	var session := get_parent()
 	if not session.active():
 		_pending.clear()
+		_last_immersion.clear()
 		_locks.clear()
 		_ready_sent.clear()
 		if _was_active:
@@ -71,6 +74,58 @@ func _process(_dt: float) -> void:
 
 func is_replica() -> bool:
 	return get_parent().active() and not multiplayer.is_server()
+
+func request_immersion(plan: Dictionary, units: float) -> void:
+	if not is_replica() or _loaded_key.is_empty() or _has_pending("immersion"):
+		return
+	_sequence += 1
+	_pending[_sequence] = {"action": "immersion", "plan": plan, "root": _world_root_id}
+	_request_immersion.rpc_id(1, _loaded_key, _sequence, units)
+
+@rpc("any_peer", "call_remote", "reliable")
+func _request_immersion(key: String, sequence: int, units: float) -> void:
+	var peer := multiplayer.get_remote_sender_id()
+	if not multiplayer.is_server() or not get_parent().ready_peers.has(peer):
+		return
+	var sample := {}
+	var actor := _avatar(peer)
+	var now := Engine.get_physics_frames()
+	var interval := floori(Inventory.IMMERSION_INTERVAL * Engine.physics_ticks_per_second)
+	if key == _loaded_key and is_instance_valid(actor) and actor.visible and not get_parent().game.is_generating_world \
+			and now - int(_last_immersion.get(peer, -interval)) >= interval - 1 and is_finite(units) and units > 0.0:
+		var point := actor.global_position
+		if _world().get_spring_at(point) != null:
+			_last_immersion[peer] = now
+			var max_units := 4 * Inventory.IMMERSION_INTERVAL * Inventory.IMMERSION_UNITS_PER_SECOND
+			sample = _world().draw_map_liquid(point, minf(max_units, units))
+	_receive_immersion.rpc_id(peer, key, sequence, sample)
+
+@rpc("authority", "call_remote", "reliable")
+func _receive_immersion(key: String, sequence: int, sample: Dictionary) -> void:
+	var request: Dictionary = _pending.get(sequence, {})
+	if request.get("action") != "immersion":
+		return
+	_pending.erase(sequence)
+	if key == _loaded_key and request.root == _world_root_id and not get_parent().game.is_generating_world:
+		get_parent().game.inventory.fill_immersed(request.plan, sample)
+
+func on_spring_changed(spring: Node3D) -> void:
+	if not get_parent().active() or not multiplayer.is_server():
+		return
+	_refresh_world()
+	var change := {String(spring.name): spring.snapshot()}
+	for peer in get_parent().ready_peers:
+		_receive_spring.rpc_id(int(peer), _loaded_key, change)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _receive_spring(world_key: String, change: Dictionary) -> void:
+	if not is_replica():
+		return
+	_refresh_world()
+	if world_key == _loaded_key:
+		Spring.restore_all(get_tree(), change, false)
+
 
 func on_mechanism_changed(mechanism: Node3D) -> void:
 	if not get_parent().active() or not multiplayer.is_server():
@@ -270,7 +325,10 @@ func _send_snapshot(peer: int) -> void:
 		if is_instance_valid(lantern) and not lantern.is_queued_for_deletion():
 			if (lantern.has_method("is_lit") and bool(lantern.call("is_lit"))) or bool(lantern.get_meta("waystone_was_lit", false)):
 				lanterns[_position_key(lantern.global_position)] = true
-	_receive_snapshot.rpc_id(peer, _loaded_key, state)
+	# Spring volume changes continuously, so never store a stale copy in history.
+	var payload := state.duplicate()
+	payload["springs"] = Spring.capture_all(get_tree())
+	_receive_snapshot.rpc_id(peer, _loaded_key, payload)
 	_ready_sent[peer] = _loaded_key
 
 @rpc("authority", "call_remote", "reliable")
@@ -309,6 +367,8 @@ func _receive_debug_spawn(key: String, index: int, kind: String, point: Vector3)
 		_debug_spawn_count += 1
 
 func _restore(state: Dictionary) -> void:
+	if state.has("springs"):
+		Spring.restore_all(get_tree(), state.springs)
 	var entries: Array = state.get("debug_spawns", [])
 	while _debug_spawn_count < entries.size():
 		var entry: Array = entries[_debug_spawn_count]
@@ -365,6 +425,10 @@ func _refresh_world() -> void:
 	var key := "%s:%d" % [world.get_current_world_id(), world.get_world_seed()]
 	var root_id := world.get_world_items_parent().get_instance_id()
 	if key != _loaded_key or root_id != _world_root_id:
+		_last_immersion.clear()
+		for seq in _pending.keys():
+			if _pending[seq].action == "immersion":
+				_pending.erase(seq)
 		_loaded_key = key
 		_world_root_id = root_id
 		_debug_spawn_count = 0

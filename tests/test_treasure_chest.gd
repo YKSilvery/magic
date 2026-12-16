@@ -38,24 +38,45 @@ func check_bottle_rewards() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 451
 	var chest_script = preload("res://scripts/world/treasure_chest.gd")
-	var allowed := ItemDatabase.get_liquid_ids_for_layer(1)
+	var allowed := {}
+	for id in ItemDatabase.get_liquid_ids_for_layer(1):
+		allowed.merge(ItemDatabase.get_item(id).effects)
 	var valid := true
 	var landed_flavors := {}
 	var wand_count := 0
+	var scroll_count := 0
+	var parts_chests := 0
+	var metal_chests := 0
+	var total_items := 0
 	for i in 300:
 		var rewards: Array[ItemInstance] = chest_script.roll_rewards(1, rng)
-		var bottle := rewards[3]
-		var units := bottle.get_contents_total_units()
-		valid = valid and bottle.item_id == "glass_vial" and bottle.contents.size() in [1, 2, 3]
-		valid = valid and units >= bottle.get_container_capacity() * 0.25 and units <= bottle.get_container_capacity()
-		for id in bottle.contents:
-			valid = valid and id in allowed and float(bottle.contents[id]) > 0.0
-			landed_flavors[id] = true
+		total_items += rewards.size()
+		var bottle: ItemInstance = null
 		for reward in rewards:
-			if reward.item_id == "ancient_wand":
+			if reward.item_id in ["glass_vial", "cracked_glass_vial"]:
+				bottle = reward
+			elif reward.item_id == "ancient_wand":
 				wand_count += 1
+			elif reward.get_def().category == "knowledge":
+				scroll_count += 1
+			elif reward.item_id == "mat_parts":
+				parts_chests += 1
+				valid = valid and reward.count in [1, 2]
+			elif reward.item_id == "mat_metal":
+				metal_chests += 1
+				valid = valid and reward.count in [1, 2]
+		valid = valid and bottle != null and bottle.contents.size() == 1
+		if bottle != null:
+			var units := bottle.get_contents_total_units()
+			valid = valid and units >= bottle.get_container_capacity() * 0.25 and units <= bottle.get_container_capacity()
+			for id in bottle.get_contents_unit_effects():
+				valid = valid and id in allowed
+				landed_flavors[id] = true
 	check(valid and landed_flavors.size() == allowed.size(), "randomized bottles stay within capacity and cover the current layer")
 	check(wand_count in range(15, 46), "rare wand occurs at approximately one in ten chests")
+	check(scroll_count == 0, "ordinary chests never grant recipe scrolls")
+	check(parts_chests in range(35, 85) and metal_chests in range(75, 135), "parts (~20%) and metal (~35%) drop rates match tuned weights")
+	check(float(total_items) / 300.0 <= 4.6, "average chest item count is kept compact (~3.5 incl. wand module chance)")
 	var glycerin := ItemDatabase.get_item("magic_glycerin")
 	var original_layer := glycerin.layer
 	glycerin.layer = 2
@@ -99,7 +120,7 @@ func run() -> void:
 		waited += 1
 	check(chest.is_open and open_count == 1 and game.player.global_position.distance_to(chest.global_position) < 1.85, "arrival opens exactly once")
 	var reward_count := game.world_controller.get_world_items_parent().get_child_count() - before_loot
-	check(reward_count in [4, 5, 6] and is_equal_approx(before_mass, game.inventory.get_total_mass()), "Chest releases physical rewards into the world")
+	check(reward_count in [3, 4, 5, 6, 7] and is_equal_approx(before_mass, game.inventory.get_total_mass()), "Chest releases physical rewards into the world")
 	var previous_angle := 0.0
 	var previous_direction := 0
 	var extrema: Array[float] = []

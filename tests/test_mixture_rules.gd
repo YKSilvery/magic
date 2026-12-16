@@ -77,8 +77,10 @@ func test_carrier_channels() -> void:
 	expect(piece.surface_channels.is_empty() and same_parts(bowl.contents, {"fuel": 0.25, "gel_paste": 0.25}), "coating can transfer into a separate internal store")
 	expect(coated.get_channel_parts("coating").size() == 2, "clearing a split coating leaves the original intact")
 	def.channel_capacities = saved
+	var station := ItemInstance.new("alchemy_workbench")
+	expect(station.get_channel_capacity() == 8.0 and station.get_container_capacity() == 0.0, "alchemy workbench has an independent working chamber")
 	var mortar := ItemInstance.new("stone_mortar")
-	expect(mortar.get_channel_capacity() == 8.0 and mortar.get_container_capacity() == 0.0, "mortar has an independent working chamber")
+	expect(mortar.get_channel_capacity() == 5.0 and mortar.get_container_capacity() == 5.0, "stone mortar is a 5.0-unit portable container mortar")
 
 func test_chemical_rules() -> void:
 	var neutralize := {"id": "neutralize", "inputs": {"acid": 1.0, "base": 1.0}, "outputs": {"neutral": 1.0}}
@@ -141,7 +143,7 @@ func test_catalysts_and_precision() -> void:
 	Mix.transfer(second, two, INF, 0.3)
 	expect(one == two and first == second and absf(Mix.total(one) - 0.3) <= 1.0e-16, "fractional pours at a full-capacity boundary are reproducible")
 	var trace := ItemInstance.new("wood_bowl", 1, 100.0, {"fuel": 1.0e-8, "gel_paste": 0.0004})
-	expect(trace.is_mixed_contents() and trace.get_contents_summary().begins_with("[混合] ") and trace.get_contents_summary().contains("0.0004"), "trace substances remain visible in the mix label and summary")
+	expect(trace.is_mixed_contents() and trace.get_contents_unit_effects().flammable > 0.0 and trace.get_contents_summary(true).contains("易燃"), "Trace properties survive mixing and appear in the property summary")
 
 func test_gameplay_deposit() -> void:
 	var rules := ItemDatabase.get_mixture_rules()

@@ -10,6 +10,7 @@ const LANDMARKS := {
 	"ore": "金属矿带",
 	"thicket": "魔法荆棘丛",
 	"pond": "水池",
+	"spring": "药液泉眼",
 	"ruin": "古代庭院",
 	"small_ruin": "小型遗迹",
 	"trap_pit": "失控机关坑",
@@ -26,7 +27,7 @@ const _UIPanelStyle = preload("res://scripts/ui/ui_panel_style.gd")
 # The console stays a dark slate strip so it reads as a terminal over paper and world alike.
 const CONSOLE_BG := _UIPanelStyle.SLATE
 const CONSOLE_WELL := Color("#2c3540")
-const TARGET_EXAMPLES := "ore（矿带）、metal（金属矿）、crystal（晶簇）、thorns（可采荆棘）、thicket（荆棘丛）、pond（水池）、ruin（大遗迹）、small_ruin（小型遗迹）、trap_pit（失控机关坑）、portal（传送门）或物品 ID"
+const TARGET_EXAMPLES := "ore（矿带）、metal（金属矿）、crystal（晶簇）、thorns（可采荆棘）、thicket（荆棘丛）、pond（水池）、spring（药液泉眼）、ruin（大遗迹）、small_ruin（小型遗迹）、trap_pit（失控机关坑）、portal（传送门）或物品 ID"
 
 var game: GameRoot
 var _output: RichTextLabel

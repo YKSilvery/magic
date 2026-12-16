@@ -99,7 +99,7 @@ var _item_tooltip: HoverTooltip
 var _hovered_item_id: String = ""
 var _hovered_have: int = -1
 var _hovered_need: int = -1
-var _hovered_locked: bool = false
+var _recipe_hover_info: Dictionary = {}
 var _hovered_extra_note: String = ""
 var _hovered_control: Control = null
 var _unread_glow_overlays: Dictionary = {} # recipe_id -> Panel
@@ -494,7 +494,7 @@ func _get_bowl_total_units() -> float:
 
 func _process(delta: float) -> void:
 	if not is_visible_in_tree():
-		if _hovered_locked or not _hovered_item_id.is_empty() or (_item_tooltip != null and _item_tooltip.visible):
+		if not _recipe_hover_info.is_empty() or not _hovered_item_id.is_empty() or (_item_tooltip != null and _item_tooltip.visible):
 			_clear_item_hover()
 		return
 	if _mode == "station":
@@ -582,7 +582,7 @@ func _process(delta: float) -> void:
 			if is_instance_valid(overlay):
 				overlay.modulate.a = alpha
 
-	if _hovered_locked or not _hovered_item_id.is_empty():
+	if not _recipe_hover_info.is_empty() or not _hovered_item_id.is_empty():
 		if _pestle_grabbed or not is_instance_valid(_hovered_control) or not _hovered_control.is_visible_in_tree() or not Rect2(Vector2.ZERO, _hovered_control.size).has_point(_hovered_control.get_local_mouse_position()):
 			_clear_item_hover()
 		else:
@@ -1703,7 +1703,7 @@ func _is_always_detailed_tooltip() -> bool:
 	return false
 
 func _set_item_hover(item_id: String, have: int, need: int, ctrl: Control, extra_note: String = "") -> void:
-	_hovered_locked = false
+	_recipe_hover_info = {}
 	_hovered_item_id = item_id
 	_hovered_have = have
 	_hovered_need = need
@@ -1711,36 +1711,73 @@ func _set_item_hover(item_id: String, have: int, need: int, ctrl: Control, extra
 	_hovered_control = ctrl
 	_update_item_tooltip()
 
-func _set_locked_hover(ctrl: Control) -> void:
-	_hovered_locked = true
+func _bind_recipe_hover(control: Control, recipe: Dictionary, reason: String) -> void:
+	control.set_meta("recipe_id", recipe.id)
+	control.tooltip_text = ""
+	control.mouse_entered.connect(_hover_recipe.bind(control, recipe, reason))
+	control.mouse_exited.connect(_on_item_hover_exited.bind(control))
+
+func _hover_recipe(control: Control, recipe: Dictionary, reason := "") -> void:
+	_hovered_control = control
 	_hovered_item_id = ""
-	_hovered_have = -1
-	_hovered_need = -1
-	_hovered_extra_note = ""
-	_hovered_control = ctrl
+	var state := RecipeUnlockManager.recipe_state(recipe)
+	if state == RecipeUnlockManager.RecipeState.HIDDEN:
+		_recipe_hover_info = control.get_meta("locked_info", {"title": "???"})
+		_update_item_tooltip()
+		return
+
+	# Always show the pure recipe output, independent of inventory and the current bowl.
+	var product := ItemDatabase.get_item(recipe.output_id)
+	var units := float(recipe.output_units)
+	var effects := _compute_expected_effects({recipe.output_id: units}, units)
+	var lines := PackedStringArray()
+	var preview := state == RecipeUnlockManager.RecipeState.PREVIEW
+	if preview:
+		lines.append(Workshop.preview_note(recipe))
+	elif _is_alchemy_recipe(recipe):
+		lines.append("炼药台精炼 · 每批消耗 %s 耐久" % ItemInstance.format_units(REFINEMENT_WEAR))
+	for part in ItemDatabase.recipe_inputs(recipe):
+		var item := ItemDatabase.get_item(part.item_id)
+		var have := 0.0
+		if inventory != null:
+			have = inventory.get_total_container_content(part.item_id) if item.is_liquid else inventory.count_craftable_item(part.item_id)
+		lines.append("%s  %s / %s" % [item.display_name, ItemInstance.format_units(have), ItemInstance.format_units(part.count)])
+	if not reason.is_empty():
+		lines.append(reason)
+	_recipe_hover_info = {
+		"title": "%s · 每份性质" % product.display_name,
+		"property_entries": ItemInstance.describe_component_entries(effects),
+		"body": "每批产出 %s 份 · 可用 / 所需\n" % ItemInstance.format_units(units) + "\n".join(lines),
+		"accent": _UIPanelStyle.GOLD if preview else _UIPanelStyle.MINT,
+	}
 	_update_item_tooltip()
 
+func _set_locked_hover(ctrl: Control) -> void:
+	var id := String(ctrl.get_meta("locked_recipe_id", ""))
+	_hover_recipe(ctrl, ItemDatabase.get_recipe(id) if not id.is_empty() else {})
+
 func _hover_selected_product(ctrl: Control) -> void:
-	var known := not _mystery_mode and not _selected_recipe.is_empty()
-	if known:
-		var out_id := String(_selected_recipe.get("output_id", ""))
-		var desc := String(_selected_recipe.get("description", ""))
-		_set_item_hover(out_id, -1, -1, ctrl, desc)
-	else:
-		_hovered_locked = false
-		_hovered_item_id = "__mystery__"
-		_hovered_have = -1
-		_hovered_need = -1
-		_hovered_extra_note = ""
+	if _mystery_mode:
+		_set_item_hover("__mystery__", -1, -1, ctrl)
+	elif _active_plan.get("matches", []).size() > 1:
 		_hovered_control = ctrl
+		_hovered_item_id = ""
+		_recipe_hover_info = {
+			"title": "自由混合 · 每份性质",
+			"property_entries": ItemInstance.describe_component_entries(_active_plan.expected_effects),
+		}
 		_update_item_tooltip()
+	elif not _selected_recipe.is_empty():
+		_hover_recipe(ctrl, _selected_recipe)
+	else:
+		_clear_item_hover()
 
 func _on_item_hover_exited(ctrl: Control) -> void:
 	if _hovered_control == ctrl:
 		_clear_item_hover()
 
 func _clear_item_hover() -> void:
-	_hovered_locked = false
+	_recipe_hover_info = {}
 	_hovered_item_id = ""
 	_hovered_have = -1
 	_hovered_need = -1
@@ -1790,8 +1827,13 @@ func _update_item_tooltip() -> void:
 		_clear_item_hover()
 		return
 	var cursor := get_viewport().get_mouse_position() if is_inside_tree() else Vector2.ZERO
-	if _hovered_locked:
-		_item_tooltip.show_info(_hovered_control.get_meta("locked_info"), true, cursor)
+	if not _recipe_hover_info.is_empty():
+		_item_tooltip.show_info(_recipe_hover_info, true, cursor)
+		# Keep the reference list readable when comparing adjacent recipes.
+		if _recipe_drawer_list.is_ancestor_of(_hovered_control):
+			var left := _recipe_drawer_panel.get_global_rect().position.x - _item_tooltip.size.x - 8.0
+			if left >= 8.0:
+				_item_tooltip.position.x = left
 		return
 	if _hovered_item_id.is_empty():
 		_item_tooltip.hide_tooltip(true)
@@ -1807,6 +1849,7 @@ func _attach_unread_glow(btn: Button, recipe_id: String) -> void:
 	_unread_glow_overlays[recipe_id] = badge
 
 func refresh_recipe_catalog() -> void:
+	_clear_item_hover()
 	if RecipeUnlockManager.recipe_state(_selected_recipe) == RecipeUnlockManager.RecipeState.HIDDEN:
 		_selected_recipe = {}
 	_rebuild_recipe_list()
@@ -1818,60 +1861,10 @@ func _rebuild_recipe_list() -> void:
 	_unread_glow_overlays.clear()
 	_clear_row(_recipe_list)
 	for recipe in RecipeUnlockManager.get_unlocked_mortar_recipes():
-		var rid := String(recipe.id)
-		var out_id := String(recipe.output_id)
-		var selected: bool = not _mystery_mode and String(_selected_recipe.get("id", "")) == rid
-		var product := ItemDatabase.get_item(out_id)
-		var title := product.display_name if product != null else String(recipe.name)
-		var button := Workshop.recipe_button(_recipe_list, out_id, title, selected)
-		button.set_meta("recipe_id", rid)
-		var note := String(recipe.get("description", ""))
-		if inventory != null and not inventory.has_ingredients(recipe.inputs):
-			note = (note + "\n" if not note.is_empty() else "") + "背包中可直接使用的原料不足，可选择配方查看数量。"
-		var reason := "先取回碗内余料，再更换配方。" if not _active_inputs.is_empty() else ""
-		if not reason.is_empty():
-			note = (note + "\n" if not note.is_empty() else "") + reason
-		button.disabled = not reason.is_empty()
-		button.tooltip_text = ""
-		button.accessibility_name = title
-		_attach_unread_glow(button, rid)
-		button.mouse_entered.connect(func(): _set_item_hover(out_id, -1, -1, button, note))
-		button.mouse_exited.connect(func(): _on_item_hover_exited(button))
-		button.pressed.connect(select_recipe_by_id.bind(rid))
-
+		_add_recipe_button(recipe)
 	for recipe in ItemDatabase.get_alchemy_recipes():
-		if not RecipeUnlockManager.is_unlocked(recipe.id):
-			continue
-		var arid := String(recipe.id)
-		var out_id := String(recipe.output_id)
-		var input_id := String(recipe.liquid_input.item_id)
-		var input_item := ItemDatabase.get_item(input_id)
-		var input_name := input_item.display_name if input_item != null else input_id
-		var liquid_have := inventory.get_total_container_content(input_id) if inventory != null else 0.0
-		var solid_inputs: Array = recipe.get("inputs", [])
-		var product := ItemDatabase.get_item(out_id)
-		var title := product.display_name if product != null else String(recipe.name)
-		var selected: bool = not _mystery_mode and String(_selected_recipe.get("id", "")) == arid
-		var button := Workshop.recipe_button(_recipe_list, out_id, title, selected)
-		button.set_meta("recipe_id", arid)
-		var note := "需要炼药台\n" if _mode != "station" else ""
-		note += "%s\n每批消耗炼药台 %s 点耐久。\n%s %s / %s（容器内持有 / 所需）" % [
-			String(recipe.get("description", "")), ItemInstance.format_units(REFINEMENT_WEAR), input_name,
-			ItemInstance.format_units(liquid_have), ItemInstance.format_units(float(recipe.liquid_input.units))]
-		for ingredient: Dictionary in solid_inputs:
-			var item := ItemDatabase.get_item(String(ingredient.item_id))
-			var held := inventory.get_item_count(ingredient.item_id) if inventory != null else 0
-			note += "\n%s %d / %d" % [item.display_name if item != null else String(ingredient.item_id), held, ingredient.count]
-		var reason := "先取回碗内余料，再更换配方。" if not _active_inputs.is_empty() else ""
-		if not reason.is_empty():
-			note += "\n" + reason
-		button.disabled = not reason.is_empty()
-		button.tooltip_text = ""
-		button.accessibility_name = title
-		_attach_unread_glow(button, arid)
-		button.mouse_entered.connect(func(): _set_item_hover(out_id, -1, -1, button, note))
-		button.mouse_exited.connect(func(): _on_item_hover_exited(button))
-		button.pressed.connect(select_recipe_by_id.bind(arid))
+		if RecipeUnlockManager.is_unlocked(recipe.id):
+			_add_recipe_button(recipe)
 
 	if _mystery_mode:
 		var mystery := Button.new()
@@ -1887,10 +1880,26 @@ func _rebuild_recipe_list() -> void:
 	if embedded_mode and _recipe_drawer_open:
 		_rebuild_recipe_drawer()
 
+func _add_recipe_button(recipe: Dictionary) -> void:
+	var selected: bool = not _mystery_mode and _selected_recipe.get("id", "") == recipe.id
+	var title := ItemDatabase.get_item(recipe.output_id).display_name
+	var button := Workshop.recipe_button(_recipe_list, recipe.output_id, title, selected)
+	button.disabled = not _active_inputs.is_empty()
+	_attach_unread_glow(button, recipe.id)
+	var reason := ""
+	if button.disabled:
+		reason = "先取回碗内余料，再更换配方。"
+	elif _is_alchemy_recipe(recipe) and _mode != "station":
+		reason = "需要炼药台"
+	elif inventory != null and not inventory.has_ingredients(recipe.inputs):
+		reason = "背包原料不足"
+	_bind_recipe_hover(button, recipe, reason)
+	button.pressed.connect(select_recipe_by_id.bind(String(recipe.id)))
+
 func _rebuild_recipe_drawer() -> void:
 	if _recipe_drawer_list == null:
 		return
-	if _hovered_locked:
+	if is_instance_valid(_hovered_control) and _recipe_drawer_list.is_ancestor_of(_hovered_control):
 		_clear_item_hover()
 	_clear_row(_recipe_drawer_list)
 	var browse := _mode == "browse"
@@ -1899,118 +1908,79 @@ func _rebuild_recipe_drawer() -> void:
 	var tool_broken := browse or durability <= 0.001 or (not station and (inventory == null or not inventory.owns_instance(_mortar_tool)))
 
 	for recipe in RecipeUnlockManager.get_unlocked_mortar_recipes():
-		var rec: Dictionary = recipe
-		var out_id := String(rec.get("output_id", ""))
-		var product := ItemDatabase.get_item(out_id)
-		var title := product.display_name if product != null else String(rec.get("name", ""))
-		var inputs: Array = rec.get("inputs", [])
-		var has_ing := inventory != null and inventory.has_ingredients(inputs)
-
-		var row_panel := PanelContainer.new()
-		_UIPanelStyle.inset(row_panel)
-		_recipe_drawer_list.add_child(row_panel)
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 6)
-		row_panel.add_child(row)
-
-		var ic := Workshop.icon(row, Icons.get_icon(out_id), 28, title)
-		ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var text_v := VBoxContainer.new()
-		text_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		text_v.add_theme_constant_override("separation", 1)
-		row.add_child(text_v)
-		var name_lbl := Workshop.label(text_v, title, 14, _UIPanelStyle.CREAM)
-		name_lbl.clip_text = true
-		var inp_parts: PackedStringArray = []
-		for inp in inputs:
-			var iid := String(inp.get("item_id", ""))
-			var idef := ItemDatabase.get_item(iid)
-			var iname := idef.display_name if idef != null else iid
-			inp_parts.append("%s×%d" % [iname, int(inp.get("count", 1))])
-		var sub_lbl := Workshop.label(text_v, "+".join(inp_parts), 12, _UIPanelStyle.MUTED)
-		sub_lbl.clip_text = true
-
-		var add_btn := Button.new()
-		add_btn.text = "+1 投料"
-		add_btn.custom_minimum_size = Vector2(68, 30)
-		add_btn.add_theme_font_size_override("font_size", 12)
-		_UIPanelStyle.symbol_button(add_btn)
 		var reason := ""
 		if browse:
 			reason = "需要捣药工具"
 		elif tool_broken:
 			reason = "捣药工具不可用"
-		elif not has_ing:
+		elif inventory == null or not inventory.has_ingredients(recipe.inputs):
 			reason = "背包原料不足"
-		_action_state(add_btn, "投入一组「%s」原料到研钵" % title, reason)
-		add_btn.pressed.connect(func(): _quick_add_recipe_inputs(rec))
-		row.add_child(add_btn)
+		_add_drawer_recipe(recipe, reason)
 
-	if station:
-		for recipe in ItemDatabase.get_alchemy_recipes():
-			var ar: Dictionary = recipe
-			if not RecipeUnlockManager.is_unlocked(String(ar.get("id", ""))):
-				continue
-			var out_id := String(ar.get("output_id", ""))
-			var product := ItemDatabase.get_item(out_id)
-			var title := product.display_name if product != null else String(ar.get("name", ""))
-			var liq: Dictionary = ar.get("liquid_input", {})
-			var lid := String(liq.get("item_id", ""))
-			var lneed := float(liq.get("units", 0.0))
-			var lhave := inventory.get_total_container_content(lid) if inventory != null else 0.0
-			var solid_inputs: Array = ar.get("inputs", [])
-
-			var row_panel := PanelContainer.new()
-			_UIPanelStyle.inset(row_panel)
-			_recipe_drawer_list.add_child(row_panel)
-			var row := HBoxContainer.new()
-			row.add_theme_constant_override("separation", 6)
-			row_panel.add_child(row)
-
-			var ic := Workshop.icon(row, Icons.get_icon(out_id), 28, title)
-			ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			var text_v := VBoxContainer.new()
-			text_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			text_v.add_theme_constant_override("separation", 1)
-			row.add_child(text_v)
-			var name_lbl := Workshop.label(text_v, "精炼 · " + title, 14, _UIPanelStyle.GOLD)
-			name_lbl.clip_text = true
-			var ldef := ItemDatabase.get_item(lid)
-			var lname := ldef.display_name if ldef != null else lid
-			var sub_lbl := Workshop.label(text_v, "%s×%s" % [lname, ItemInstance.format_units(lneed)], 12, _UIPanelStyle.MUTED)
-			sub_lbl.clip_text = true
-
-			var ref_btn := Button.new()
-			ref_btn.text = "精炼"
-			ref_btn.custom_minimum_size = Vector2(56, 30)
-			ref_btn.add_theme_font_size_override("font_size", 12)
-			_UIPanelStyle.symbol_button(ref_btn)
-			var reason := ""
-			if _network_refining:
-				reason = "正在等待主机确认精炼"
-			elif _is_grinding or not _active_inputs.is_empty():
-				reason = "先完成或取回当前研钵原料"
-			elif not _station_available() or _station_durability < REFINEMENT_WEAR:
-				reason = "炼药台不可用或耐久不足"
-			elif lhave < lneed:
-				reason = "容器中液体不足"
-			elif inventory == null or not inventory.has_ingredients(solid_inputs):
-				reason = "背包固体原料不足"
-			elif not _refine_batch_fits(_plan_refinement(ar)):
-				reason = "研钵空间不足"
-			_action_state(ref_btn, "精炼 %s" % title, reason)
-			ref_btn.pressed.connect(func(): _on_alchemy_refine(ar))
-			row.add_child(ref_btn)
+	for recipe in ItemDatabase.get_alchemy_recipes():
+		if not RecipeUnlockManager.is_unlocked(recipe.id):
+			continue
+		var reason := ""
+		if not station:
+			reason = "需要炼药台"
+		elif _network_refining:
+			reason = "正在等待主机确认精炼"
+		elif _is_grinding or not _active_inputs.is_empty():
+			reason = "先完成或取回当前研钵原料"
+		elif not _station_available() or _station_durability < REFINEMENT_WEAR:
+			reason = "炼药台不可用或耐久不足"
+		elif inventory == null or inventory.get_total_container_content(recipe.liquid_input.item_id) < recipe.liquid_input.units:
+			reason = "容器中液体不足"
+		elif not inventory.has_ingredients(recipe.inputs):
+			reason = "背包固体原料不足"
+		elif not _refine_batch_fits(_plan_refinement(recipe)):
+			reason = "研钵空间不足"
+		_add_drawer_recipe(recipe, reason)
 
 	_add_locked_rows(_recipe_drawer_list, true)
 
+func _add_drawer_recipe(recipe: Dictionary, reason: String) -> void:
+	var refining := _is_alchemy_recipe(recipe)
+	var title := ItemDatabase.get_item(recipe.output_id).display_name
+	var panel := PanelContainer.new()
+	_UIPanelStyle.inset(panel)
+	_recipe_drawer_list.add_child(panel)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	panel.add_child(row)
+	Workshop.icon(row, Icons.get_icon(recipe.output_id), 28)
+	var text_v := VBoxContainer.new()
+	text_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	text_v.add_theme_constant_override("separation", 1)
+	row.add_child(text_v)
+	var caption := ("精炼 · " if refining else "") + title
+	Workshop.label(text_v, caption, 14, _UIPanelStyle.GOLD if refining else _UIPanelStyle.CREAM).clip_text = true
+	var inputs := PackedStringArray()
+	for part in ItemDatabase.recipe_inputs(recipe):
+		inputs.append("%s×%s" % [ItemDatabase.get_item(part.item_id).display_name, ItemInstance.format_units(part.count)])
+	Workshop.label(text_v, "+".join(inputs), 12, _UIPanelStyle.MUTED).clip_text = true
+
+	var action := Button.new()
+	action.text = "精炼" if refining else "+1 投料"
+	action.custom_minimum_size = Vector2(56 if refining else 68, 30)
+	action.add_theme_font_size_override("font_size", 12)
+	_UIPanelStyle.symbol_button(action)
+	action.disabled = not reason.is_empty()
+	action.accessibility_name = "%s %s %s" % [action.text, title, reason]
+	action.pressed.connect(_on_alchemy_refine.bind(recipe) if refining else _quick_add_recipe_inputs.bind(recipe))
+	row.add_child(action)
+	# Keep the whole row hoverable, including a disabled action button.
+	action.mouse_filter = Control.MOUSE_FILTER_PASS
+	_bind_recipe_hover(panel, recipe, reason)
+
 func _add_locked_rows(parent: Control, drawer: bool) -> void:
-	var kinds := ["mortar"] if drawer and _mode != "station" else ["mortar", "alchemy"]
 	var busy := _is_grinding or not _active_inputs.is_empty() or _network_refining
-	Workshop.add_locked_recipes(parent, RecipeUnlockManager.locked_recipes(kinds),
+	Workshop.add_locked_recipes(parent, RecipeUnlockManager.locked_recipes(["mortar", "alchemy"]),
 		String(_selected_recipe.get("id", "")), busy, select_recipe_by_id, _set_locked_hover, _on_item_hover_exited, drawer)
 
 func _refresh_recipe_preview() -> void:
+	if _hovered_control == _product_icon or _hovered_control == _recipe_title_lbl:
+		_hover_selected_product(_hovered_control)
 	var is_multi_mix := bool(_active_plan.get("valid", false)) and (_active_plan.get("matches", []) as Array).size() > 1
 	var known := not _mystery_mode and not _selected_recipe.is_empty()
 	if is_multi_mix:
@@ -2244,7 +2214,7 @@ func _refresh_mix_preview() -> void:
 	_mix_preview_effort_lbl.add_theme_color_override("font_color", _UIPanelStyle.MUTED)
 	if not RecipeUnlockManager.is_unlocked(_selected_recipe.id):
 		_mix_preview_effort_lbl.add_theme_color_override("font_color", _UIPanelStyle.GOLD)
-		_mix_preview_effort_lbl.text = "预览 · " + Workshop.preview_note(_selected_recipe)
+		_mix_preview_effort_lbl.text = Workshop.preview_note(_selected_recipe)
 	elif is_alchemy:
 		_mix_preview_effort_lbl.text = "炼药台精炼 · 消耗耐久 %s" % ItemInstance.format_units(REFINEMENT_WEAR)
 	else:

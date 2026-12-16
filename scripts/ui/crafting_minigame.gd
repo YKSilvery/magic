@@ -946,7 +946,7 @@ func _refresh_ui() -> void:
 	if _chain_note_lbl != null:
 		_chain_note_lbl.visible = preview or not chain_summary.is_empty()
 		_chain_note_lbl.add_theme_color_override("font_color", _UIPanelStyle.GOLD if preview else _UIPanelStyle.MINT)
-		_chain_note_lbl.text = "预览 · " + Workshop.preview_note(_selected_recipe) if preview else chain_summary
+		_chain_note_lbl.text = Workshop.preview_note(_selected_recipe) if preview else chain_summary
 
 	var locked := _needs_station(_selected_recipe)
 	_start_btn.disabled = preview or _is_forging or locked or not has_mat

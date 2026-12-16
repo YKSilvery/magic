@@ -8,6 +8,9 @@ const CORNERS := [Vector2i.ZERO, Vector2i.RIGHT, Vector2i.ONE, Vector2i.DOWN]
 var spacing := 1.0
 var half_size := WorldDefinition.WORLD_RADIUS
 var levels := {}
+var spring_cells := {}
+const SPRING_DEPTH := 0.34
+const SPRING_WIDTH_SCALE := 1.30
 var by_pond: Array = []
 var _corners := {}
 var _quads := {}
@@ -18,6 +21,7 @@ func generate(basins: Array, radius: float, grid_count: int, seed_value: int) ->
 	half_size = radius
 	levels.clear()
 	by_pond.clear()
+	spring_cells.clear()
 	_corners.clear()
 	_quads.clear()
 	_pieces.clear()
@@ -43,6 +47,16 @@ func generate(basins: Array, radius: float, grid_count: int, seed_value: int) ->
 				levels[key] = depth
 				cells.append(key)
 				_seed_corners(key, rng)
+		if not basin.spring_effects.is_empty():
+			# One centred cell, with a shallow floor so the player can jump
+			# out even when there is no buoyancy left.
+			assert(cells.size() == 1)
+			spring_cells[cells[0]] = true
+			for corner_offset in CORNERS:
+				var k: Vector2i = cells[0] + corner_offset
+				# Stretch the shared shoreline, including the adjoining dry terrain.
+				var offset := Vector2(corner_offset) - Vector2.ONE * 0.5
+				_corners[k] = basin.center + offset * spacing * SPRING_WIDTH_SCALE
 		by_pond.append(cells)
 	# One exposed face is exactly one level. Thin fingers of water receive a
 	# first shelf even where the centre samples on opposite sides jump a tier.
@@ -59,6 +73,7 @@ func generate_dry_columns(columns: Dictionary, radius: float, grid_count: int, s
 	half_size = radius
 	levels = columns.duplicate()
 	by_pond.clear()
+	spring_cells.clear()
 	_corners.clear()
 	_quads.clear()
 	_pieces.clear()
@@ -200,7 +215,10 @@ func logical_at(p: Vector2) -> Vector2:
 	return g * 0.5
 
 func depth_at(p: Vector2) -> float:
-	return STEP_HEIGHT * int(levels.get(Vector2i(logical_at(p).floor()), 0))
+	return cell_depth(Vector2i(logical_at(p).floor()))
+
+func cell_depth(cell: Vector2i) -> float:
+	return SPRING_DEPTH if spring_cells.has(cell) else STEP_HEIGHT * int(levels.get(cell, 0))
 
 static func vertices(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> PackedVector3Array:
 	return PackedVector3Array([a, b, c, a, c, d])
@@ -211,7 +229,7 @@ static func at(p: Vector2, height: float) -> Vector3:
 func build_pond(cells: Array, mesh: SurfaceTool, bed: SurfaceTool, collision: PackedVector3Array,
 		lip_barrier: PackedVector3Array, water_y: float) -> void:
 	for cell: Vector2i in cells:
-		var depth := float(levels[cell]) * STEP_HEIGHT
+		var depth := cell_depth(cell)
 		var h := water_y - depth
 		# The material samples the shared sand field; blue marks bed geometry.
 		var tint := Color(0.0, 0.0, 0.9, 1.0)
@@ -243,5 +261,5 @@ func build_pond(cells: Array, mesh: SurfaceTool, bed: SurfaceTool, collision: Pa
 						bed.set_normal(normal)
 						bed.add_vertex(vertex)
 					collision.append_array(face)
-					if other == 0:
+					if other == 0 and not spring_cells.has(cell):
 						lip_barrier.append_array(vertices(at(a, -5.0), at(a, 5.0), at(b, 5.0), at(b, -5.0)))

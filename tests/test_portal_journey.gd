@@ -21,12 +21,16 @@ func run() -> void:
 	while game.is_generating_world:
 		await process_frame
 	var gates := get_nodes_in_group("portal_ruins")
-	if gates.size() < 2:
-		check(false, "Seed contains two reachable portals")
+	var broken_gates: Array[Node3D] = []
+	for g: Node3D in gates:
+		if not g.is_repaired():
+			broken_gates.append(g)
+	if broken_gates.size() < 2:
+		check(false, "Seed contains two reachable broken portals")
 		quit(1)
 		return
-	var source: Node3D = gates[0]
-	var target: Node3D = gates[1]
+	var source: Node3D = broken_gates[0]
+	var target: Node3D = broken_gates[1]
 	var player := game.player
 	var inv := game.inventory
 	var chart := game.exploration_map
@@ -73,8 +77,24 @@ func run() -> void:
 			click_repair.pressed = down
 			root.push_input(click_repair, true)
 		check(gate.is_operational() and chart.is_portal_discovered(gate), "Visited portal is discovered and repaired")
+		if gate == target:
+			var detail_info: Dictionary = target.get_hover_info(true)
+			check(String(detail_info.get("body", "")).contains("另一座正在工作的传送门"), "Shift detail explains clicking another operational portal on the map to teleport")
+			game.interaction_controller._on_interact_target_reached(target)
+			for i in 150:
+				await physics_frame
+				if chart.visible:
+					break
+			check(chart.visible, "Entering the blue membrane with only 1 discovered operational portal still opens the map")
+			if chart.visible:
+				var dismiss_single := InputEventKey.new()
+				dismiss_single.keycode = KEY_ESCAPE
+				dismiss_single.pressed = true
+				root.push_input(dismiss_single, true)
+				await settle(3)
+				check(not chart.visible, "Escape closes the single-portal map cleanly")
 	check(inv.get_total_fuel_units() == 0.0 and inv.get_item_count("mat_metal") == 0
-			and mixed.contents == {"fuel": 1.0, "potion_jump": 1.0}, "Repair draws from held and bagged pure batches, preserving the mixture")
+			and mixed.get_contents_total_units() == 2.0 and mixed.get_contents_unit_effects().flammable == 0.5, "Repair draws from held and bagged pure batches, preserving the mixture")
 	game.interaction_controller._on_interact_target_reached(source)
 	for i in 150:
 		await physics_frame

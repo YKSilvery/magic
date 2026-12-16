@@ -10,6 +10,7 @@ const LOOSE_ITEM_RADIUS := 48.0
 
 const TreasureChest := preload("res://scripts/world/treasure_chest.gd")
 const PortalRuin := preload("res://scripts/world/portal_ruin.gd")
+const Spring = preload("res://scripts/world/liquid_spring.gd")
 const PLANT_SCENES := {
 	"perfect_seed": preload("res://scenes/world/perfect_sapling.tscn"),
 	"thorn_seed": preload("res://scenes/world/thorn_sapling.tscn"),
@@ -564,6 +565,7 @@ func _serialize_world_delta(game: Node, initial_enemy_ids: Dictionary) -> Dictio
 		"repaired_portals": repaired_portals,
 		"ruin_mechanisms": mechanisms,
 		"lit_lanterns": lit_lanterns,
+		"springs": Spring.capture_all(tree),
 		"planted_saplings": planted_saplings,
 		"planted_thorns": planted_thorns,
 		"killed_enemies": killed_enemies,
@@ -630,6 +632,8 @@ func _restore_world_delta(game: Node, delta: Dictionary) -> void:
 		return
 	var tree: SceneTree = game.get_tree()
 	var world_ctrl: WorldController = game.get("world_controller")
+
+	Spring.restore_all(tree, delta.get("springs", {}))
 
 	# 1. Opened chests
 	var opened_set := {}

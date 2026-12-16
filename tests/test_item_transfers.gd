@@ -118,10 +118,10 @@ func _check_sip_and_pour() -> void:
 	brew._on_store_into_container()
 	brew._pour_dialog._charge.value = 0.2
 	brew._pour_dialog.confirmed.emit()
-	check(is_equal_approx(vial.get_contents_total_units(), 2.7) and is_equal_approx(vial.contents.potion_jump, 0.05), "Bottling accepts a fractional dose from a mixed bowl")
+	check(is_equal_approx(vial.get_contents_total_units(), 2.7) and is_equal_approx(vial.refinement_units("potion_jump"), 0.05), "Bottling accepts a fractional dose from a mixed bowl")
 	brew._on_store_into_container()
 	brew._pour_dialog._finish(brew._pour_dialog._limit)
-	check(is_equal_approx(float(vial.contents.potion_jump), 0.125) and is_equal_approx(float(vial.contents.gel_paste), 2.875), "Almost-full bottle receives proportional sample")
+	check(is_equal_approx(vial.refinement_units("potion_jump"), 0.125) and is_equal_approx(vial.refinement_units("gel_paste"), 2.875), "Almost-full bottle receives proportional sample")
 	check(is_equal_approx(bowl.get_contents_total_units(), 3.5) and is_equal_approx(float(bowl.contents.potion_jump), 0.875), "Unaccepted mixture stays in the same bowl")
 	var snapshot := bowl.contents.duplicate()
 	brew._on_store_into_container()
@@ -134,34 +134,74 @@ func _check_sip_and_pour() -> void:
 	check(is_equal_approx(vial.get_contents_total_units(), 2.0), "One sip consumes exactly one unit")
 	bowl.contents.assign({"fuel": 0.001, "gel_paste": 0.2})
 	snapshot = bowl.contents.duplicate()
-	check(not inv.use_item_at(inv.stacks.find(bowl)).ok and snapshot == bowl.contents, "Contaminated drink stays intact")
 	check(inv.consume_fuel_units(1.0) == 0.0 and snapshot == bowl.contents, "Core transfer cannot filter a mixed solution")
+	check(inv.use_item_at(inv.stacks.find(bowl)).ok and bowl.contents.is_empty(), "Fuel blend is drinkable")
+	bowl.add_mixture({"fuel": 1.0})
+	var sip := inv.use_item_at(inv.stacks.find(bowl))
+	check(sip.ok and is_equal_approx(stats.effects.get_strength("flammable"), 1.0), "Drinking pure fuel applies flammability")
+	var alternate := carrier("glass_vial", {"water": 0.5, "gel_paste": 1.5})
+	alternate.states[ItemInstance.DISTILLED_EFFECTS_STATE] = {"flammable": 0.5}
+	check(inv.get_total_fuel_units() == 0.0, "Diluted flammability rejected")
+	alternate.distill_evaporate(1.0)
+	var restored := SaveManager.deserialize_item_instance(SaveManager.serialize_item_instance(alternate))
+	check(restored.is_warp_fuel() and not restored.contents.has("water") and not restored.contents.has("gel_paste"), "Concentrated solution survives save without ingredient IDs")
+	check(is_equal_approx(inv.consume_fuel_units(0.25), 0.25) and is_equal_approx(inv.get_total_fuel_units(), 0.75), "Core accepts the actual volume of property-equivalent fuel")
+	alternate.states[ItemInstance.DISTILLED_EFFECTS_STATE] = {"flammable": 1.0, "wet": 1e-9}
+	check(inv.consume_fuel_units(1.0) == 0.0, "Even a trace of a second property blocks injection")
 	brew.close_panel()
 
 func _check_grinding_and_storage() -> void:
+	check(ItemDatabase.get_item("reinforced_bowl") == null, "reinforced_bowl item is removed")
+	check(ItemDatabase.get_recipe("craft_reinforced_bowl").is_empty(), "craft_reinforced_bowl recipe is removed")
+	check(SaveManager.deserialize_item_instance({"item_id": "reinforced_bowl", "count": 1}) == null, "Legacy reinforced_bowl save entry deserializes safely to null")
+	var stone_def := ItemDatabase.get_item("stone_mortar")
+	check(stone_def != null and stone_def.is_container and stone_def.is_consumable and stone_def.is_mortar_tool
+			and is_equal_approx(stone_def.mortar_efficiency, 0.68) and is_equal_approx(stone_def.container_capacity, 5.0),
+			"stone_mortar has tuned 0.68 efficiency, 5.0 capacity, and container/consumable flags")
+
 	inv.reset()
-	var stone := carrier("stone_mortar", {"gel_paste": 7.75})
+	var stone := carrier("stone_mortar", {"gel_paste": 4.75})
 	var other := carrier("stone_mortar", {})
 	inv.add_item("mat_gel", 1)
 	brew.open_portable_panel(stone)
 	brew._selected_recipe = ItemDatabase.get_recipe("mortar_gel")
 	brew._on_start_grinding()
 	brew._advance_grinding(1000.0, true)
-	check(is_equal_approx(stone.get_contents_total_units(), 8.0) and is_equal_approx(brew._progress, 25.0), "Grinding stops at the accepted fraction of a batch")
+	check(is_equal_approx(stone.get_contents_total_units(), 5.0) and is_equal_approx(brew._progress, 25.0), "Grinding stops at the accepted fraction of a batch")
 	var left := float(brew._active_inputs[0].durability)
 	brew._advance_grinding(1000.0, true)
 	check(is_equal_approx(left, 75.0) and is_equal_approx(brew._active_inputs[0].durability, left), "Full processing bowl consumes no further reagents")
 	brew.close_panel()
 	brew.open_portable_panel(other)
-	check(brew._get_active_bowl_contents().is_empty() and stone.get_contents_total_units() == 8.0, "A second mortar cannot access the first mortar's product")
+	check(brew._get_active_bowl_contents().is_empty() and stone.get_contents_total_units() == 5.0, "A second mortar cannot access the first mortar's product")
+	brew.close_panel()
+
+	# Verify stone_mortar displays liquid in inventory slots/tooltips and supports drink/pour/empty from inventory.
+	var GridWidget := preload("res://scripts/ui/inventory_grid_widget.gd")
+	var slot_probe := Control.new()
+	GridWidget.populate_item_slot_contents(slot_probe, GridWidget.build_item_info_for_instance(stone, inv.stacks.find(stone)), 54)
+	var has_liquid_bar := false
+	for child in slot_probe.get_children():
+		if child is ColorRect and child.get_child_count() > 0:
+			has_liquid_bar = true
+			break
+	slot_probe.free()
+	check(has_liquid_bar and GridWidget.is_liquid_drag_source(stone), "stone_mortar displays liquid fill bar and is a liquid drag source")
+	check(stone.get_inspection_contents().contains("5 / 5") and not stone.get_inspection_drink(1.0).is_empty(), "stone_mortar reports liquid contents and drink inspection")
+	stats.mass = 60.0
+	var drink_res := inv.use_item_at(inv.stacks.find(stone))
+	check(drink_res.ok and is_equal_approx(stone.get_contents_total_units(), 4.0), "stone_mortar liquid can be consumed from inventory")
+	var poured := inv.transfer_contents(stone, other, 1.5)
+	check(is_equal_approx(Mix.total(poured), 1.5) and is_equal_approx(other.get_contents_total_units(), 1.5) and is_equal_approx(stone.get_contents_total_units(), 2.5), "stone_mortar liquid can be poured into another container from inventory")
+	check(inv.empty_container_at(inv.stacks.find(other)) and other.contents.is_empty(), "stone_mortar can be emptied from inventory")
+
 	var old := {"gel_paste": 2.0, "potion_jump": 1.0}
 	var a := carrier("wood_bowl", old)
 	var b := carrier("glass_vial", {})
 	var moved := inv.transfer_contents(a, b, 0.75)
-	check(is_equal_approx(Mix.total(moved), 0.75) and is_equal_approx(float(b.contents.potion_jump), 0.25), "Inventory portion transfer keeps the mixture ratio")
+	check(is_equal_approx(Mix.total(moved), 0.75) and is_equal_approx(b.refinement_units("potion_jump"), 0.25), "Inventory portion transfer keeps the mixture ratio")
 	inv.transfer_contents(b, a, INF)
-	check(a.contents == old and b.contents.is_empty(), "Reverse pour returns every component to its owner")
-	brew.close_panel()
+	check(is_equal_approx(a.refinement_units("potion_jump"), 1.0) and is_equal_approx(a.refinement_units("gel_paste"), 2.0) and b.contents.is_empty(), "Reverse pour restores both doses")
 
 func _check_refinement() -> void:
 	inv.reset()

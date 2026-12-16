@@ -1830,7 +1830,7 @@ func _throw_hint(def: ItemDefinition) -> String:
 		return "装配药瓶与导管后，右键向光标发射。"
 	if def.is_sling():
 		return "消耗背包碎石，右键向光标发射物理石弹。"
-	return "按住右键瞄准光标落点，松开投掷，命中时碎裂。" if def.shatter_radius > 0.0 else "按 R 向光标投掷。"
+	return "R 抛出容器 · 右键瞄准投掷，命中碎裂。" if def.shatter_radius > 0.0 else "按 R 向光标投掷。"
 
 func _make_action_btn(symbol: String, hint: String, btn: Button = null) -> Button:
 	if btn == null:

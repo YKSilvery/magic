@@ -17,6 +17,7 @@ func _initialize() -> void:
 func _run() -> void:
 	ItemDatabase.ensure_init()
 	_test_shared_state()
+	_test_adhesion()
 	_test_player_multipliers()
 	_test_weighted_vitality()
 	_test_combustion()
@@ -48,6 +49,30 @@ func _test_shared_state() -> void:
 	effects.reset()
 	effects.tick(0.1)
 	_check(is_zero_approx(effects.get_strength("wet")))
+
+func _test_adhesion() -> void:
+	var effects := StatusEffects.new()
+	_check(not effects.define_state("extension", 10.0))
+	_check(effects.define_state("other", 20.0))
+	_check(is_equal_approx(effects.stack(StatusEffects.AGILITY, 0.35), 0.35))
+	_check(is_equal_approx(effects.get_effective_jump_ability(), 11.0 / 24.0))
+	effects.stack(StatusEffects.ADHESION, 1.0)
+	effects.stack("other", 1.0)
+	effects.queue_recovery(1.0)
+	_check(effects.get_effective_jump_ability() < 11.0 / 24.0)
+	_check(is_equal_approx(effects.get_movement_multiplier(), lerpf(1.0, GameConfig.AGILITY_MOVE_MULT, 11.0 / 24.0) * StatusEffects.ADHESION_MOBILITY_MULT))
+	_check(is_equal_approx(effects.get_seconds_remaining(StatusEffects.ADHESION), 20.0))
+	_check(is_equal_approx(effects.get_seconds_remaining("other"), 25.0))
+	_check(is_equal_approx(effects.advance_recovery(10.0), 6.25 * GameConfig.RECOVERY_FRACTION_PER_SECOND))
+	effects.tick(10.0)
+	_check(is_equal_approx(effects.get_strength(StatusEffects.ADHESION), 0.5))
+	_check(is_equal_approx(effects.get_strength("other"), 0.6875))
+	effects.tick(15.0)
+	_check(is_zero_approx(effects.get_strength(StatusEffects.ADHESION)))
+	_check(is_zero_approx(effects.get_strength("other")))
+	var launch := Vector3(6.0, 8.0, 0.0)
+	_check(PlayerController.mass_scaled_impact_velocity(launch, GameConfig.SLIME_INITIAL_MASS) == launch)
+	_check(PlayerController.mass_scaled_impact_velocity(launch, 2.0 * GameConfig.SLIME_INITIAL_MASS) == launch * 0.5)
 
 func _test_player_multipliers() -> void:
 	var stats := SlimeStats.new()
@@ -83,9 +108,12 @@ func _test_weighted_vitality() -> void:
 	var copy := mixture.duplicate()
 	var result := InteractionResolver.apply_sample(stats, mixture, 0.5)
 	_check(mixture == copy)
-	_check(is_equal_approx(result.heal_fraction, 1.5) and is_equal_approx(result.damage_strength, 2.5))
-	_check(is_equal_approx(result.wet, 0.25) and is_equal_approx(result.agility, 0.0625))
-	_check(is_equal_approx(stats.mass, 77.5))
+	_check(is_equal_approx(result.heal_fraction, 1.5) and is_equal_approx(result.damage_strength, 5.0))
+	_check(is_equal_approx(result.wet, 0.125) and is_equal_approx(result.agility, 0.0625) and is_equal_approx(result.adhesion, 0.05))
+	_check(is_equal_approx(stats.mass, 75.0))
+	stats.effects.reset()
+	stats.effects.queue_recovery(0.015)
+	stats.mass = 77.5
 	stats.tick(0.25)
 	_check(is_equal_approx(stats.mass, 78.0))
 	_check(is_equal_approx(stats.effects.get_strength(SlimeStats.StatusEffects.RECOVERY), 0.01))
@@ -109,13 +137,13 @@ func _test_weighted_vitality() -> void:
 	_check(is_equal_approx(fractional_loss.heal_fraction, -GameConfig.SLIME_INITIAL_MASS * 0.25))
 	_check(InteractionResolver.apply_sample(stats, mixture, 0.0).is_empty())
 	_check(InteractionResolver.apply_sample(stats, mixture, -1.0).is_empty())
-	for starting_mass in [20.0, 200.0]:
+	for starting_mass in [30.0, 200.0]:
 		stats.mass = starting_mass
 		var exact := InteractionResolver.apply_sample(stats, {"bubble_water": 1.0})
-		_check(is_equal_approx(exact.damage_strength, 10.0) and is_equal_approx(stats.mass, starting_mass - 10.0))
+		_check(is_equal_approx(exact.damage_strength, 20.0) and is_equal_approx(stats.mass, starting_mass - 20.0))
 	_check(InteractionResolver.apply_damage_points(stats, -12.0).is_empty())
 	stats.mass = 200.0
-	var strong := InteractionResolver.apply_sample(stats, {"bubble_water": 1.0}, 12.0)
+	var strong := InteractionResolver.apply_sample(stats, {"bubble_water": 1.0}, 6.0)
 	_check(is_equal_approx(strong.damage_strength, 120.0) and is_equal_approx(stats.mass, 80.0))
 	InteractionResolver.resolve(stats, {"heal": 30.0})
 	var lethal := InteractionResolver.apply_damage_points(stats, 120.0)
@@ -175,19 +203,20 @@ func _test_patrol_movement() -> void:
 	var damage: Dictionary = InteractionResolver.resolve(patrol, {"impact": 0.5}, {})
 	_check(damage.damaged and patrol.hp < Patroller.MAX_HP)
 	var hit := InteractionResolver.apply_sample(patrol, {"bubble_water": 0.5}, 0.5)
-	_check(is_equal_approx(hit.wet, 0.25) and is_equal_approx(hit.damage_strength, 2.5))
+	_check(is_equal_approx(hit.wet, 0.125) and is_equal_approx(hit.damage_strength, 5.0) and is_equal_approx(hit.adhesion, 0.05))
 	var before_heal := patrol.hp
 	var healed: Variant = InteractionResolver.resolve(patrol, {"heal_fraction": 1.4})
 	_check(healed == null and is_equal_approx(patrol.hp, before_heal))
 	var injured: Dictionary = InteractionResolver.resolve(patrol, {"heal_fraction": -0.3})
 	_check(injured.damaged and is_equal_approx(injured.heal_fraction, -0.3 * GameConfig.DAMAGE_POINTS_PER_FULL_STRENGTH))
-	patrol.hp = 20.0
+	patrol.hp = 30.0
 	var fixed_hit := InteractionResolver.apply_sample(patrol, {"bubble_water": 1.0})
-	_check(is_equal_approx(fixed_hit.damage_strength, 10.0) and is_equal_approx(patrol.hp, 10.0))
+	_check(is_equal_approx(fixed_hit.damage_strength, 20.0) and is_equal_approx(patrol.hp, 10.0))
 	patrol.hp = 20.0
 	var healed_gel := InteractionResolver.consume_sample(patrol, {"gel_paste": 0.5})
 	_check(healed_gel.is_empty() and is_equal_approx(patrol.hp, 20.0))
 	var remaining_hp := patrol.hp
+	patrol.effects.reset()
 
 	patrol._set_path(PackedVector3Array([Vector3(8.0, 0.0, 0.0)]))
 	patrol._probe_in = 1.0
@@ -214,6 +243,10 @@ func _test_patrol_movement() -> void:
 	patrol._slam_target = target
 	patrol._launch_slam()
 	_check(patrol.mode == Patroller.Mode.STUN)
+	var adhered: Dictionary = InteractionResolver.resolve(patrol, {"adhesion": 1.0})
+	_check(is_equal_approx(adhered.adhesion, 1.0))
+	_check(is_equal_approx(patrol.effects.get_movement_multiplier(), StatusEffects.ADHESION_MOBILITY_MULT))
+	_check(is_equal_approx(patrol.effects.get_jump_vertical_multiplier(), StatusEffects.ADHESION_MOBILITY_MULT))
 	level.free()
 
 func _measure_landing(patrol: Patroller, start: Vector3, target: Vector3, dt: float) -> Dictionary:

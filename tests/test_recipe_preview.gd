@@ -15,6 +15,21 @@ func preview_row(list: Control, id: String) -> Button:
 			return child
 	return null
 
+func recipe_row(list: Control, id: String) -> Control:
+	for child in list.get_children():
+		if child.get_meta("recipe_id", "") == id:
+			return child
+	return null
+
+func shows_effect(brew: BrewingMinigame, id: String, strength: float) -> bool:
+	var tip := brew._item_tooltip
+	if not tip.visible or not tip._properties_panel.visible:
+		return false
+	for entry in tip._last_info.get("property_entries", []):
+		if entry.id == id and is_equal_approx(entry.ratio, strength):
+			return true
+	return false
+
 func run() -> void:
 	RecipeUnlockManager.reset_defaults()
 	var stats := SlimeStats.new()
@@ -45,6 +60,8 @@ func run() -> void:
 	var row := preview_row(craft._recipe_list, "craft_distiller")
 	check(row != null and not row.disabled, "Current layer preview opens from the forge")
 	if row != null:
+		check(row.get_theme_color("icon_normal_color").v < 0.65 and row.get_child_count() == 0
+				and "预览" not in row.accessibility_name, "Locked tile is dark without a corner badge")
 		row.pressed.emit()
 	check(craft._selected_recipe.id == "craft_distiller" and craft._ingredient_list.get_child_count() == 6
 			and "晶能浮石" in craft._chain_note_lbl.text and "高级合成平台" in craft._chain_note_lbl.text, "Ingredients, station and first win shown")
@@ -63,15 +80,36 @@ func run() -> void:
 			and craft._current_preview_id.is_empty() and craft._ingredient_list.get_child_count() == 0, "Returning to layer one clears the later selection")
 	craft.close_panel()
 
+	brew.open_browse_panel()
+	var initial_id: String = brew._selected_recipe.id
+	var water := recipe_row(brew._recipe_list, "mortar_bubble_water")
+	water.mouse_entered.emit()
+	check(shows_effect(brew, "wet", 0.5) and shows_effect(brew, "damage_strength", 0.35)
+			and shows_effect(brew, "adhesion", 0.2), "Hover shows actual per-unit properties without Shift or materials")
+	water.mouse_exited.emit()
+	check(not brew._item_tooltip.visible, "Recipe hover clears on mouse exit")
 	brew.set_embedded_mode(true)
+	brew._recipe_drawer_btn.button_pressed = true
+	var drawer := brew._recipe_drawer_list
+	recipe_row(drawer, "mortar_fuel").mouse_entered.emit()
+	check(shows_effect(brew, "flammable", 1.0) and "每批产出 2 份" in brew._item_tooltip._body_lbl.text, "Two units of fuel still show 100 percent per unit")
+	var frost := recipe_row(drawer, "alchemy_frost_shard_mixture")
+	frost.mouse_entered.emit()
+	check(shows_effect(brew, "frost", 0.75) and shows_effect(brew, "damage_strength", 0.55)
+			and "需要炼药台" in brew._item_tooltip._body_lbl.text and frost.find_children("*", "Button", true, false)[0].disabled,
+			"Refinement preview works without a station, leaving refinement disabled")
+	check(brew._selected_recipe.id == initial_id and brew._active_inputs.is_empty()
+			and not RecipeUnlockManager.is_viewed("alchemy_frost_shard_mixture"), "Hover never selects, spends or marks a recipe as viewed")
 	inv.add_item("wood_bowl", 1)
 	brew.open_portable_panel(inv.get_mortar_tools()[0])
 	brew._recipe_drawer_btn.button_pressed = true
 	row = preview_row(brew._recipe_drawer_list, "mortar_spore_toxin")
 	if row != null:
+		row.mouse_entered.emit()
+		check(shows_effect(brew, "blind", 0.70) and "首次击败" in brew._item_tooltip._body_lbl.text, "Locked preview preserves both properties and unlock hint")
 		row.pressed.emit()
 	brew._on_start_grinding()
-	check(row != null and brew._selected_recipe.id == "mortar_spore_toxin" and "预览" in brew._mix_preview_effort_lbl.text
+	check(row != null and brew._selected_recipe.id == "mortar_spore_toxin" and "首次击败" in brew._mix_preview_effort_lbl.text and "预览" not in brew._mix_preview_effort_lbl.text
 			and brew._start_btn.disabled and brew._active_inputs.is_empty(), "Backpack mortar drawer previews without spending")
 	# Simulate a later mortar recipe without changing the published recipe catalog.
 	var toxin := ItemDatabase.get_recipe("mortar_spore_toxin")
@@ -81,6 +119,9 @@ func run() -> void:
 	hidden = preview_row(brew._recipe_drawer_list, "")
 	check(hidden != null and hidden.disabled and hidden.text == "???" and not hidden.accessibility_name.contains("孢子")
 			and not brew.select_recipe_by_id(toxin.id) and brew._selected_recipe.is_empty(), "Drawer masks later recipes and clears stale details")
+	hidden.mouse_entered.emit()
+	check(not brew._item_tooltip._properties_panel.visible and brew._item_tooltip._title_lbl.text == "???"
+			and not brew._item_tooltip._last_info.has("property_entries"), "Future potion hover reveals no properties")
 	toxin.layer = original_layer
 	RecipeUnlockManager.lock_recipe("alchemy_magic_glycerin")
 	brew.open_station_panel(station)

@@ -72,9 +72,11 @@ func run() -> void:
 	game.clock.world_time = game.clock.get_stable_duration() - 0.01
 	game.clock.is_running = true
 	interact._on_interact_target_reached(altar)
+	# The clock and frontier tick in _process. Physics catch-up can run
+	# several steps without advancing either one in a headless run.
 	var before := game.clock.world_time
 	for frame in 5:
-		await physics_frame
+		await process_frame
 	check(game.research_ui.visible and game.clock.world_time > before and game.collapse_controller.is_collapsing,
 			"Opening research through the interaction leaves the world clock and frontier running")
 	game.research_ui.close_panel()

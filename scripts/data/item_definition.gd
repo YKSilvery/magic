@@ -84,7 +84,7 @@ func get_inspection_properties() -> PackedStringArray:
 	if wear_per_charge_unit > 0.0:
 		result.append("每发射 1 份药液消耗 %s 点耐久" % String.num(wear_per_charge_unit, 2))
 	if is_container:
-		result.append("容器 · 投入水中可自动装满水")
+		result.append("容器 · 落水自动取液，放在快捷栏时随浸泡逐渐灌入")
 	if not effects.is_empty():
 		var effects_summary := ItemInstance.describe_dose_effects(effects)
 		if not effects_summary.is_empty():

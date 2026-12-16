@@ -512,11 +512,54 @@ func return_disassembled_item(inst: ItemInstance) -> bool:
 	inventory_changed.emit()
 	return true
 
-func water_fill_limit(vessel: ItemInstance) -> float:
-	if vessel == null or vessel != main_hand_item or vessel.durability <= 0.001:
+const IMMERSION_INTERVAL := 0.25
+const IMMERSION_UNITS_PER_SECOND := 1.0
+
+func _vessel_space(vessel: ItemInstance) -> float:
+	if vessel == null or vessel.durability <= 0.001:
 		return 0.0
-	var free_volume := vessel.get_container_capacity() - vessel.get_contents_total_units()
-	return maxf(0.0, minf(free_volume, get_free_carry_mass() / ItemDatabase.get_item("water").mass_kg))
+	var capacity := vessel.get_container_capacity()
+	return maxf(0.0, capacity - vessel.get_contents_total_units()) if capacity > 0.0 else 0.0
+
+func water_fill_limit(vessel: ItemInstance) -> float:
+	if vessel != main_hand_item:
+		return 0.0
+	return minf(_vessel_space(vessel), get_free_carry_mass() / ItemDatabase.get_item("water").mass_kg)
+
+# Store vessel references, not slot indices: a network reply may arrive after a swap.
+func immersion_plan() -> Dictionary:
+	var plan := {}
+	for vessel in hotbar_slots:
+		var amount := minf(_vessel_space(vessel), IMMERSION_INTERVAL * IMMERSION_UNITS_PER_SECOND)
+		if amount > 0.0001:
+			plan[vessel] = amount
+	return plan
+
+func immersion_demand(plan: Dictionary) -> float:
+	var total := 0.0
+	for vessel in plan:
+		total += float(plan[vessel])
+	return minf(total, get_free_carry_mass() / ItemDatabase.get_item("water").mass_kg)
+
+func fill_immersed(plan: Dictionary, sample: Dictionary) -> void:
+	if sample.is_empty():
+		return
+	var requested := 0.0
+	for vessel in plan:
+		requested += float(plan[vessel])
+	if requested <= 0.0:
+		return
+	# Share limited stock and carrying capacity proportionally across open vessels.
+	var ratio := minf(Mix.total(sample), immersion_demand(plan)) / requested
+	var changed := false
+	for vessel: ItemInstance in plan:
+		if not hotbar_slots.has(vessel):
+			continue
+		var amount := minf(_vessel_space(vessel), float(plan[vessel]) * ratio)
+		if amount > 0.0 and not vessel.add_mixture(Mix.sample(sample, amount)).is_empty():
+			changed = true
+	if changed:
+		inventory_changed.emit()
 
 func draw_water(vessel: ItemInstance, units: float) -> float:
 	if not is_finite(units) or units <= 0.0:

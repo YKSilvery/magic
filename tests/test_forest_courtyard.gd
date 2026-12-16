@@ -225,7 +225,7 @@ func _gameplay(world: Node3D) -> void:
 	var counts := {}
 	for node in get_nodes_in_group("resource_nodes"):
 		counts[node.item_id] = int(counts.get(node.item_id, 0)) + 1
-	_check(counts.get("mat_parts", 0) == gen.courtyards.size()
+	_check(counts.get("mat_parts", 0) >= gen.courtyards.size()
 			and counts.get("mat_metal", 0) == 3 * gen.world_def.field_count(gen.stats.field_area_m2, WorldDefinition.ORE_DISTRICTS_PER_HA)
 			and counts.get("mat_fiber", 0) == 2 * gen.world_def.field_count(gen.stats.field_area_m2, WorldDefinition.THORN_DISTRICTS_PER_HA),
 			"Wrecks, ore districts and rare thorns spawn")

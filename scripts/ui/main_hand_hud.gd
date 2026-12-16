@@ -401,7 +401,8 @@ func _build_slot_tooltip(item: ItemInstance, def: ItemDefinition, slot_idx: int,
 	if def != null:
 		if def.is_container:
 			lines.append(item.get_inspection_contents())
-			lines.append("投入水中可自动装满水")
+			if item.get_contents_total_units() < item.get_container_capacity():
+				lines.append("随身入水时会逐渐灌入周围液体")
 		elif def.is_wand():
 			lines.append(item.get_inspection_contents())
 			lines.append("右键（可长按）向光标发射")

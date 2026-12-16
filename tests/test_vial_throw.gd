@@ -22,6 +22,18 @@ func key(keycode: Key, down: bool) -> void:
 	event.pressed = down
 	root.push_input(event, true)
 
+func right_click(point: Vector3, down: bool) -> void:
+	var rig := game.camera_rig
+	var pixel := rig.camera.unproject_position(point) - Vector2.ONE * rig.current_overscan_px
+	pixel -= Vector2(rig.subpixel_offset.x, -rig.subpixel_offset.y)
+	var rect := game.world_display.get_global_rect()
+	var window_pos := rect.position + rect.size * pixel / Vector2(GameConfig.RENDER_WIDTH, GameConfig.RENDER_HEIGHT)
+	var button := InputEventMouseButton.new()
+	button.button_index = MOUSE_BUTTON_RIGHT
+	button.position = window_pos
+	button.pressed = down
+	root.push_input(button, true)
+
 func point_mouse(point: Vector3, click: bool) -> void:
 	var rig := game.camera_rig
 	var pixel := rig.camera.unproject_position(point) - Vector2.ONE * rig.current_overscan_px
@@ -64,25 +76,32 @@ func run() -> void:
 	player.reset_position(at)
 	await frames(40)
 	var vial := equip({"bubble_water": 0.5})
+	game.inventory_ui.open_panel()
+	await frames(2)
 	point_mouse(at + Vector3.RIGHT * 2.0, false)
-	key(KEY_T, true)
+	right_click(at + Vector3.RIGHT * 2.0, true)
 	await frames(3)
-	check(game.vial_aim.held == vial and game.vial_aim.dots.visible_instance_count > 1 and game.vial_aim.landing.visible, "T displays a dotted parabola and contact marker")
+	check(game.vial_aim.held == vial and game.vial_aim.dots.visible_instance_count > 1 and game.vial_aim.landing.visible,
+		"Right click over the world displays the throw preview with the default inventory open")
 	point_mouse(at + Vector3.RIGHT * 2.0, true)
 	await frames(48)
-	check(game.vial_aim.held == vial and player.global_position.distance_to(at) > 0.6, "A world click still moves the player while charging")
-	point_mouse(player.global_position + Vector3.BACK * 6.0, false)
-	await frames(30)
-	point_mouse(player.global_position + Vector3.BACK * 6.0, false)
+	check(game.vial_aim.held == vial and player.global_position.distance_to(at) > 0.6, "A world click still moves the player while aiming")
+	var aim_pos := player.global_position + Vector3.BACK * 3.0
+	aim_pos.y = world.get_ground_height_at(aim_pos)
+	point_mouse(aim_pos, false)
+	await frames(3)
+	point_mouse(aim_pos, false)
 	await frames(1)
 	var destination := game.vial_aim.landing.global_position
 	var start := game.vial_aim.launch_point(player)
-	key(KEY_T, false)
+	check(Vector2(destination.x - aim_pos.x, destination.z - aim_pos.z).length() < 0.75, "Parabola lands directly at the cursor position without charge-up")
+	right_click(aim_pos, false)
+	game.inventory_ui.close_panel()
 	var flights := projectiles()
-	check(game.inventory.get_main_hand_item() == null and flights.size() == 1 and not game.vial_aim.visible, "Releasing T spends the vessel exactly once")
+	check(game.inventory.get_main_hand_item() == null and flights.size() == 1 and not game.vial_aim.visible, "Releasing right click spends the vessel exactly once")
 	if flights.size() == 1:
 		var flight: Node3D = flights[0]
-		check(flight._velocity.z > 7.5 and absf(flight._velocity.x) < 0.75, "Last mouse direction and full charge determine the launch")
+		check(flight._velocity.z > 5.0 and absf(flight._velocity.x) < 0.75, "Direct cursor landing determines the launch velocity")
 		var last := start
 		var apex := start.y
 		for i in 180:
@@ -91,7 +110,8 @@ func run() -> void:
 				break
 			last = flight.global_position
 			apex = maxf(apex, last.y)
-		check(apex > start.y + 1.0 and last.distance_to(destination) < 0.30 and vial.contents.is_empty(), "Flight rises, descends and breaks at the predicted contact")
+		check(apex > start.y + 0.1 and last.distance_to(destination) < 0.30 and vial.contents.is_empty(),
+			"Short throw rises %.2fm and breaks %.2fm from the predicted contact" % [apex - start.y, last.distance_to(destination)])
 	await frames(3)
 	var one := equip({"bubble_water": 0.5})
 	game.slime_stats.apply_damage(40.0, true)
@@ -117,23 +137,23 @@ func run() -> void:
 	outside.global_position = player.global_position + Vector3(5.0, 0, 1.0)
 	await frames(3)
 	point_mouse(wall.global_position, false)
-	key(KEY_T, true)
+	right_click(wall.global_position, true)
 	await frames(5)
 	var wall_hit := game.vial_aim.landing.global_position
-	key(KEY_T, false)
+	right_click(wall.global_position, false)
 	await frames(60)
-	check(absf(wall_hit.z - wall.global_position.z) < 0.25 and one.contents.is_empty() and is_equal_approx(game.slime_stats.mass, before - 5.0) and is_equal_approx(game.slime_stats.effects.get_strength("wet"), 0.50), "First wall contact splashes a half-dose onto the nearby thrower once")
-	check(is_equal_approx(nearby.hp, nearby.MAX_HP - 5.0) and is_equal_approx(nearby.effects.get_strength("wet"), 0.5) and outside.hp == outside.MAX_HP and outside.effects.get_strength("wet") == 0.0, "Different vitality targets receive the same fixed splash points inside its radius only")
+	check(absf(wall_hit.z - wall.global_position.z) < 0.25 and one.contents.is_empty() and is_equal_approx(game.slime_stats.mass, before - 17.5) and is_equal_approx(game.slime_stats.effects.get_strength("wet"), 0.25), "First wall contact splashes a half-dose onto the nearby thrower once")
+	check(is_equal_approx(nearby.hp, nearby.MAX_HP - 17.5) and is_equal_approx(nearby.effects.get_strength("wet"), 0.25) and outside.hp == outside.MAX_HP and outside.effects.get_strength("wet") == 0.0, "Different vitality targets receive the same fixed splash points inside its radius only")
 	var empty := equip({})
-	key(KEY_T, true)
+	right_click(wall.global_position, true)
 	await frames(2)
 	key(KEY_ESCAPE, true)
-	key(KEY_T, false)
+	right_click(wall.global_position, false)
 	check(game.inventory.get_main_hand_item() == empty and not game.vial_aim.visible and projectiles().is_empty(), "Cancelling retains the identical bottle")
 	before = game.slime_stats.mass
-	key(KEY_T, true)
+	right_click(wall.global_position, true)
 	await frames(3)
-	key(KEY_T, false)
+	right_click(wall.global_position, false)
 	await frames(60)
 	check(game.inventory.get_main_hand_item() == null and projectiles().is_empty() and is_equal_approx(before, game.slime_stats.mass), "Empty glass shatters without applying liquid effects")
 	var explosive := equip({"magic_glycerin": 0.5, "potion_jump": 0.5})
@@ -142,11 +162,11 @@ func run() -> void:
 	nearby.velocity = Vector3.ZERO
 	var enemy_before: float = nearby.hp
 	await frames(3)
-	key(KEY_T, true)
+	right_click(wall.global_position, true)
 	await frames(3)
 	check(is_equal_approx(game.vial_aim.landing.global_basis.x.length(), explosive.get_def().shatter_radius), "Explosive throw previews the same radius as an ordinary vial")
 	key(KEY_ESCAPE, true)
-	key(KEY_T, false)
+	right_click(wall.global_position, false)
 	game.slime_stats.set_mass_direct(200.0)
 	game.slime_stats.effects.reset()
 	var drunk := game.inventory.use_main_hand_item()

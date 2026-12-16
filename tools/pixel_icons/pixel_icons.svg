@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="320" viewBox="0 0 256 320">
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="416" viewBox="0 0 256 416">
   <title>Magic inventory items and interface symbols</title>
   <desc>Each named group is one 32-unit tile. Items share a dark outer contour; interface symbols use a single white fill and negative space.</desc>
   <g id="mat_gel" transform="translate(0 0)">
@@ -91,15 +91,6 @@
     <path fill="#9fc5c7" fill-rule="evenodd" d="M12 7H20V9H17V14L21 18V24L19 27H13L10 24V18L14 14V9H12ZM14 16L12 19V23L14 25H18L20 23V19L17 16Z"/>
     <path fill="#bd8d61" d="M13 3H19V6H13Z"/>
     <path fill="#e3efe0" d="M11 18L14 15L16 15L13 19V21H11ZM12 7H17V8H12Z"/>
-  </g>
-  <g id="reinforced_bowl" transform="translate(160 32)">
-    <path fill="#493d38" d="M1 13Q1 7 15 6Q28 6 31 12L30 17Q28 22 22 24L21 27H11L10 25Q3 23 1 15Z"/>
-    <path fill="#ac7549" d="M3 13Q15 16 29 12Q29 19 23 22Q16 27 8 22Q4 19 3 13Z"/>
-    <path fill="#cc955b" d="M4 15L9 16L12 23Q7 22 4 17ZM14 16L19 16L18 23H15Z"/>
-    <path fill="#e3bb75" d="M3 15Q16 19 29 14L28 17Q16 21 4 17ZM12 24H21L20 26H12Z"/>
-    <ellipse fill="#d9ad70" cx="16" cy="11.5" rx="13" ry="4.4"/>
-    <ellipse fill="#795137" cx="16" cy="11.5" rx="10" ry="2.5"/>
-    <path fill="#f6d899" d="M4 11Q7 7 17 7L11 9L7 11Z"/>
   </g>
   <g id="stone_mortar" transform="translate(192 32)">
     <path fill="#35444a" d="M2 17Q2 12 14 12H17L22 5Q23 1 27 2Q31 4 28 8L26 10L22 14Q29 14 29 17Q28 23 22 25L21 29H10L9 26Q4 24 2 19Z"/>
@@ -354,5 +345,191 @@
   </g>
   <g id="buff_recovery" transform="translate(96 288)">
     <path fill="#ffffff" fill-rule="evenodd" d="M3 9L7 5H12L16 9L20 5H25L29 9V15L26 19L16 29L6 19L3 15ZM14 12V16H10V19H14V23H18V19H22V16H18V12Z"/>
+  </g>
+  <g id="mat_adhesive_fruit" transform="translate(128 288)">
+    <path fill="#334132" d="M8 11L11 8L15 8L13 3L16 2L20 8L24 8L28 14L28 20L24 25L22 30L18 29L16 26L11 26L10 29L6 28L6 23L3 19L4 14Z"/>
+    <path fill="#a1aa43" d="M9 12L14 10L23 10L26 15L25 20L21 23L21 27L19 26L18 23L12 24L8 26L8 22L5 18L6 15Z"/>
+    <path fill="#e8e88a" d="M8 15L12 12L18 12L18 15L13 16L11 19L8 18Z"/>
+  </g>
+  <g id="mat_extension_leaf" transform="translate(160 288)">
+    <path fill="#482d55" d="M3 26L9 19L8 13L11 8L18 6L22 2L29 3L27 10L28 16L24 22L18 25L12 24L6 29Z"/>
+    <path fill="#8953ac" d="M12 12L19 9L24 5L27 5L25 11L26 15L23 20L18 22L13 21L6 27L5 26L12 19Z"/>
+    <path fill="#d8aaec" d="M12 19L16 12L20 11L24 7L22 13L19 17L16 18L13 21Z"/>
+  </g>
+  <g id="adhesion_juice" transform="translate(192 288)">
+    <path fill="#3e3b36" d="M11 3H21V9L20 11L26 16L28 23L24 29H8L4 23L6 16L12 11L11 9Z"/>
+    <path fill="#a57648" d="M13 5H19V9H13Z"/>
+    <path fill="#9ea859" d="M13 11H19V14L24 18L26 23L23 27H9L6 23L8 18L13 14Z"/>
+    <path fill="#dce574" d="M8 21L13 19L20 20L25 19L25 23L22 26H10L8 24Z"/>
+    <path fill="#f5f3bd" d="M9 18L12 15L14 15L13 18L10 20H9Z"/>
+  </g>
+  <g id="extension_juice" transform="translate(224 288)">
+    <path fill="#40344b" d="M11 3H21V9L20 11L26 16L28 23L24 29H8L4 23L6 16L12 11L11 9Z"/>
+    <path fill="#a57648" d="M13 5H19V9H13Z"/>
+    <path fill="#9e83ba" d="M13 11H19V14L24 18L26 23L23 27H9L6 23L8 18L13 14Z"/>
+    <path fill="#c197ea" d="M8 22L13 21L17 17L21 17L18 22L24 21L25 23L22 26H10Z"/>
+    <path fill="#f0d6ff" d="M9 18L12 15L14 15L13 18L10 20H9Z"/>
+  </g>
+  <g id="water" transform="translate(0 320)">
+    <path fill="#30485c" d="M16 2L19 7L25 15L28 21L26 26L22 29H10L6 26L4 21L7 15L13 7Z"/>
+    <path fill="#659bc1" d="M16 6L18 10L24 18L26 22L23 26L20 27H12L8 25L6 22L8 18L14 10Z"/>
+    <path fill="#a4d7e8" d="M14 14L17 12L18 15L15 19L11 21L9 19L11 16Z"/>
+    <path fill="#ccedf4" d="M12 17L14 16L13 19L11 20L10 19Z"/>
+  </g>
+  <g id="buff_adhesion" transform="translate(0 352)">
+    <path fill="#ffffff" d="M3 17h4v-4h4V8h4V3h3v6h3v4h4v4h4v6h-4v4H7v-4H3z"/>
+    <path fill="#ffffff" d="M8 29h5v2H8zm11 0h5v2h-5z"/>
+  </g>
+  <g id="refined_axe" transform="translate(32 320)">
+    <path fill="#413f39" d="M3 25L13 14L15 11L11 9L12 6L16 3L21 7L23 8L27 5Q33 13 23 21L20 20Q21 16 18 15L9 28Q5 31 3 28Z"/>
+    <path fill="#aa794f" d="M5 26L15 14L20 8L22 10L7 28H5Z"/>
+    <path fill="#8fa5a8" d="M13 8L16 5L20 9Q23 11 27 7Q30 13 23 19Q22 15 19 13L15 11Z"/>
+    <path fill="#d3ddd0" d="M26 9L27 7Q30 13 23 19L23 16Q26 13 26 9Z"/>
+    <path fill="#bd976c" d="M14 8L16 6L21 12L19 15L15 12Z"/>
+    <path fill="#e8c79a" d="M14 8L16 7L20 12L18 11ZM15 11L16 10L20 14L19 15Z"/>
+  <rect x="17" y="14" width="4" height="4" fill="#65efc9"/>
+  </g>
+  <g id="refined_pick" transform="translate(64 320)">
+    <path fill="#323b3c" d="M4 26L15 12 10 10 4 13 7 8 13 5 20 6 26 10 30 17 23 14 20 12 9 28 6 30 3 28Z"/>
+    <path fill="#956643" d="M5 26L17 11 20 12 8 28 5 28Z"/>
+    <path fill="#ce9859" d="M6 25L17 12 18 12 8 26Z"/>
+    <path fill="#889596" d="M5 11L11 7 17 6 22 8 28 14 22 11 17 10 12 9Z"/>
+    <path fill="#cbd1bc" d="M7 9L13 6 18 6 21 8 16 7 10 9Z"/>
+    <path fill="#ba8854" d="M15 10L17 8 21 11 19 14Z"/>
+  <rect x="17" y="14" width="4" height="4" fill="#65efc9"/>
+  </g>
+  <g id="refined_hammer" transform="translate(96 320)">
+    <path fill="#343a39" d="M2 24L14 12 10 9 11 6 16 2 20 2 30 10 30 14 24 20 19 18 16 16 7 29 4 30 2 28Z"/>
+    <path fill="#a2734a" d="M4 26L16 13 19 15 7 27 5 28Z"/>
+    <path fill="#8a8f85" d="M12 7L17 3 20 3 28 10 23 15 20 16Z"/>
+    <path fill="#bbc1a8" d="M13 7L18 4 21 5 25 9 21 11Z"/>
+    <path fill="#657579" d="M22 14L28 10 29 13 24 18 21 17Z"/>
+    <path fill="#c99a60" d="M16 11L20 14 18 16 14 13Z"/>
+  <rect x="17" y="14" width="4" height="4" fill="#65efc9"/>
+  </g>
+  <g id="mat_beetle_shell" transform="translate(128 320)">
+    <path fill="#23302c" d="M16 3Q25 4 28 13Q29 22 23 27Q16 30 9 27Q3 22 4 13Q7 4 16 3Z"/>
+    <path fill="#3b5346" d="M16 5Q23 6 26 14Q27 21 21 25Q16 28 11 25Q5 21 6 14Q9 6 16 5Z"/>
+    <path fill="#587b64" d="M15 6Q10 7 8 14Q7 20 12 24L15 25Z"/>
+    <path fill="#486956" d="M17 6Q22 7 24 14Q25 20 20 24L17 25Z"/>
+    <path fill="#23302c" d="M15 6H17V26H15Z"/>
+    <path fill="#8cb68f" d="M10 10Q12 8 14 8V13Q11 13 9 16Q9 12 10 10Z"/>
+    <path fill="#c2e0b4" d="M11 10L13 9V11L11 12Z"/>
+  </g>
+  <g id="tool_belt" transform="translate(160 320)">
+    <path fill="#382d27" d="M2 10H30V21H27V26H19V22H13V26H5V21H2Z"/>
+    <path fill="#7c573a" d="M4 12H28V19H4Z"/>
+    <path fill="#9d714a" d="M4 12H28V15H4Z"/>
+    <path fill="#634530" d="M6 16H12V24H6ZM20 16H26V24H20Z"/>
+    <path fill="#8e6543" d="M7 17H11V22H7ZM21 17H25V22H21Z"/>
+    <path fill="#c89c57" d="M13 11H19V19H13Z"/>
+    <path fill="#382d27" d="M15 13H17V17H15Z"/>
+    <path fill="#f0d38c" d="M14 12H18V13H14ZM8 18H10V19H8ZM22 18H24V19H22Z"/>
+  </g>
+  <g id="sling_pouch" transform="translate(192 320)">
+    <path fill="#2f3533" d="M12 4H20L21 9L25 13Q28 19 25 25Q21 29 16 29Q11 29 7 25Q4 19 7 13L11 9Z"/>
+    <path fill="#6c695c" d="M13 6H19L19 10L23 14Q26 19 23 24Q20 27 16 27Q12 27 9 24Q6 19 9 14L13 10Z"/>
+    <path fill="#928e7d" d="M12 13L19 13Q23 17 21 22Q17 25 11 23Q8 19 12 13Z"/>
+    <path fill="#485d4d" d="M10 10H22V12H10Z"/>
+    <path fill="#c2bca5" d="M11 16Q13 14 16 14L14 18Q11 19 11 16Z"/>
+    <path fill="#d8c38a" d="M12 10H20V11H12Z"/>
+  </g>
+  <g id="mat_ancient_core" transform="translate(224 320)">
+    <path fill="#2d302b" d="M16 2L28 16L16 30L4 16Z"/>
+    <path fill="#6d6f63" d="M16 5L25 16L16 27L7 16Z"/>
+    <path fill="#b89858" d="M16 6L18 9L16 11L14 9ZM16 21L18 23L16 26L14 23ZM6 16L9 14L11 16L9 18ZM21 16L23 14L26 16L23 18Z"/>
+    <path fill="#e87a24" d="M16 9L22 16L16 23L10 16Z"/>
+    <path fill="#ffc64a" d="M16 11L20 16L16 21L12 16Z"/>
+    <path fill="#fff3b8" d="M15 13H17V15H19V17H17V19H15V17H13V15H15Z"/>
+  </g>
+  <g id="distiller" transform="translate(0 352)">
+    <path fill="#273130" d="M2 23H30V29H26V26H6V29H2ZM5 12Q5 6 11 5V3H15V5L23 8L26 14V17Q29 19 28 23H19Q18 19 21 17V15L19 11L14 9Q17 11 17 16V23H5Z"/>
+    <path fill="#4b5a59" d="M4 24H28V26H4ZM7 18H15V23H7Z"/>
+    <path fill="#ff8933" d="M9 19H13V22H9Z"/>
+    <path fill="#ffd26a" d="M10 20H12V22H10Z"/>
+    <path fill="#c97d48" d="M7 12Q7 7 11 7Q15 7 15 12V17H7Z"/>
+    <path fill="#e7aa69" d="M8 10Q9 8 11 8V14H8Z"/>
+    <path fill="#d8a856" d="M10 5H14V7H10ZM14 6L21 9L24 15H22L19 10L13 8Z"/>
+    <path fill="#75d4e6" d="M21 18H26V22H21Z"/>
+    <path fill="#ccf6ff" d="M22 19H24V21H22Z"/>
+  </g>
+  <g id="advanced_tool_belt" transform="translate(32 352)">
+    <path fill="#282330" d="M2 9H30V22H28V27H22V23H19V27H13V23H10V27H4V22H2Z"/>
+    <path fill="#5d4878" d="M4 11H28V18H4Z"/>
+    <path fill="#7f649e" d="M4 11H28V14H4Z"/>
+    <path fill="#3f5a4a" d="M5 17H9V25H5ZM11 18H14V25H11ZM18 18H21V25H18ZM23 17H27V25H23Z"/>
+    <path fill="#5c8069" d="M6 18H8V23H6ZM24 18H26V23H24Z"/>
+    <path fill="#d4a74e" d="M13 10H19V18H13ZM5 17H9V19H5ZM23 17H27V19H23Z"/>
+    <path fill="#ffad3b" d="M15 12H17V16H15Z"/>
+    <path fill="#fff0a6" d="M15 13H17V14H15Z"/>
+  </g>
+  <g id="mat_float_sac" transform="translate(64 352)">
+    <path fill="#1f4e62" d="M14 3H19L20 7L18 9Q26 11 27 19Q27 26 20 29Q12 30 7 25Q4 20 6 14Q8 10 13 9L12 6Z"/>
+    <path fill="#4a8b8c" d="M15 5H18L18 8H14Z"/>
+    <path fill="#2f6670" d="M13 8H19V10H13Z"/>
+    <path fill="#6bc4d6" d="M13 10H19Q24 12 25 19Q25 25 19 27Q12 28 8 23Q6 19 8 14Q10 11 13 10Z"/>
+    <path fill="#8fd8e6" d="M13 11H18Q23 13 23 18Q23 23 18 25Q12 25 9 21Q8 17 10 13Z"/>
+    <path fill="#c7f4fc" d="M11 14Q14 11 18 12Q20 14 18 17Q14 21 11 19Q10 17 11 14Z"/>
+    <path fill="#eefcff" d="M12 14H16V16H14V18H12Z"/>
+  </g>
+  <g id="mat_flame_petal" transform="translate(96 352)">
+    <path fill="#3d1e1b" d="M16 3Q23 7 26 15Q28 22 22 27Q16 30 10 27Q4 22 6 15Q9 7 16 3Z"/>
+    <path fill="#c9321b" d="M16 5Q22 9 24 16Q25 22 20 25Q16 28 12 25Q7 22 8 16Q10 9 16 5Z"/>
+    <path fill="#ff6230" d="M16 7Q21 11 22 17Q22 22 17 24Q12 24 10 19Q9 13 16 7Z"/>
+    <path fill="#ffa938" d="M16 11Q19 14 19 18Q19 22 16 23Q13 22 13 18Q13 14 16 11Z"/>
+    <path fill="#fff099" d="M16 15Q18 17 17 20Q16 21 15 20Q14 17 16 15Z"/>
+  </g>
+  <g id="burning_juice" transform="translate(128 352)">
+    <path fill="#343f43" d="M11 3L20 3L20 6L22 7L21 10L19 11L19 13L26 22Q30 28 23 29L8 29Q2 28 5 23L12 13L12 10L10 9L10 7L11 6Z"/>
+    <path fill="#b88459" d="M13 4H19V7H13Z"/>
+    <path fill="#bdd0c5" d="M12 7H20V9H17V14L24 23L25 26H7L7 24L14 14V9H12Z"/>
+    <path fill="#d43d1c" d="M12 17H20L24 23Q26 27 22 27H10Q6 27 8 23Z"/>
+    <path fill="#ff6828" d="M12 17H19L22 23Q23 26 20 26H11Q8 26 9 23Z"/>
+    <path fill="#ffcf5c" d="M14 19Q16 17 18 19L19 23H13Z"/>
+  </g>
+  <g id="float_raft" transform="translate(160 352)">
+    <path fill="#2e2722" d="M3 10Q3 7 7 7H25Q29 7 29 10V22Q29 25 25 25H7Q3 25 3 22Z"/>
+    <path fill="#6bc4d6" d="M5 10H9V22H5ZM23 10H27V22H23Z"/>
+    <path fill="#c7f4fc" d="M6 11H8V17H6ZM24 11H26V17H24Z"/>
+    <path fill="#8c5f3b" d="M9 9H23V23H9Z"/>
+    <path fill="#b58958" d="M10 10H13V22H10ZM15 10H17V22H15ZM19 10H22V22H19Z"/>
+    <path fill="#6d472c" d="M8 12H24V14H8ZM8 18H24V20H8Z"/>
+    <path fill="#a394c9" d="M9 12H11V14H9ZM21 12H23V14H21ZM9 18H11V20H9ZM21 18H23V20H21Z"/>
+  </g>
+  <g id="pipe_straight" transform="translate(192 352)">
+    <path fill="#3b4654" d="M2 8H7V10H25V8H30V24H25V22H7V24H2Z"/>
+    <path fill="#c89c57" d="M3 9H6V23H3ZM26 9H29V23H26Z"/>
+    <path fill="#f0d38c" d="M3 9H6V13H3ZM26 9H29V13H26Z"/>
+    <path fill="#9b7852" d="M3 19H6V23H3ZM26 19H29V23H26Z"/>
+    <path fill="#657579" d="M7 11H9V21H7ZM23 11H25V21H23Z"/>
+    <path fill="#8fa5a8" d="M7 11H9V15H7ZM23 11H25V15H23Z"/>
+    <path fill="#9fc5c7" d="M9 11H23V21H9Z"/>
+    <path fill="#388f86" d="M9 12H23V20H9Z"/>
+    <path fill="#8fe6c4" d="M9 13H23V18H9Z"/>
+    <path fill="#e3efe0" d="M10 13H22V15H10Z"/>
+  </g>
+  <g id="pipe_elbow" transform="translate(224 352)">
+    <path fill="#3b4654" d="M8 2H24V7H22V17Q22 22 17 22H7V24H2V8H7V10H10V7H8Z"/>
+    <path fill="#c89c57" d="M3 9H6V23H3ZM9 3H23V6H9Z"/>
+    <path fill="#f0d38c" d="M3 9H6V13H3ZM9 3H14V6H9Z"/>
+    <path fill="#9b7852" d="M3 19H6V23H3ZM19 3H23V6H19Z"/>
+    <path fill="#657579" d="M7 11H9V21H7ZM11 7H21V9H11Z"/>
+    <path fill="#8fa5a8" d="M7 11H9V15H7ZM11 7H15V9H11Z"/>
+    <path fill="#9fc5c7" d="M9 11H11V9H21V16Q21 21 16 21H9Z"/>
+    <path fill="#388f86" d="M9 12H12V9H20V16Q20 20 16 20H9Z"/>
+    <path fill="#8fe6c4" d="M9 13H13V9H18V15Q18 18 15 18H9Z"/>
+    <path fill="#e3efe0" d="M10 14H14V10H16V15Q16 16 15 16H10Z"/>
+  </g>
+  <g id="pipe_tee" transform="translate(0 384)">
+    <path fill="#3b4654" d="M8 2H24V7H22V10H25V8H30V24H25V22H7V24H2V8H7V10H10V7H8Z"/>
+    <path fill="#c89c57" d="M3 9H6V23H3ZM26 9H29V23H26ZM9 3H23V6H9Z"/>
+    <path fill="#f0d38c" d="M3 9H6V13H3ZM26 9H29V13H26ZM9 3H14V6H9Z"/>
+    <path fill="#9b7852" d="M3 19H6V23H3ZM26 19H29V23H26ZM19 3H23V6H19Z"/>
+    <path fill="#657579" d="M7 11H9V21H7ZM23 11H25V21H23ZM11 7H21V9H11Z"/>
+    <path fill="#8fa5a8" d="M7 11H9V15H7ZM23 11H25V15H23ZM11 7H15V9H11Z"/>
+    <path fill="#9fc5c7" d="M9 11H11V9H21V11H23V21H9Z"/>
+    <path fill="#388f86" d="M9 12H12V9H20V12H23V20H9Z"/>
+    <path fill="#8fe6c4" d="M9 13H13V9H19V13H23V18H9Z"/>
+    <path fill="#e3efe0" d="M10 14H14V10H18V14H22V16H18V17H14V16H10Z"/>
   </g>
 </svg>

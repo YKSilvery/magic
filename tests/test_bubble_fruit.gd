@@ -150,8 +150,8 @@ func run() -> void:
 		await physics_frame
 	check(not is_instance_valid(projectile) and vial.contents.is_empty(),
 		"Ground impact shatters the actual filled bottle and empties its original instance")
-	check(is_equal_approx(stats.effects.get_strength("wet"), 1.0) and is_equal_approx(stats.mass, 50.0),
-		"One dose splashes 100% wet and instantly deals a fixed 10 points of damage")
+	check(is_equal_approx(stats.effects.get_strength("wet"), 0.5) and is_equal_approx(stats.effects.get_strength("adhesion"), 0.2) and is_equal_approx(stats.mass, 40.0),
+		"One dose splashes 50% wet, 20% adhesion and instantly deals a fixed 20 points of damage")
 	var game := GameRoot.new()
 	game.inventory = inv
 	game.player = player

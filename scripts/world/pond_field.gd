@@ -5,6 +5,8 @@ extends RefCounted
 const LEVEL := -0.10
 const PondBlocks = preload("res://scripts/world/pond_blocks.gd")
 const FishSchoolFieldScript = preload("res://scripts/world/fish_school_field.gd")
+const Spring = preload("res://scripts/world/liquid_spring.gd")
+var springs := {}
 var blocks := PondBlocks.new()
 
 class Basin:
@@ -13,6 +15,7 @@ class Basin:
 	var rotation: float
 	var depth: float
 	var phase: float
+	var spring_effects := {}
 
 	func contour(angle: float) -> float:
 		return 1.0 + 0.092 * sin(3.0 * angle + phase) + 0.052 * cos(5.0 * angle - phase) + 0.024 * sin(7.0 * angle + phase * 2.0)
@@ -223,6 +226,7 @@ func begin(world_seed: int, radius: float, target: float) -> void:
 	if blocks is ArchipelagoBlocks:
 		blocks = PondBlocks.new()
 	basins.clear()
+	springs.clear()
 	_cells.clear()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = world_seed ^ 0xC0A57
@@ -235,6 +239,7 @@ func generate_archipelago(world_seed: int, radius: float, rim = null) -> void:
 	_archipelago_rim = rim
 	_archipelago_seed = world_seed
 	basins.clear()
+	springs.clear()
 	_cells.clear()
 	islands.clear()
 	_island_cells.clear()
@@ -410,6 +415,24 @@ func fill_area(world_seed: int, radius: float, target: float, courts: Array) -> 
 			_add(p, axes, rng.randf_range(1.5, 2.15), rng)
 			used += area
 
+func add_spring(center: Vector2, step: float, profile: Dictionary) -> void:
+	var basin := Basin.new()
+	basin.center = center
+	# At the centre of a tile this contour covers exactly one grid sample.
+	basin.axes = Vector2.ONE * step * 0.62
+	basin.depth = PondBlocks.SPRING_DEPTH
+	basin.spring_effects = profile
+	basins.append(basin)
+	_index_basin(basin)
+
+
+func spring_at(point: Vector2) -> Spring:
+	if springs.is_empty():
+		return null
+	var spring: Spring = springs.get(Vector2i(blocks.logical_at(point).floor()))
+	return spring if is_instance_valid(spring) else null
+
+
 func _add(center: Vector2, axes: Vector2, depth: float, rng: RandomNumberGenerator) -> void:
 	var basin := Basin.new()
 	basin.center = center
@@ -507,7 +530,17 @@ func build(parent: Node3D, depth_at: Callable, terrain_mat: Material) -> void:
 			solid.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			water.add_child(solid)
 			_add_solid(water, "BedCollision", 1, faces)
-			_add_solid(water, "SubmergedBank", 1 << 6, lip)
+			if not lip.is_empty():
+				_add_solid(water, "SubmergedBank", 1 << 6, lip)
+			var basin := basins[i]
+			if not basin.spring_effects.is_empty():
+				var cell: Vector2i = blocks.by_pond[i][0]
+				var spring := Spring.new()
+				spring.name = "LiquidSpring_%d_%d" % [cell.x, cell.y]
+				spring.position = Vector3(basin.center.x, 0, basin.center.y)
+				spring.setup(basin.spring_effects, water, blocks, cell, LEVEL)
+				springs[cell] = spring
+				water.add_child(spring)
 	var wake := preload("res://scripts/world/pond_wake.gd").new()
 	wake.name = "Wake"
 	wake.surface_level = LEVEL

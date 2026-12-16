@@ -106,32 +106,29 @@ static func add_locked_recipes(parent: Control, recipes: Array[Dictionary], sele
 				var item := ItemDatabase.get_item(part.item_id)
 				var part_name := item.display_name if item != null else String(part.item_id)
 				ingredients.append("%s ×%s" % [part_name, ItemInstance.format_units(float(part.count))])
-		var caption := title if hidden else "预览 · " + title
 		var info := note if hidden else note + "\n" + "、".join(ingredients)
-		var button := Button.new() if drawer or hidden else recipe_button(parent, recipe.output_id, caption, selected_id == recipe.id)
+		var button := Button.new() if drawer or hidden else recipe_button(parent, recipe.output_id, title, selected_id == recipe.id)
 		button.name = "LockedRecipeRow"
-		button.accessibility_name = caption + "  " + info
+		button.accessibility_name = "未解锁 " + title + "  " + info
 		button.tooltip_text = ""
-		button.set_meta("locked_info", {"title": caption, "body": info, "accent": PanelStyle.GOLD})
+		button.set_meta("locked_info", {"title": title, "body": info, "accent": PanelStyle.GOLD})
 		button.disabled = hidden or busy
 		if drawer or hidden:
 			parent.add_child(button)
 			button.custom_minimum_size = Vector2(54, 54)
 			button.add_theme_stylebox_override("disabled", PanelStyle.recessed_slot_box(PanelStyle.PAPER_WELL, 4, 4, 2, 2))
 			button.add_theme_font_size_override("font_size", 14)
-			button.text = caption
+			button.text = title
 			button.clip_text = true
 			if drawer:
 				button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 				button.icon = Icons.get_symbol("mystery") if hidden else Icons.get_icon(recipe.output_id)
-				button.add_theme_color_override("font_color", PanelStyle.GOLD)
-		else:
-			var badge := label(button, "预览", 11, PanelStyle.GOLD)
-			badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			badge.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-			badge.add_theme_constant_override("outline_size", 4)
-			badge.add_theme_color_override("font_outline_color", Color("#27212d"))
+				button.add_theme_color_override("font_color", PanelStyle.MUTED)
 		if not hidden:
+			# Tint only the icon so selection and focus remain legible on paper.
+			for state in ["normal", "focus", "pressed", "hover_pressed", "disabled", "hover"]:
+				var tint := Color("#999da7") if state == "hover" else Color("#757987")
+				button.add_theme_color_override("icon_" + state + "_color", tint)
 			button.set_meta("locked_recipe_id", recipe.id)
 			button.pressed.connect(select.bind(String(recipe.id)))
 		button.mouse_entered.connect(on_enter.bind(button))

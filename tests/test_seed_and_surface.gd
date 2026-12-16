@@ -31,7 +31,7 @@ func run() -> void:
 	inv.stacks.append(ItemInstance.new("wood_bowl", 1, 100, {"fuel": 0.75}))
 	game.core_ui._transfer_fuel(1)
 	check(core.core_fuel_units == initial + 0.75 and held.contents == fluid, "Core takes pure fuel and leaves mixed vessels intact")
-	check(held.get_inspection_contents().contains("易燃") and held.get_inspection_contents().contains("潮湿"), "Bottle shows each component's own properties")
+	check(held.get_inspection_mixture_properties().contains("易燃") and held.get_inspection_mixture_properties().contains("潮湿"), "Bottle shows both properties")
 	var stats := game.slime_stats
 	stats.effects.reset()
 	var hud := game.hud.mass_bar_hud
@@ -49,10 +49,10 @@ func run() -> void:
 	check(not badge.visible and not hud._status_tip.visible, "Expired status clears the icon and open tooltip")
 	InteractionResolver.apply_sample(stats, {"fuel": 1.0})
 	check(is_equal_approx(stats.effects.get_burn_duration(8.0), 16.0), "Fuel doubles external burn duration at full strength")
-	InteractionResolver.apply_sample(stats, {"bubble_water": 1.0})
+	InteractionResolver.apply_sample(stats, {"water": 1.0})
 	check(stats.effects.get_burn_duration(8.0) < 0.10 and hud._badges["wet"].visible and hud._badges["flammable"].visible, "Full wetness suppresses combustion even while the flammable coating remains")
 	stats.effects.reset()
-	InteractionResolver.apply_sample(stats, {"bubble_water": 0.5, "fuel": 0.5})
+	InteractionResolver.apply_sample(stats, {"water": 0.5, "fuel": 0.5})
 	check(is_equal_approx(stats.effects.get_burn_duration(8.0), 9.0), "Half-strength surface factors give 8 × 0.75 × 1.5")
 	check(is_zero_approx(stats.effects.get_strength("burning")), "Mixing and splashing fuel never ignites the target by itself")
 	InteractionResolver.resolve(stats, {"burning": 1.0})
@@ -86,7 +86,7 @@ func run() -> void:
 	if sapling != null:
 		var location := sapling.global_position
 		var duration := float(sapling.get("seconds_to_maturity"))
-		check(duration >= 900 and duration <= 1200, "Growth time is drawn within the 15–20 minute interval")
+		check(duration >= 300.0 and duration <= 600.0, "Growth time is drawn within the 5–10 minute interval")
 		sapling.call("set_collapsed_state", true)
 		sapling.call("advance_growth", duration)
 		check(float(sapling.get("seconds_to_maturity")) == duration, "Faded saplings do not grow")
@@ -112,7 +112,7 @@ func run() -> void:
 	var definition := ItemDatabase.get_item("thorn_seed")
 	var thorn := game.world_controller.spawn_placed_fixture(definition.placed_scene, Vector3(12, 0, 12))
 	var thorn_duration := float(thorn.get("seconds_to_maturity"))
-	check(thorn_duration >= 900.0 and thorn_duration <= 1200.0, "Thorn seedlings mature in 15–20 minutes")
+	check(thorn_duration >= 300.0 and thorn_duration <= 600.0, "Thorn seedlings mature in 5–10 minutes")
 	thorn.call("advance_growth", thorn_duration)
 	var deposit: ResourceNode
 	for node in get_nodes_in_group("resource_nodes"):

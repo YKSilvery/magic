@@ -34,7 +34,7 @@
 
 `contents` 仍是「物质 ID → 份数」。`Mixture.sample` 预览指定份数，`take` 移出样本，`transfer` 按接收方剩余容量转移。在背包或研钵分装时可指定总份数，未接收的部分留在原容器。物品定义标记 `is_liquid` 后，液体须随容器携带。捣药产出按可容纳的量消耗原料与工具耐久。精炼时与凝胶一起取出的其他成分会进入精炼产物，整批装不下时保留原料与燃料。
 
-木碗、加固木碗和晶石药瓶沿用内部通道 `contents`。晶石研钵的 8 份加工空间随工具实例保存。装备可在定义中显式声明 `channel_capacities`，例如测试夹具的 `{"coating": 1.0}`。使用 `source.transfer_to(tool, 0.25, "contents", "coating")` 进行转移，命中时由 `InteractionResolver.use_item(target, tool, 0.1, "coating")` 释放。正式斧头沿用原来的能力。
+木碗、晶石研钵和晶石药瓶沿用内部通道 `contents`，兼作普通容器。装备可在定义中显式声明 `channel_capacities`，例如测试夹具的 `{"coating": 1.0}`。使用 `source.transfer_to(tool, 0.25, "contents", "coating")` 进行转移，命中时由 `InteractionResolver.use_item(target, tool, 0.1, "coating")` 释放。正式斧头沿用原来的能力。
 
 没有匹配规则时，各成分独立生效。喝下一份含 0.75 份凝胶和 0.25 份轻跃药水的混合物，会恢复最多 9 kg，同时增加 12.5% 敏捷。若原本没有敏捷，初始移动和水平跳跃倍率为 1.075，竖直跳跃倍率为 1.0375，三者在 37.5 秒内线性恢复。
 

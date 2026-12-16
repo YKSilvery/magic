@@ -1818,11 +1818,11 @@ func _handle_world_left_click(vp_pos: Vector2) -> void:
 		if interaction_controller.active_kind in ["harvest", "contact"]:
 			interaction_controller.clear_active()
 		var pt: Vector3 = hit_g["position"]
-		if pt.y < WorldController.WATER_LEVEL and player.can_float_in_water():
+		if pt.y < WorldController.WATER_LEVEL:
 			var surface := camera_rig.raycast_horizontal_plane(vp_pos, WorldController.WATER_LEVEL)
 			if world_controller.get_water_depth_at(surface) > 0.0:
 				pt = surface
-		player.command_move_to(pt)
+		player.command_move_to(pt, world_controller.get_water_depth_at(pt) > 0.0)
 		_update_selected_outline()
 		return
 
@@ -1920,6 +1920,12 @@ func _update_hover_tooltip(vp_pos: Vector2, screen_pos: Vector2) -> void:
 		_clear_hover_outline()
 		return
 	var col = hit["collider"]
+	# Inspect the water itself as well as the stele. Do not intercept item pickup.
+	if col is StaticBody3D and col.get_collision_layer_value(1) and not col.has_method("get_hover_info"):
+		var surface := camera_rig.raycast_horizontal_plane(vp_pos, WorldController.WATER_LEVEL)
+		var spring := world_controller.get_spring_at(surface)
+		if spring != null:
+			col = spring
 	var shift_held := Input.is_key_pressed(KEY_SHIFT)
 	var detailed := shift_held or (esc_menu != null and esc_menu.always_detailed_tooltip)
 	var built := _build_hover_info(col, detailed)
@@ -2423,7 +2429,7 @@ func _on_dose_consumed(sample: Dictionary, vessel_radius: float, effect_context:
 
 func _throw_main_hand_at(aim: Vector3) -> void:
 	var held := inventory.get_main_hand_item()
-	if held == null or held.get_def().shatter_radius > 0.0 or player.state == PlayerController.MoveState.CHARGING or player.is_paralyzed():
+	if held == null or player.state == PlayerController.MoveState.CHARGING or player.is_paralyzed():
 		return
 	var direction := Vector3(aim.x - player.global_position.x, 0, aim.z - player.global_position.z)
 	if direction.length_squared() < 0.04:
@@ -2433,6 +2439,7 @@ func _throw_main_hand_at(aim: Vector3) -> void:
 	var clearance := PhysicsRayQueryParameters3D.create(origin, origin + direction * 1.0, 3)
 	if not player.get_world_3d().direct_space_state.intersect_ray(clearance).is_empty():
 		return
+	vial_aim.cancel()
 	var item := interaction_controller.spawn_physical_item(inventory.drop_main_hand(), player.global_position, direction)
 	inventory.wear_active_tool_belt(Inventory.TOOL_BELT_ACTION_WEAR)
 	var speed := clampf(9.0 / sqrt(maxf(1.0, item.mass)), 3.0, 9.0)

@@ -214,14 +214,14 @@ func _process(_delta: float) -> bool:
 	root.add_child(inv_ui)
 	inv_ui.setup(stats, inv, null)
 	inv_ui.open_panel()
-	_assert(inv_ui._main_hand_slot != null, "InventoryUI has dedicated _main_hand_slot")
+	_assert(inv_ui._left_panel != null and inv_ui._right_panel != null and inv_ui.mouse_filter == Control.MOUSE_FILTER_IGNORE, "InventoryUI uses non-blocking floating left/right panels without duplicating MainHandHUD")
 
 	var mh_hud := MainHandHUD.new()
 	root.add_child(mh_hud)
 	mh_hud.setup(inv)
-	_assert(mh_hud.visible and mh_hud._slot_panel != null and mh_hud.mouse_filter == Control.MOUSE_FILTER_IGNORE, "MainHandHUD stays visible with MOUSE_FILTER_IGNORE")
-	_assert(mh_hud._slot_panel.anchor_top == 1.0 and is_equal_approx(mh_hud._slot_panel.anchor_left, 0.5), "MainHandHUD slot is anchored at bottom-center")
-	_assert(mh_hud._slot_inner.get_child_count() > 0, "MainHandHUD displays equipped main_hand_item via shared slot renderer")
+	_assert(mh_hud.visible and mh_hud._hotbar_row != null and mh_hud.mouse_filter == Control.MOUSE_FILTER_IGNORE, "MainHandHUD stays visible with MOUSE_FILTER_IGNORE")
+	_assert(mh_hud._hotbar_row.anchor_top == 1.0 and is_equal_approx(mh_hud._hotbar_row.anchor_left, 0.5), "MainHandHUD slot is anchored at bottom-center")
+	_assert(mh_hud.get_slot_count() > 0 and mh_hud._slot_nodes[0]["icon"].texture != null, "MainHandHUD displays equipped main_hand_item via shared slot renderer")
 
 	inv_ui.close_panel()
 	_assert(not inv_ui.visible and mh_hud.visible, "MainHandHUD remains visible after InventoryUI closes")

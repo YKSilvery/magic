@@ -152,6 +152,7 @@ func check_rush_profile() -> void:
 	floor_body.position.y = -0.5
 	floor_body.add_child(collider)
 	root.add_child(floor_body)
+	await check_resource_lane()
 	var initial_ticks := Engine.physics_ticks_per_second
 	for ticks in [30, 60, 120]:
 		Engine.physics_ticks_per_second = ticks
@@ -181,6 +182,56 @@ func check_rush_profile() -> void:
 				"%s Hz · rapid powered stroke and damped coast cover %.3f m (peak %.2f, coast %.2f m/s)" % [ticks, track[-1], peak, late])
 	Engine.physics_ticks_per_second = initial_ticks
 	floor_body.free()
+
+func check_resource_lane() -> void:
+	var lane := Node3D.new()
+	root.add_child(lane)
+	var stats := SlimeStats.new()
+	lane.add_child(stats)
+	var player: PlayerController = preload("res://scenes/player/player.tscn").instantiate()
+	lane.add_child(player)
+	player.setup(stats, null, null)
+	player.reset_position(Vector3(3, 0.04, 0))
+	var sentry := Patroller.new()
+	sentry.position = Vector3(-4, 0.02, 0)
+	lane.add_child(sentry)
+	sentry.setup()
+	var rock := ResourceNode.new()
+	rock.item_id = "mat_pebble"
+	rock.position.x = -1.5
+	lane.add_child(rock)
+	var wreck := ResourceNode.new()
+	wreck.item_id = "mat_parts"
+	lane.add_child(wreck)
+	var ore := ResourceNode.new()
+	ore.item_id = "mat_crystal"
+	ore.position.x = 1.5
+	lane.add_child(ore)
+	await frames(30)
+	check(sentry.mode == Patroller.Mode.DORMANT and not sentry._sweep_clear(sentry.position, player.position, true, true),
+			"Hard ore behind two breakables still blocks sight and the shell")
+	ore.free()
+	# A resource that accepts impact still blocks the lane if it will survive.
+	var bush := ResourceNode.new()
+	bush.item_id = ResourceNode.EXTENSION_LEAF
+	bush.position.x = 1.5
+	lane.add_child(bush)
+	await frames(16)
+	check(not sentry._seen and not bush.can_break_with_ram(), "A full-health two-hit shrub blocks the lane")
+	InteractionResolver.resolve(bush, {"cut": bush.max_hp})
+	check(bush.can_break_with_ram() and sentry._route(player.position).size() == 2,
+			"Route goes straight through the damaged shrub once one ram can clear it")
+	var wound_up := false
+	for i in 190:
+		await physics_frame
+		if sentry.mode == Patroller.Mode.WINDUP:
+			wound_up = wound_up or sentry.position.distance_to(Vector3(-4, 0, 0)) < 0.15
+		if stats.mass < 100:
+			break
+	check(wound_up and not is_instance_valid(rock) and not is_instance_valid(wreck) and not is_instance_valid(bush) and stats.mass < 100,
+			"Patroller winds up in place, smashes a rock and wreck, and reaches the player in one charge")
+	lane.free()
+	await frames(2)
 
 func sample_rush(collide: bool, player_x := -1.25) -> Dictionary:
 	var lane := Node3D.new()

@@ -2,3 +2,9 @@
 .godot/
 /android/
 .DS_Store
+
+# Icon Studio dev dependencies (prebuilt dist/ is kept for zero-install Windows/macOS usage)
+tools/icon_studio/web/node_modules/
+
+# Exported builds
+builds/

@@ -642,16 +642,16 @@ func _try_fill_from_water() -> void:
 	if free <= 0.0001:
 		return
 	var world := _get_world_controller()
-	if world == null or global_position.y - _base_half_extents.y >= WorldController.WATER_LEVEL or world.get_water_depth_at(global_position) <= 0.0:
+	if world == null:
 		return
-	if states.has(ItemInstance.DISTILLED_EFFECTS_STATE) or def.shape_type == "vial":
-		var tmp := to_item_instance()
-		tmp.add_mixture({"water": free})
-		contents = tmp.contents
-		states = tmp.states
-	else:
-		BREWING_MIX.add(contents, {"water": free}, cap)
-	refresh_mass_and_buoyancy()
+	var sample := world.draw_map_liquid(global_position - Vector3.UP * _base_half_extents.y, free)
+	if sample.is_empty():
+		return
+	var vessel := to_item_instance()
+	vessel.add_mixture(sample)
+	contents = vessel.contents
+	states = vessel.states
+	_refresh_scale_and_mass()
 
 
 func _compute_dirt_ground_offset() -> float:

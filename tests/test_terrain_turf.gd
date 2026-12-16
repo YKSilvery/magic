@@ -163,6 +163,8 @@ func _process(_delta: float) -> bool:
 	# genuinely wide sandy openings in others, without enforcing a fixed band.
 	var variable_banks := 0
 	for basin in gen.ponds.basins:
+		if not basin.spring_effects.is_empty():
+			continue
 		# A pocket pond only a few tiles across can have a single-tile beach.
 		var cove_width := minf(2.0, basin.axes.y * 0.4)
 		var touches_water := false
@@ -182,15 +184,19 @@ func _process(_delta: float) -> bool:
 			if touches_water and wide_sand:
 				variable_banks += 1
 				break
-	_assert(variable_banks == gen.ponds.basins.size(), "Every seeded pond has shore grass tongues and sandy coves proportional to its size")
+	_assert(variable_banks == gen.stats.ponds, "Every seeded pond has shore grass tongues and sandy coves proportional to its size")
 	# Bed tops and complete vertical faces must be the same triangles as physics.
 	var bed_ok := true
+	var bed_shadow_ok := true
 	var water_ok := true
 	var levels_seen := {}
 	var tops := 0
 	var sides := 0
 	for water: MeshInstance3D in world_node.get_node("Ponds").get_children():
-		var mesh: Mesh = water.get_node("SteppedBed").mesh
+		var is_spring := water.find_child("LiquidSpring_*", false, false) != null
+		var stepped_bed := water.get_node("SteppedBed") as MeshInstance3D
+		bed_shadow_ok = bed_shadow_ok and stepped_bed != null and stepped_bed.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mesh: Mesh = stepped_bed.mesh
 		var col: ConcavePolygonShape3D = water.get_node("BedCollision/CollisionShape3D").shape
 		var bed_faces := mesh.get_faces()
 		var solid_faces := col.get_faces()
@@ -199,8 +205,12 @@ func _process(_delta: float) -> bool:
 			var p := (bed_faces[i] + bed_faces[i + 1] + bed_faces[i + 2]) / 3.0
 			if is_equal_approx(bed_faces[i].y, bed_faces[i + 1].y) and is_equal_approx(bed_faces[i].y, bed_faces[i + 2].y):
 				var level := gen.water_depth(p.x, p.z)
-				levels_seen[roundi(level)] = true
-				bed_ok = bed_ok and level >= 1.0 and absf(gen.sample_height(p.x, p.z) - p.y) < 0.001
+				if is_spring:
+					bed_ok = bed_ok and is_equal_approx(level, gen.ponds.blocks.SPRING_DEPTH)
+				else:
+					levels_seen[roundi(level)] = true
+					bed_ok = bed_ok and level >= 1.0
+				bed_ok = bed_ok and absf(gen.sample_height(p.x, p.z) - p.y) < 0.001
 				tops += 1
 			else:
 				var face_normal := (bed_faces[i + 1] - bed_faces[i]).cross(bed_faces[i + 2] - bed_faces[i]).normalized()
@@ -211,13 +221,14 @@ func _process(_delta: float) -> bool:
 		var water_faces := water.mesh.get_faces()
 		for i in range(0, water_faces.size(), 3):
 			var p := (water_faces[i] + water_faces[i + 1] + water_faces[i + 2]) / 3.0
-			water_ok = water_ok and is_equal_approx(p.y, gen.WATER_LEVEL) and gen.water_depth(p.x, p.z) >= 1.0
+			water_ok = water_ok and is_equal_approx(p.y, gen.WATER_LEVEL) and gen.water_depth(p.x, p.z) >= (gen.ponds.blocks.SPRING_DEPTH if is_spring else 1.0)
 	var step_ok := true
 	for cell: Vector2i in gen.ponds.blocks.levels:
 		for dir: Vector2i in gen.ponds.blocks.NEIGHBORS:
 			var other := int(gen.ponds.blocks.levels.get(cell + dir, 0))
 			step_ok = step_ok and absi(int(gen.ponds.blocks.levels[cell]) - other) <= 1
 	_assert(bed_ok and levels_seen.size() == 3 and tops > 1000 and sides > 100, "All pond decks are horizontal, walls vertical and collision matches (%d tops, %d wall faces)" % [tops, sides])
+	_assert(bed_shadow_ok, "Pond SteppedBed disables shadow casting to prevent vertical sidewall shadow-acne moire")
 	_assert(water_ok and step_ok, "Water covers wet blocks exactly and neighbours differ by at most one level")
 	var all_inside := true
 	for c in chunks:

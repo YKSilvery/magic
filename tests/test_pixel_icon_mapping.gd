@@ -10,7 +10,9 @@ func _initialize() -> void:
 	for group in groups:
 		var id := group.get_string(1)
 		var texture := Icons.get_icon(id)
-		var expected := Builder.render_tile(group.get_string(2))
+		# Hand-drawn tiles in HUMAN_DIR override the SVG bake when the atlas is packed.
+		var human_path := ProjectSettings.globalize_path(Builder.HUMAN_DIR).path_join(id + ".png")
+		var expected := Builder._load_tile_32(human_path) if FileAccess.file_exists(human_path) else Builder.render_tile(group.get_string(2))
 		if texture == null or not matches(texture.get_image(), expected):
 			missing.append(id)
 	for id in ItemDatabase.get_all_item_ids():

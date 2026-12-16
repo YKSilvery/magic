@@ -106,6 +106,7 @@ var _frost_visual: float = 0.0
 var _water_density: float = SlimeStats.GEL_RELATIVE_DENSITY
 var _refresh_water_path: bool = false
 var _wet_drip_credit := 0.0
+var _immersion_time := 0.0
 var _wet_mesh: Mesh
 var _wet_vertices := PackedVector3Array()
 # Fraction of the buoyant gel body below the local waterline.
@@ -486,6 +487,7 @@ func _on_water_world_loaded(_world: WorldDefinition) -> void:
 	_reset_water_contact()
 
 func _reset_water_contact() -> void:
+	_immersion_time = 0.0
 	if slime_stats != null:
 		slime_stats.effects.set_wet_contact(false)
 	_immersion = 0.0
@@ -1244,6 +1246,13 @@ func _update_wetness(delta: float) -> void:
 	var radius := GameConfig.SLIME_BASE_RADIUS * slime_stats.get_size_scale()
 	var contact := is_instance_valid(_world_controller) and _world_controller.is_touching_water(global_position, radius * 0.55)
 	slime_stats.effects.set_wet_contact(contact)
+	if contact and inventory != null and _world_controller.get_water_depth_at(global_position) > 0.0:
+		_immersion_time += delta
+		if _immersion_time >= Inventory.IMMERSION_INTERVAL:
+			_immersion_time = fmod(_immersion_time, Inventory.IMMERSION_INTERVAL)
+			_fill_immersed_vessels()
+	else:
+		_immersion_time = 0.0
 	var strength := slime_stats.effects.get_strength("wet")
 	if strength <= 0.0:
 		_wet_drip_credit = 0.0
@@ -1295,6 +1304,18 @@ func blocks_wet_drip(point: Vector3, clearance: float) -> bool:
 		var n := clampf((y - belly) / (height - belly), 0.0, 1.0)
 		cross_section = sqrt(1.0 - n * n) * (1.0 - 0.14 * n * n)
 	return Vector2(hit.x, hit.z).length() <= GameConfig.SLIME_BASE_RADIUS * 1.14 * cross_section + side_gap
+
+func _fill_immersed_vessels() -> void:
+	var plan := inventory.immersion_plan()
+	if plan.is_empty():
+		return
+	var units := inventory.immersion_demand(plan)
+	if units <= 0.0001:
+		return
+	if not multiplayer.is_server() and _world_controller.get_spring_at(global_position) != null:
+		get_tree().call_group("shared_fixtures", "request_immersion", plan, units)
+		return
+	inventory.fill_immersed(plan, _world_controller.draw_map_liquid(global_position, units))
 
 func _update_water_physics(delta: float) -> bool:
 	_resolve_world_refs()
@@ -1404,7 +1425,8 @@ func _process_navigation(delta: float) -> void:
 				_update_move_marker_position(_move_target_pos)
 
 	var dist_goal := _horiz_dist(global_position, _move_target_pos)
-	if dist_goal <= 0.28:
+	# A normal stopping radius can leave the player on the bank of a small pool.
+	if dist_goal <= (0.06 if _require_exact_goal else 0.28):
 		if _pending_interact_target != null and is_instance_valid(_pending_interact_target):
 			var tgt2 := _pending_interact_target
 			stop_movement()
@@ -1430,6 +1452,8 @@ func _process_navigation(delta: float) -> void:
 		return
 
 	var speed := get_navigation_move_speed()
+	if _require_exact_goal:
+		speed = minf(speed, dist_goal / delta)
 	dir = _apply_local_obstacle_avoidance(dir.normalized(), dist_goal)
 	velocity.x = dir.x * speed + _external_knockback.x
 	velocity.z = dir.z * speed + _external_knockback.z
