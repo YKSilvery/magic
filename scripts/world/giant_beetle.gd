@@ -51,6 +51,7 @@ const DAMAGE_RESPONSES := {
 }
 
 var effects := StatusEffects.new()
+var gravity_motion := AlchemicalForces.GravityMotion.new()
 var mode := Mode.DORMANT
 var _body_size := Vector3(BODY_HALF_X * 2.0, BODY_HEIGHT, BODY_HALF_Z * 2.0)
 var _max_hp := MAX_HP
@@ -913,18 +914,18 @@ func _ground_move(delta: float) -> void:
 		velocity.x *= h_damp
 		velocity.z *= h_damp
 		_knockback_airborne = false
-		move_and_slide()
+		gravity_motion.slide(self)
 		return
 	if _knockback_airborne:
 		velocity.y -= GameConfig.GRAVITY * delta
-		move_and_slide()
+		gravity_motion.slide(self)
 		if is_on_wall():
 			_knockback_velocity = Vector3.ZERO
 		if is_on_floor() and velocity.y <= 0.0:
 			_knockback_airborne = false
 		return
 	velocity.y = -0.45 if is_on_floor() else velocity.y - GameConfig.GRAVITY * delta
-	move_and_slide()
+	gravity_motion.slide(self)
 	if kb_active:
 		if is_on_wall():
 			_knockback_velocity = Vector3.ZERO
@@ -976,7 +977,7 @@ var _idle_elapsed := 0.0
 
 func _physics_process(delta: float) -> void:
 	# Batch idle work only between perception checks on local, offscreen actors.
-	if mode == Mode.DORMANT and _dormant_timer > _idle_elapsed + delta and _hit_flash <= 0.0 and is_on_floor() and not _knockback_airborne and _knockback_velocity.is_zero_approx():
+	if mode == Mode.DORMANT and _dormant_timer > _idle_elapsed + delta and _hit_flash <= 0.0 and is_on_floor() and not _knockback_airborne and _knockback_velocity.is_zero_approx() and gravity_motion.impulse.is_zero_approx():
 		if effects.is_inactive() and (not multiplayer.has_multiplayer_peer() or multiplayer.multiplayer_peer is OfflineMultiplayerPeer) and ActorStatusVisuals.outside_view(self):
 			_idle_elapsed += delta
 			return
@@ -985,6 +986,8 @@ func _physics_process(delta: float) -> void:
 	_idle_elapsed = 0.0
 	_update_hit_flash(delta)
 	_update_frost_visual(delta)
+	if hp > 0.0 and mode != Mode.STONE:
+		ALCHEMICAL_FORCES.emit_actor_gravity(self, effects.get_strength("gravity"), delta)
 	var network := _enemy_network()
 	if network != null and network.is_replica():
 		var prev_pos := global_position
@@ -1021,10 +1024,6 @@ func _physics_process(delta: float) -> void:
 		return
 
 	_update_wetness(delta)
-	if hp > 0.0 and is_inside_tree():
-		var grav_strength := effects.get_strength("gravity")
-		if grav_strength > 0.01:
-			ALCHEMICAL_FORCES.pull_nearby(get_tree(), global_position + Vector3.UP * 0.5, 4.8, 0.9 * grav_strength, delta, self, true)
 	_retaliate_timer = maxf(0.0, _retaliate_timer - delta)
 	_flee_attack_cooldown = maxf(0.0, _flee_attack_cooldown - delta)
 	_blocked_for = maxf(0.0, _blocked_for - delta)
@@ -1065,7 +1064,7 @@ func _physics_process(delta: float) -> void:
 							_enter(Mode.WANDER)
 						return
 			_animate_legs(delta, 0.0)
-			if not is_on_floor() or _is_water_at(global_position) or _knockback_velocity.length_squared() > 0.0001:
+			if not is_on_floor() or _is_water_at(global_position) or _knockback_velocity.length_squared() > 0.0001 or not gravity_motion.impulse.is_zero_approx():
 				velocity.x = 0.0
 				velocity.z = 0.0
 				_ground_move(delta)

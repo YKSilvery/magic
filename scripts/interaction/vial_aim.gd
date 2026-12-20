@@ -115,6 +115,8 @@ func release(inventory: Inventory, player: PlayerController, aim: Vector3, world
 	if is_inside_tree():
 		get_tree().call_group("shared_enemy_network", "broadcast_projectile_visual", "thrown_vial", {
 			"item_id": vessel.item_id,
+			"gravity": projectile._gravity_strength,
+			"radius": projectile._radius,
 			"start": start,
 			"velocity": velocity,
 		})

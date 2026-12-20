@@ -51,6 +51,7 @@ const BODY_HALF_Z := 0.24
 const WATER_RELATIVE_DENSITY := 0.78
 
 const RARE_RESOURCE_IDS := [
+	ResourceNode.GRAVITY_STONE, ResourceNode.PURIFICATION_LEAF,
 	"mat_crystal",
 	"mat_ancient_core",
 	"mat_metal",
@@ -76,6 +77,7 @@ static var _shared_box: BoxMesh = null
 static var _shared_mats: Dictionary = {}
 
 var effects := StatusEffects.new()
+var gravity_motion := AlchemicalForces.GravityMotion.new()
 var mode: Mode = Mode.DORMANT
 var hp: float = MAX_HP
 var decay: float = 0.0
@@ -872,7 +874,12 @@ func _physics_process(delta: float) -> void:
 	if mode == Mode.STONE or hp <= 0.0:
 		return
 
+	AlchemicalForces.emit_actor_gravity(self, effects.get_strength("gravity"), delta)
 	if mode == Mode.DORMANT:
+		if not gravity_motion.impulse.is_zero_approx():
+			velocity.x = 0.0
+			velocity.z = 0.0
+			_ground_move(delta)
 		# Fast O(1) wakeup check for active sound/hazard stimuli (skips immediately when bus is empty).
 		if not WorldStimulus._entries.is_empty():
 			var stim := WorldStimulus.nearest(global_position, STIMULUS_RADIUS, [WorldStimulus.SOUND, WorldStimulus.HAZARD])
@@ -1132,16 +1139,16 @@ func _ground_move(delta: float) -> void:
 		velocity.x *= h_damp
 		velocity.z *= h_damp
 		_knockback_airborne = false
-		move_and_slide()
+		gravity_motion.slide(self)
 		return
 	if _knockback_airborne:
 		velocity.y -= GameConfig.GRAVITY * delta
-		move_and_slide()
+		gravity_motion.slide(self)
 		if is_on_floor() and velocity.y <= 0.0:
 			_knockback_airborne = false
 		return
 	velocity.y = -0.45 if is_on_floor() else velocity.y - GameConfig.GRAVITY * delta
-	move_and_slide()
+	gravity_motion.slide(self)
 
 
 func _update_wetness(delta: float) -> void:

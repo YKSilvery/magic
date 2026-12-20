@@ -17,6 +17,7 @@ const SNAP_DISTANCE_SQUARED := 16.0
 const SETTLE_DISTANCE_SQUARED := 0.000004
 const SETTLE_ANGLE_RADIANS := 0.005
 const CHEST_FLOAT := preload("res://scripts/world/chest_loot_float.gd")
+const Derelict := preload("res://scripts/world/derelict_distiller.gd")
 
 var _sequence := 0
 var _items := {}
@@ -30,6 +31,8 @@ var _brewing_requests := {}
 var _brewing_request_id := 0
 var _refinement_requests := {}
 var _last_refinement_request := {}
+var _distiller_requests := {}
+var _distiller_request_id := 0
 var _pickup_pending := {}
 var _early_drops: Array[WeakRef] = []
 var _elapsed := 0.0
@@ -81,6 +84,8 @@ func notify_spawn_burst() -> void:
 		_elapsed = UPDATE_SECONDS
 
 func _clear_network() -> void:
+	for id in _distiller_requests.keys():
+		_distiller_result(id, false, {})
 	for id in _refinement_requests.keys():
 		_refinement_result(id, false)
 	for id in _brewing_requests.keys():
@@ -236,6 +241,15 @@ func _matches_metadata(body: PhysicalItem, previous: Dictionary) -> bool:
 		return false
 	if absf(float(previous.dur) - body.durability) > DURABILITY_CHANGE or (body.durability == 100.0 and previous.dur != 100.0):
 		return false
+	if body.item_id == "distiller":
+		# Ordinary wear already sends progress about every 0.2s. Also send slot
+		# changes immediately, including the final fraction of a burn and timed vials.
+		if previous.get("revision") != body.distiller_revision or previous.get("burning") != body.is_distilling():
+			return false
+		if body.distiller_liquid != null and not previous.burning and not _states_match(previous.distiller_liquid.states, body.distiller_liquid.states):
+			return false
+		if body.distiller_fuel != null and not _states_match(previous.distiller_fuel.states, body.distiller_fuel.states):
+			return false
 	return float(previous.get("brew_wear", 0.0)) == body.brewing_wear_applied \
 			and previous.contents == body.contents and _states_match(previous.states, body.states) \
 			and previous.surface == body.surface_channels
@@ -280,11 +294,19 @@ func _body(id: int) -> PhysicalItem:
 	return reference.get_ref() if reference != null else null
 
 func _encode(body: PhysicalItem) -> Dictionary:
-	return {"item": body.item_id, "count": body.count, "dur": body.durability,
+	var data := {"item": body.item_id, "count": body.count, "dur": body.durability,
 		"brew_wear": body.brewing_wear_applied,
 		"contents": body.contents.duplicate(true), "states": body.states.duplicate(true),
 		"surface": body.surface_channels.duplicate(true), "transform": body.global_transform,
 		"cargo": body.get_parent() == get_parent().game.persistent_cargo, "owner": body.loot_owner_peer}
+	if body.item_id == "distiller":
+		data["revision"] = body.distiller_revision
+		data["burning"] = body.is_distilling()
+		data["distiller_liquid"] = SaveManager.serialize_item_instance(body.distiller_liquid)
+		data["distiller_fuel"] = SaveManager.serialize_item_instance(body.distiller_fuel)
+		if body is Derelict:
+			data["repaired"] = body.repaired
+	return data
 
 @rpc("authority", "call_remote", "reliable")
 func _receive_items(key: String, full: bool, changes: Dictionary, removed: Array[int]) -> void:
@@ -334,6 +356,25 @@ func _discard_frames_for(key: String) -> void:
 	for frame in _pending_frames.duplicate():
 		if frame.key == key:
 			_pending_frames.erase(frame)
+
+# Leaving the interest radius also removes a replica. Only a real opening or
+# break should turn it to dust, before the next ordinary removal delta arrives.
+func on_backpack_destroyed(id: int) -> void:
+	if not is_online() or not multiplayer.is_server():
+		return
+	for peer in get_parent().ready_peers:
+		if _sent_states.get(peer, {}).get("items", {}).has(id):
+			_dissolve_backpack.rpc_id(peer, _world_key(), id)
+
+@rpc("authority", "call_remote", "reliable")
+func _dissolve_backpack(key: String, id: int) -> void:
+	if key != _world_key():
+		return
+	_flush_replica_frames()
+	var body := _body(id)
+	if is_instance_valid(body) and body.item_id == "old_backpack":
+		body.dissolve_backpack()
+		_remove_replica(id)
 
 func _remove_replica(id: int) -> void:
 	var body := _body(id)
@@ -386,7 +427,9 @@ func _apply_replica(id: int, data: Dictionary) -> void:
 	var body := _body(id)
 	var is_new := not is_instance_valid(body) or body.is_queued_for_deletion()
 	if is_new:
-		body = PhysicalItem.new()
+		body = Derelict.new() if data.has("repaired") else PhysicalItem.new()
+		if body is Derelict:
+			body.repaired = data.repaired
 		body.network_item_id = id
 		parent.add_child(body)
 		body.setup_from_instance(_decode(data))
@@ -397,7 +440,8 @@ func _apply_replica(id: int, data: Dictionary) -> void:
 	else:
 		if body.get_parent() != parent:
 			body.reparent(parent, true)
-		var mass_changed: bool = body.contents != data.contents or body.surface_channels != data.surface
+		var mass_changed: bool = body.contents != data.contents or body.surface_channels != data.surface or body.states != data.states
+		body.states = data.states.duplicate(true)
 		body.contents = data.contents.duplicate(true)
 		body.surface_channels = data.surface.duplicate(true)
 		if body.count != int(data.count):
@@ -405,9 +449,13 @@ func _apply_replica(id: int, data: Dictionary) -> void:
 		elif mass_changed:
 			body.refresh_mass_and_buoyancy()
 		body.durability = float(data.dur)
-		body.states = data.states.duplicate(true)
 		body._sync_state_group()
 		body._update_hp_bar_visual()
+	if body is Derelict:
+		body.restore_condition(data.repaired)
+	if body.item_id == "distiller":
+		SaveManager.restore_distiller_slots(body, data)
+		body.distiller_revision = int(data.revision)
 	body.brewing_wear_applied = float(data.get("brew_wear", 0.0))
 	body.freeze = true
 	body.loot_owner_peer = int(data.owner)
@@ -515,7 +563,7 @@ func request_pickup(body: PhysicalItem) -> bool:
 	if id <= 0 or _pickup_pending.has(id):
 		return true
 	if body.loot_owner_peer != 0 and body.loot_owner_peer != multiplayer.get_unique_id():
-		get_parent().game.hud.show_toast("这是开启宝箱的队友的战利品。")
+		get_parent().game.hud.show_toast("这是队友的战利品。")
 		return true
 	if multiplayer.is_server():
 		_grant_pickup(id, 1)
@@ -539,8 +587,15 @@ func _grant_pickup(id: int, peer: int) -> bool:
 		return false
 	if body.loot_owner_peer != 0 and body.loot_owner_peer != peer:
 		if peer == 1:
-			get_parent().game.hud.show_toast("这是开启宝箱的队友的战利品。")
+			get_parent().game.hud.show_toast("这是队友的战利品。")
 		return false
+	if body.item_id == "old_backpack":
+		if not preload("res://scripts/world/treasure_chest.gd").open_backpack(body, peer):
+			return false
+		if peer != 1:
+			_receive_pickup.rpc_id(peer, id, {"opened": true})
+		notify_spawn_burst()
+		return true
 	var def := body.get_def()
 	if def == null or not def.can_pick_up:
 		return false
@@ -554,7 +609,7 @@ func _grant_pickup(id: int, peer: int) -> bool:
 
 @rpc("authority", "call_remote", "reliable")
 func _receive_pickup(id: int, data: Dictionary) -> void:
-	if not _pickup_pending.erase(id):
+	if not _pickup_pending.erase(id) or data.get("opened", false):
 		return
 	if data.is_empty():
 		get_parent().game.hud.show_toast("该物品当前无法领取。")
@@ -604,6 +659,94 @@ func _push_item(key: String, id: int, impulse: Vector3) -> void:
 	if is_instance_valid(body) and not body.is_claimed and not body.freeze and _actor_distance(_actor(peer), body.global_position) <= 2.7:
 		var flat := Vector3(impulse.x, 0.0, impulse.z)
 		body.apply_central_impulse(flat.limit_length(body.mass * 1.8))
+
+# Inventories are peer-local. Reserve the offered items until the host commits
+# against the revision seen by the player. Another player may win the same slot.
+func request_distiller(body: PhysicalItem, action: String, reserved: Array[ItemInstance], callback: Callable) -> void:
+	_distiller_request_id += 1
+	_distiller_requests[_distiller_request_id] = {"reserved": reserved, "callback": callback}
+	var offer: Array[Dictionary] = []
+	for item in reserved:
+		offer.append(SaveManager.serialize_item_instance(item))
+	_change_distiller.rpc_id(1, _world_key(), body.network_item_id, _distiller_request_id, body.distiller_revision, action, offer)
+
+@rpc("any_peer", "call_remote", "reliable")
+func _change_distiller(key: String, id: int, request: int, revision: int, action: String, offer: Array[Dictionary]) -> void:
+	if not multiplayer.is_server():
+		return
+	var peer := multiplayer.get_remote_sender_id()
+	var result := {}
+	if _accept(peer, key) and not get_parent().game.is_generating_world:
+		result = _apply_distiller_request(_actor(peer), _body(id), revision, action, offer)
+	_distiller_result.rpc_id(peer, request, not result.is_empty(), result.get("returned", {}))
+	if not result.is_empty():
+		notify_spawn_burst()
+
+func _apply_distiller_request(actor: Node3D, body: PhysicalItem, revision: int, action: String, offer: Array[Dictionary]) -> Dictionary:
+	if not is_instance_valid(body) or body.is_claimed or body.is_queued_for_deletion() or body.durability <= 0.001 \
+			or body.item_id != "distiller" or body.distiller_revision != revision or not is_instance_valid(actor) \
+			or _actor_distance(actor, body.global_position) > 3.0:
+		return {}
+	if action == "repair":
+		if not body is Derelict or not body.needs_distiller_repair() or offer.size() != Derelict.REPAIR_COST.size():
+			return {}
+		var parts: Array[ItemInstance] = []
+		for part in offer:
+			if not part.get("item_id") is String or part.get("count") != 1 or part.get("contents") != {} \
+					or part.get("surface_channels") != {} or part.get("states") != {}:
+				return {}
+			parts.append(ItemInstance.new(part.item_id))
+		return {"returned": {}} if body.repair(parts) else {}
+	if body.needs_distiller_repair() or action not in ["liquid", "fuel"] or offer.size() > 1:
+		return {}
+	var existing := body.distiller_liquid if action == "liquid" else body.distiller_fuel
+	var incoming: ItemInstance
+	if not offer.is_empty():
+		incoming = _decode_distiller_vessel(offer[0])
+		if not (PhysicalItem.is_distillable_vessel(incoming) if action == "liquid" else PhysicalItem.is_pure_fuel_vessel(incoming)):
+			return {}
+	elif existing == null:
+		return {}
+	if action == "liquid":
+		body.set_distiller_liquid(incoming)
+	else:
+		body.set_distiller_fuel(incoming)
+	return {"returned": SaveManager.serialize_item_instance(existing)}
+
+func _decode_distiller_vessel(data: Dictionary) -> ItemInstance:
+	if not data.get("item_id") is String:
+		return null
+	var def := ItemDatabase.get_item(data.item_id)
+	if def == null or not def.is_container or not def.can_pick_up or def.is_chargeable_weapon() or data.get("count") != 1:
+		return null
+	if not _finite_number(data.get("durability")) or data.durability <= 0.001 or data.durability > 100.0:
+		return null
+	for field in ["contents", "surface_channels", "states"]:
+		if not data.get(field) is Dictionary:
+			return null
+	var drop := {"contents": data.contents, "surface": data.surface_channels, "states": data.states}
+	if not _valid_drop_contents(ItemInstance.new(def.id), drop):
+		return null
+	var effects: Dictionary = data.states.get(ItemInstance.DISTILLED_EFFECTS_STATE, {})
+	for channel in effects:
+		if not channel is String or not _finite_number(effects[channel]) or effects[channel] < 0.0:
+			return null
+	return SaveManager.deserialize_item_instance(data)
+
+@rpc("authority", "call_remote", "reliable")
+func _distiller_result(request: int, committed: bool, returned: Dictionary) -> void:
+	var pending: Dictionary = _distiller_requests.get(request, {})
+	if pending.is_empty():
+		return
+	_distiller_requests.erase(request)
+	var inventory: Inventory = get_parent().game.inventory
+	if not committed:
+		for item in pending.reserved:
+			inventory.return_disassembled_item(item)
+	elif not returned.is_empty():
+		inventory.return_disassembled_item(SaveManager.deserialize_item_instance(returned))
+	if pending.callback.is_valid():
+		pending.callback.call(committed)
 
 func open_brewing_station(body: PhysicalItem, callback: Callable) -> void:
 	if multiplayer.is_server():

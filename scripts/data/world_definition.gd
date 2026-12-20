@@ -12,6 +12,7 @@ const BIOME_SITES_PER_HA := 10000.0 / (16.0 * 16.0)
 const LOOSE_PEBBLES_PER_HA := 11.0
 const ORE_DISTRICTS_PER_HA := 0.30
 const THORN_DISTRICTS_PER_HA := 0.60
+const OUTER_RESOURCE_PER_HA := 0.45 # per species
 const DEFAULT_POND_AREA_SHARE := 0.034
 
 @export_range(1, 100, 1, "or_greater") var layer := 1

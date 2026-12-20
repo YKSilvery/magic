@@ -57,9 +57,9 @@ func _run() -> void:
 	# 1. Item definition & crafting recipe
 	var def := ItemDatabase.get_item("sling_pouch")
 	check(def != null and def.category == "weapon" and def.weapon_type == "sling"
-		and def.is_sling() and def.is_chargeable_weapon() and not def.is_container
-		and def.max_stack == 1 and is_equal_approx(float(def.channel_capacities.get("contents", 0.0)), 2.0),
-		"sling_pouch is a chargeable sling weapon with max_stack 1 and 2.0 capacity")
+		and def.is_sling() and not def.is_chargeable_weapon() and not def.is_container
+		and def.max_stack == 1 and is_equal_approx(SlingStone.impact_radius(def.effects), 1.25),
+		"sling_pouch fires plain stones with a contracted 1.25m impact radius")
 
 	var recipe := ItemDatabase.get_recipe("craft_sling_pouch")
 	check(recipe != null and recipe.output_id == "sling_pouch" and recipe.output_count == 1
@@ -94,27 +94,20 @@ func _run() -> void:
 	# 2. Firing without mat_pebble fails cleanly without consuming durability or liquid
 	var bowl := ItemInstance.new("wood_bowl", 1, 100.0, {"bubble_water": 1.0})
 	inv.add_instance(bowl)
-	check(inv.get_pour_targets(bowl).has(sling), "sling_pouch appears in liquid pour targets")
-	var charged := inv.transfer_contents(bowl, sling, 0.5)
-	check(is_equal_approx(InteractionResolver.Mixture.total(charged), 0.5)
-		and is_equal_approx(sling.get_contents_total_units(), 0.5),
-		"Charging sling_pouch with bubble_water succeeds")
+	check(not inv.get_pour_targets(bowl).has(sling), "sling_pouch does not accept liquids")
 
 	var no_ammo_shot := inv.take_sling_shot()
 	check(not no_ammo_shot.get("ok", false) and String(no_ammo_shot.get("reason", "")) == "no_ammo"
 		and is_equal_approx(sling.durability, 100.0)
-		and is_equal_approx(sling.get_contents_total_units(), 0.5),
+		and is_equal_approx(bowl.get_contents_total_units(), 1.0),
 		"Firing without mat_pebble fails cleanly without losing durability or liquid")
 
 	# 3. Uncharged firing with mat_pebble consumes 1 pebble + durability and deals base stone damage
-	var plain_sling := ItemInstance.new("sling_pouch", 1, 100.0)
-	inv.add_instance(plain_sling)
-	inv.equip_to_main_hand_from_stack(inv.stacks.find(plain_sling))
 	inv.add_item("mat_pebble", 3)
 	var plain_shot := inv.take_sling_shot()
 	check(plain_shot.get("ok", false)
 		and inv.get_item_count("mat_pebble") == 2
-		and is_equal_approx(plain_sling.durability, 100.0 - Inventory.SLING_SHOT_DURABILITY_WEAR)
+		and is_equal_approx(sling.durability, 100.0 - Inventory.SLING_SHOT_DURABILITY_WEAR)
 		and (plain_shot.get("sample", {}) as Dictionary).is_empty(),
 		"Uncharged firing consumes 1 mat_pebble and durability with empty liquid sample")
 
@@ -128,47 +121,50 @@ func _run() -> void:
 
 	var plain_stone := SlingStone.new()
 	root.add_child(plain_stone)
-	plain_stone.launch(null, plain_shot.get("sample", {}), plain_shot.get("base_effects", {}), plain_shot.get("effect_context", {}), Vector3(0.0, 0.12, 0.0), Vector3.ZERO, world)
+	plain_stone.launch(null, Vector3(0.0, 0.12, 0.0), Vector3.ZERO, plain_shot.base_effects, world)
 	plain_stone._impact(Vector3(0.0, 0.12, 0.0))
 	check(is_equal_approx(near_plain.damage, 15.0) and is_zero_approx(near_plain.wet) and is_zero_approx(far_plain.damage),
 		"Uncharged stone deals 15 base damage inside 1.25m and misses 2.0m")
 
-	# 4. Charged firing consumes 1 pebble + 0.25 liquid + durability and applies stone + liquid effects
-	inv.equip_to_main_hand_from_stack(inv.stacks.find(sling))
+	# 4. A gravity field bends a flying stone. Damage follows actual ground contact.
+	var floor_body := StaticBody3D.new()
+	var floor_shape := CollisionShape3D.new()
+	floor_shape.shape = BoxShape3D.new()
+	floor_shape.shape.size = Vector3(30, 1, 30)
+	floor_body.position.y = -0.5
+	floor_body.add_child(floor_shape)
+	root.add_child(floor_body)
+	var ore := ResourceNode.new()
+	ore.item_id = ResourceNode.GRAVITY_STONE
+	ore.position = Vector3(3.8, 0, -2.0)
+	root.add_child(ore)
+	var aimed := _make_witness(0.0)
+	var deflected := _make_witness(2.6)
+	await physics_frame
 	inv._sling_ready_at_ms = 0
-	var charged_shot := inv.take_sling_shot()
-	var sample: Dictionary = charged_shot.get("sample", {})
-	check(charged_shot.get("ok", false)
-		and inv.get_item_count("mat_pebble") == 1
-		and is_equal_approx(InteractionResolver.Mixture.total(sample), Inventory.SLING_SHOT_LIQUID_UNITS)
-		and is_equal_approx(sling.get_contents_total_units(), 0.25)
-		and is_equal_approx(sling.durability, 100.0 - Inventory.SLING_SHOT_DURABILITY_WEAR),
-		"Charged firing consumes 1 pebble, 0.25 liquid, and durability")
+	var shot := inv.take_sling_shot()
+	var stone := SlingStone.new()
+	root.add_child(stone)
+	var start := Vector3(0, 1.5, -5)
+	stone.launch(null, start, SlingStone.launch_velocity(start, Vector3.ZERO), shot.base_effects, world)
+	for i in 65:
+		await physics_frame
+	check(not is_instance_valid(stone) and is_zero_approx(aimed.damage) and is_equal_approx(deflected.damage, 15.0),
+		"Deflected stone hits beside the original aim point exactly once")
 
-	near_plain.damage = 0.0
-	near_plain.wet = 0.0
-	near_plain.adhesion = 0.0
-	var charged_stone := SlingStone.new()
-	root.add_child(charged_stone)
-	charged_stone.launch(null, sample, charged_shot.get("base_effects", {}), charged_shot.get("effect_context", {}), Vector3(0.0, 0.12, 0.0), Vector3.ZERO, world)
-	charged_stone._impact(Vector3(0.0, 0.12, 0.0))
-	# Base stone damage (15) + bubble_water (0.25 * 0.35 * 100 = 8.75) = 23.75 damage; wet = 0.25 * 0.5 = 0.125; adhesion = 0.25 * 0.2 = 0.05
-	check(is_equal_approx(near_plain.damage, 23.75)
-		and is_equal_approx(near_plain.wet, 0.125)
-		and is_equal_approx(near_plain.adhesion, 0.05),
-		"Charged bubble_water stone applies base 15 damage + liquid damage/wet/adhesion (got dmg=%.2f wet=%.3f adh=%.3f)" % [near_plain.damage, near_plain.wet, near_plain.adhesion])
-
-	# 5. Partial remaining liquid (< 0.25) and durability breaking cleanly at 0
+	# 5. The last shot breaks the sling and prevents further firing.
 	sling.durability = 3.0
-	sling.contents = {"adhesion_juice": 0.10}
 	inv._sling_ready_at_ms = 0
 	var final_shot := inv.take_sling_shot()
 	check(final_shot.get("ok", false)
-		and bool(final_shot.get("broken", false))
-		and is_equal_approx(InteractionResolver.Mixture.total(final_shot.get("sample", {})), 0.10)
-		and inv.get_main_hand_item() == null
+		and inv.get_main_hand_item() == sling and sling.is_broken()
 		and inv.get_item_count("mat_pebble") == 0,
-		"Final shot consumes remaining <0.25 liquid and breaks sling_pouch cleanly at 0 durability")
+		"Final shot consumes one stone and leaves a repairable broken sling")
+	inv._sling_ready_at_ms = 0
+	inv.add_item("mat_pebble", 1)
+	check(not inv.take_sling_shot().get("ok", false) and inv.get_item_count("mat_pebble") == 1, "Broken sling cannot fire")
+	inv.free()
+	stats.free()
 
 	print("test_sling_pouch complete. failures=%d" % _failures)
 	quit(1 if _failures > 0 else 0)

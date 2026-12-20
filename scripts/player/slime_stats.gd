@@ -29,6 +29,7 @@ static func has_instant_damage(properties: Dictionary) -> bool:
 	return false
 
 var mass: float = GameConfig.SLIME_INITIAL_MASS
+var ignore_encumbrance := false
 var is_dead: bool = false
 var in_collapse_zone: bool = false
 
@@ -57,6 +58,8 @@ func get_relative_water_density(carry_mass: float) -> float:
 	return GEL_RELATIVE_DENSITY * (living_mass + maxf(carry_mass, 0.0)) / living_mass
 
 func get_max_carry_mass() -> float:
+	if ignore_encumbrance:
+		return 9999.0
 	return GameConfig.SLIME_MAX_CARRY_RATIO * maxf(mass, 0.0)
 
 func get_max_volume() -> float:
@@ -77,6 +80,8 @@ func get_state_mobility() -> float:
 	return maxf(GameConfig.SLIME_MIN_MOBILITY, sqrt(1.0 / ratio))
 
 func get_encumbrance_mult(carry_mass: float) -> float:
+	if ignore_encumbrance:
+		return 1.0
 	return 1.0 / (1.0 + maxf(carry_mass, 0.0) / maxf(mass, 1.0))
 
 func get_total_move_mult(carry_mass: float) -> float:

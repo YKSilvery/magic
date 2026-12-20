@@ -4,13 +4,14 @@ extends Node
 const Mix = preload("res://scripts/data/mixture.gd")
 const Resolver = preload("res://scripts/interaction/interaction_resolver.gd")
 
-const WAND_CAST_COOLDOWN_MS := 1000
+const WAND_CAST_COOLDOWN_MS := 750
 const SLING_SHOT_COOLDOWN_MS := 650
 const SLING_SHOT_DURABILITY_WEAR := 4.5
 const SLING_AMMO_ID := "mat_pebble"
 const TOOL_BELT_WEAR_RATIO := 0.5
 const TOOL_BELT_ACTION_WEAR := 1.0
 const MODULE_EXCHANGE_COUNT := 3
+const MODULE_EXCHANGE_REQUIREMENT := "「可制作」等级的构件不可转换。请放入普通、罕见或稀有构件。"
 
 const PORTAL_METAL_COST := 3
 const PORTAL_FUEL_COST := 1.0
@@ -29,10 +30,15 @@ signal item_broken_by_durability(item_id: String, count: int)
 # event: {item_id, display_name, units, liquid_name, liquid_color, location}
 signal cracked_vial_shattered(event: Dictionary)
 
+signal wand_charged
+const WAND_CHARGE_TIME := 2.5
+var _wand_idle_s := WAND_CHARGE_TIME
 var _wand_ready_at_ms := 0
+var free_wand_casts := false
 var _sling_ready_at_ms := 0
 var _module_exchange_seed := RandomNumberGenerator.new().randi()
 var _module_exchange_input := ""
+var module_exchange_site := ""
 var _module_exchange_choices: Array[String] = []
 var stacks: Array[ItemInstance] = []
 var hotbar_slots: Array[ItemInstance] = [null]
@@ -58,9 +64,12 @@ func setup(stats: SlimeStats) -> void:
 		slime_stats.mass_changed.connect(_on_mass_changed)
 
 func reset() -> void:
+	free_wand_casts = false
+	_wand_idle_s = WAND_CHARGE_TIME
 	_wand_ready_at_ms = 0
 	_module_exchange_seed = RandomNumberGenerator.new().randi()
 	_module_exchange_input = ""
+	module_exchange_site = ""
 	_module_exchange_choices.clear()
 	stacks.clear()
 	hotbar_slots = [null]
@@ -325,6 +334,15 @@ func get_pour_targets(source: ItemInstance) -> Array[ItemInstance]:
 	targets.erase(source)
 	return targets
 
+func _physics_process(delta: float) -> void:
+	if _wand_idle_s < WAND_CHARGE_TIME:
+		_wand_idle_s += delta
+		if is_wand_charged():
+			wand_charged.emit()
+
+func is_wand_charged() -> bool:
+	return _wand_idle_s >= WAND_CHARGE_TIME
+
 func is_wand_cooling_down() -> bool:
 	return Time.get_ticks_msec() < _wand_ready_at_ms
 
@@ -339,12 +357,16 @@ func take_wand_cast() -> Dictionary:
 		return {"ok": false, "reason": "cooldown"}
 	if held.is_broken():
 		return {"ok": false, "reason": "引液杖已损坏，请打开装配面板取出药瓶与构件"}
-	var eval := WandAssembly.evaluate_circuit(held)
+	var eval := WandAssembly.evaluate_circuit(held, {}, is_wand_charged())
 	if not bool(eval.get("is_ready", false)):
 		return {"ok": false, "reason": str(eval.get("status_reason", "液路未连通至杖尖"))}
 	var cast_plan: Dictionary = eval.get("cast_plan", {})
 	var effect_ctx := WandAssembly.get_combined_effect_context(held)
-	var consumed := WandAssembly.consume_plan_from_bottles(held, cast_plan)
+	# Sample a copy in the lab: retain real per-inlet doses, timing and cast counters.
+	var source := held
+	if free_wand_casts:
+		source = ItemInstance.new(held.item_id, 1, held.durability, {}, held.states)
+	var consumed := WandAssembly.consume_plan_from_bottles(source, cast_plan)
 	var sample: Dictionary = consumed.get("total_sample", {})
 	if sample.is_empty():
 		if bool(cast_plan.get("accumulator_skipped", false)):
@@ -367,13 +389,15 @@ func take_wand_cast() -> Dictionary:
 				"accumulator_period": int(cast_plan.get("accumulator_period", 3)),
 			}
 		return {"ok": false, "reason": "药瓶已空"}
+	_wand_idle_s = 0.0
 	var cd_mult := clampf(float(cast_plan.get("cooldown_mult", 1.0)), 0.35, 3.0)
 	_wand_ready_at_ms = Time.get_ticks_msec() + int(round(float(WAND_CAST_COOLDOWN_MS) * cd_mult))
 	var dur_mult := clampf(float(cast_plan.get("durability_mult", 1.0)), 0.25, 3.0)
 	var wear := ItemInstance.Mixture.total(sample) * def.wear_per_charge_unit * dur_mult
-	if wear > 0.0:
-		damage_instance(held, wear)
-	wear_active_tool_belt(TOOL_BELT_ACTION_WEAR)
+	if not free_wand_casts:
+		if wear > 0.0:
+			damage_instance(held, wear)
+		wear_active_tool_belt(TOOL_BELT_ACTION_WEAR)
 	WandAssembly.advance_cast_counter(held)
 	inventory_changed.emit()
 	return {
@@ -866,22 +890,13 @@ func consume_craftable_items(items: Array[Dictionary], notify: bool = true) -> b
 			inventory_changed.emit()
 	return true
 
-# Debit only after finding a viable blueprint. Both costs and knowledge are
-# committed before inventory observers can attempt a second transaction.
-func discover_recipe(sample: String, from_scroll: bool = false, scroll: ItemInstance = null) -> Dictionary:
-	if from_scroll != sample.is_empty():
-		return {"ok": false, "reason": "请选择研究样本。"}
-	var costs := [{"item_id": "recipe_scroll", "count": 1}] if from_scroll else [
-		{"item_id": "cognition_crystal", "count": 1}, {"item_id": sample, "count": 1}]
-	var options := RecipeUnlockManager.research_choices(sample)
+func _read_recipe_scroll(scroll: ItemInstance) -> Dictionary:
+	if not owns_instance(scroll) or scroll.item_id != "recipe_scroll" or scroll.count <= 0 or scroll.has_instance_data():
+		return {"ok": false, "reason": "卷轴无法使用。"}
+	var options := RecipeUnlockManager.scroll_choices()
 	if options.is_empty():
-		return {"ok": false, "reason": "当前可研究的范围内没有匹配的未知高级配方。"}
-	if scroll != null:
-		if not from_scroll or scroll.item_id != "recipe_scroll" or not owns_instance(scroll) or scroll.has_instance_data():
-			return {"ok": false, "reason": "卷轴无法使用。"}
-		_spend_unit(scroll)
-	elif take_ingredients(costs, false).is_empty():
-		return {"ok": false, "reason": "研究需要一枚认知水晶及一份样本。"}
+		return {"ok": false, "reason": "当前没有可通过卷轴学会的高级配方。"}
+	_spend_unit(scroll)
 	var id: String = options.pick_random()
 	RecipeUnlockManager.unlock_recipe(id)
 	inventory_changed.emit()
@@ -891,17 +906,19 @@ func discover_recipe(sample: String, from_scroll: bool = false, scroll: ItemInst
 func get_module_exchange_choices() -> Array[String]:
 	return _module_exchange_choices.duplicate()
 
-static func _module_exchange_pool(item_id: String) -> Array[String]:
+static func _same_tier_alternatives(item_id: String) -> Array[String]:
 	if not WandModuleCatalog.is_valid_module(item_id):
 		return []
 	var pool := WandModuleCatalog.get_all_module_ids_by_rarity(WandModuleCatalog.get_rarity(item_id))
 	pool.erase(item_id)
 	return pool
 
-func begin_module_exchange(item_id: String) -> Dictionary:
+func begin_module_exchange(item_id: String, site := "") -> Dictionary:
 	if not _module_exchange_choices.is_empty():
 		return {"ok": false, "reason": "请先领取上次的构件。"}
-	var pool := _module_exchange_pool(item_id)
+	if not WandModuleCatalog.is_exchangeable(item_id):
+		return {"ok": false, "reason": MODULE_EXCHANGE_REQUIREMENT}
+	var pool := _same_tier_alternatives(item_id)
 	if pool.size() < MODULE_EXCHANGE_COUNT:
 		return {"ok": false, "reason": "没有足够的同等级构件可供转换。"}
 	var costs := [{"item_id": "cognition_crystal", "count": 1}, {"item_id": item_id, "count": 1}]
@@ -913,6 +930,7 @@ func begin_module_exchange(item_id: String) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = _module_exchange_seed
 	_module_exchange_input = item_id
+	module_exchange_site = site
 	for i in MODULE_EXCHANGE_COUNT:
 		_module_exchange_choices.append(pool.pop_at(rng.randi_range(0, pool.size() - 1)))
 	_module_exchange_seed = rng.randi()
@@ -926,16 +944,19 @@ func claim_module_exchange(item_id: String) -> Dictionary:
 	# notifying listeners, and restore it unchanged on insufficient capacity.
 	var choices := _module_exchange_choices
 	var source := _module_exchange_input
+	var site := module_exchange_site
 	_module_exchange_choices = []
 	_module_exchange_input = ""
+	module_exchange_site = ""
 	if add_item(item_id, 1) != 1:
 		_module_exchange_choices = choices
 		_module_exchange_input = source
+		module_exchange_site = site
 		return {"ok": false, "reason": "背包负重不足，腾出空间后可再来领取。"}
-	return {"ok": true, "item_id": item_id, "message": "获得构件 · " + ItemDatabase.get_item(item_id).display_name}
+	return {"ok": true, "item_id": item_id, "site": site, "message": "获得构件 · " + ItemDatabase.get_item(item_id).display_name}
 
 func serialize_module_exchange() -> Dictionary:
-	return {"seed": _module_exchange_seed, "input": _module_exchange_input, "choices": get_module_exchange_choices()}
+	return {"seed": _module_exchange_seed, "input": _module_exchange_input, "choices": get_module_exchange_choices(), "site": module_exchange_site}
 
 # Called after reset(), before restored inventory observers are notified.
 func restore_module_exchange(data: Variant) -> void:
@@ -945,12 +966,15 @@ func restore_module_exchange(data: Variant) -> void:
 		_module_exchange_seed = int(data.seed)
 	if not data.get("input") is String or not data.get("choices") is Array or data.choices.size() != MODULE_EXCHANGE_COUNT:
 		return
-	var pool := _module_exchange_pool(data.input)
+	# Previously paid craftable offers may still be claimed once. Dropping one
+	# here would strand its reserved prototype and lose both paid ingredients.
+	var pool := _same_tier_alternatives(data.input)
 	for id in data.choices:
 		if not id is String or not pool.has(id):
 			return
 		pool.erase(id)
 	_module_exchange_input = data.input
+	module_exchange_site = str(data.get("site", ""))
 	_module_exchange_choices.assign(data.choices)
 
 func damage_instance(inst: ItemInstance, amount: float) -> bool:
@@ -1009,7 +1033,7 @@ func use_main_hand_item() -> Dictionary:
 	var result := _use_item(main_hand_item, -1, main_hand_item.get_contents_total_units())
 	if result.get("ok", false):
 		var eff := String(result.get("effect", ""))
-		if eff != "remote_portal_teleport":
+		if eff not in ["remote_portal_teleport", "read_record"]:
 			wear_active_tool_belt(TOOL_BELT_ACTION_WEAR)
 		main_hand_changed.emit(main_hand_item)
 	return result
@@ -1077,8 +1101,10 @@ func _use_item(s: ItemInstance, stack_index: int, drink_units := ItemInstance.BA
 		return {"ok": true, "effect": "place", "item": s}
 	if s.item_id == "simple_teleport_device":
 		return {"ok": true, "effect": "remote_portal_teleport", "item": s}
-	if def.category == "knowledge":
-		return discover_recipe("", true, s)
+	if s.item_id == "old_electronic_record":
+		return {"ok": true, "effect": "read_record", "item": s}
+	if s.item_id == "recipe_scroll":
+		return _read_recipe_scroll(s)
 	# Reserve the requested dose before applying any effects.
 	if def.is_container and not def.is_chargeable_weapon():
 		var sample := s.get_drink_sample(drink_units)
@@ -1125,6 +1151,8 @@ static func _healed_by_dose(actions: Dictionary) -> float:
 
 static func _describe_consumption(actions: Dictionary) -> String:
 	var messages := PackedStringArray()
+	if actions.has("purify"):
+		messages.append("当前所有状态减弱 %.0f%%" % (float(actions.purify) * 100.0))
 	var healed := _healed_by_dose(actions)
 	if healed > 0.0:
 		messages.append("将持续恢复 %.2f kg" % healed)
@@ -1246,71 +1274,113 @@ func drop_hotbar_slot(slot_index: int) -> ItemInstance:
 func drop_main_hand() -> ItemInstance:
 	return drop_hotbar_slot(active_hotbar_index)
 
-func _on_mass_changed(_new_mass: float, _old_mass: float) -> void:
-	if slime_stats != null and slime_stats.is_dead:
-		return
-	enforce_capacity()
+func _on_mass_changed(new_mass: float, old_mass: float) -> void:
+	if new_mass < old_mass:
+		enforce_capacity()
 
-# Deterministic greedy algorithm minimizing item count ejected when max carry mass drops:
-# Sort stacks by unit mass DESC (heaviest single items first -> fewest items dropped!),
-# then stable item_id ASC, then durability ASC.
+const CARRY_EPS := 0.0001
+
 func enforce_capacity() -> Array[ItemInstance]:
 	var ejected: Array[ItemInstance] = []
 	if slime_stats != null and slime_stats.is_dead:
 		return ejected
-
-	var wmax := get_max_carry_mass()
-	var current_w := get_total_mass()
-	var excess := current_w - wmax
-	if excess <= 0.0001:
+	var excess := get_total_mass() - get_max_carry_mass()
+	if excess <= CARRY_EPS:
 		return ejected
 
-	var indices: Array[int] = []
-	for i in range(stacks.size()):
-		indices.append(i)
-
-	indices.sort_custom(func(a: int, b: int) -> bool:
-		var sa := stacks[a]
-		var sb := stacks[b]
-		var ma := _effective_unit_mass(sa)
-		var mb := _effective_unit_mass(sb)
-		if absf(ma - mb) > 0.0001:
-			return ma > mb # heaviest single item first -> minimizes dropped item count!
-		if sa.item_id != sb.item_id:
-			return sa.item_id < sb.item_id
-		return sa.durability < sb.durability
-	)
-
-	var to_remove_indices: Array[int] = []
-	for idx in indices:
-		if excess <= 0.0001:
+	var held := main_hand_item
+	while excess > CARRY_EPS and not stacks.is_empty():
+		var raw: Array[ItemInstance] = []
+		var made: Array[ItemInstance] = []
+		var raw_mass := 0.0
+		for item in stacks:
+			if item.count <= 0:
+				continue
+			var def := item.get_def()
+			if def != null and def.category == "material" and not def.is_craft_output:
+				raw.append(item)
+				raw_mass += item.get_total_mass()
+			else:
+				made.append(item)
+		# Only sacrifice finished goods for the shortfall. Their indivisible mass
+		# can cover some or all of the raw materials we would otherwise lose.
+		var goods := _ejection_plan(made, excess - raw_mass)
+		for item: ItemInstance in goods:
+			excess -= item.get_total_mass() * int(goods[item]) / item.count
+		var plan := _ejection_plan(raw, excess)
+		plan.merge(goods)
+		if plan.is_empty():
 			break
-		var s := stacks[idx]
-		var unit_m := _effective_unit_mass(s)
-		if unit_m <= 0.0001:
-			continue
-		var units_needed := int(ceil((excess - 0.0001) / unit_m))
-		var take := mini(units_needed, s.count)
-		if take > 0:
-			var out := s.duplicate_split(take)
-			if out != null:
-				ejected.append(out)
-			excess -= unit_m * float(take)
-			if s.count <= 0:
-				to_remove_indices.append(idx)
-
-	to_remove_indices.sort()
-	for j in range(to_remove_indices.size() - 1, -1, -1):
-		stacks.remove_at(to_remove_indices[j])
+		for item: ItemInstance in plan:
+			ejected.append(item.duplicate_split(plan[item]))
+			if item.count == 0:
+				stacks.erase(item)
+		# Losing a belt can remove the selected slot. Keep the same instance
+		# in hand and only reconsider items returned to the backpack.
+		var slots_left := get_hotbar_size()
+		if slots_left >= hotbar_slots.size():
+			break
+		if held != null and active_hotbar_index >= slots_left:
+			hotbar_slots[active_hotbar_index] = hotbar_slots[0]
+			hotbar_slots[0] = held
+			active_hotbar_index = 0
+		_sync_hotbar_capacity(false)
+		excess = get_total_mass() - get_max_carry_mass()
 
 	if not ejected.is_empty():
-		if _sync_hotbar_capacity(false):
+		if main_hand_item != held:
 			main_hand_changed.emit(main_hand_item)
 		inventory_changed.emit()
 		items_auto_ejected.emit(ejected)
 	return ejected
 
-func _effective_unit_mass(s: ItemInstance) -> float:
-	if s.count <= 0:
-		return 0.0
-	return s.get_total_mass() / float(s.count)
+# Bounded subset sum. Keep one partial plan per gram; use actual mass for
+# completion so fractional liquid loads never round up to a false success.
+func _ejection_plan(items: Array[ItemInstance], target: float) -> Dictionary:
+	var result := {}
+	if target <= CARRY_EPS:
+		return result
+	var available := 0.0
+	for item in items:
+		available += item.get_total_mass()
+	if available <= target + CARRY_EPS:
+		for item in items:
+			if item.get_total_mass() > 0.0:
+				result[item] = item.count
+		return result
+	var partial := {0: {"mass": 0.0, "count": 0, "quality": 0.0}}
+	var best := {}
+	for item in items:
+		var unit := item.get_total_mass() / item.count
+		if unit <= 0.0:
+			continue
+		# Binary bundles allow every split without iterating over every unit.
+		var remaining := item.count
+		var bundle := 1
+		while remaining > 0:
+			var take := mini(bundle, remaining)
+			remaining -= take
+			bundle *= 2
+			for prev: Dictionary in partial.values():
+				var mass: float = prev.mass + unit * take
+				var complete := mass + CARRY_EPS >= target
+				var key := roundi(mass * 1000.0)
+				var old: Dictionary = best if complete else partial.get(key, {})
+				var count: int = prev.count + take
+				var quality: float = prev.quality + item.durability * take
+				if not old.is_empty():
+					var diff: float = mass - old.mass
+					if absf(diff) < 1e-9:
+						if count > old.count or (count == old.count and quality >= old.quality):
+							continue
+					elif (complete and diff > 0) or (not complete and diff < 0):
+						continue
+				var step := {"mass": mass, "count": count, "quality": quality, "prev": prev, "item": item, "take": take}
+				if complete:
+					best = step
+				else:
+					partial[key] = step
+	while best.has("item"):
+		result[best.item] = int(result.get(best.item, 0)) + best.take
+		best = best.prev
+	return result

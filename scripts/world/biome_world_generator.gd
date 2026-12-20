@@ -60,6 +60,9 @@ const SmallRuinPOI = preload("res://scripts/world/small_ruin_poi.gd")
 const OceanDecorFieldScript = preload("res://scripts/world/ocean_decor_field.gd")
 const EnergyTrenchScript = preload("res://scripts/world/energy_trench.gd")
 const TreasureChestScene = preload("res://scenes/world/treasure_chest.tscn")
+const OldTentScene := preload("res://scenes/world/old_tent.tscn")
+const TentSupplies := preload("res://scripts/world/tent_supplies.gd")
+const TREE_BACKPACK_CHANCE := 0.06
 # Layer-1 "ancient pillar guards a chest" objective.
 const GUARDED_PILLAR_SHARE := 0.8
 const GUARDED_GOLDEN_SHARE := 0.35
@@ -141,6 +144,7 @@ var _grass_gradient: Gradient
 var art_style: ArtStyleController
 var terrain_material: ShaderMaterial
 var stats: Dictionary = {}
+var outer_site_names: Array[String] = []
 # Replicas reserve the same placements and consume the same RNG draws.
 var spawn_ground_pickup_bodies := true
 # One entry per pillar-guarded chest: pillar, chest, trench nodes plus grid cells, stand point, tier.
@@ -267,6 +271,7 @@ func configure(def: WorldDefinition, p_seed: int = 0) -> void:
 	_field_area = maxf(0.0, island_area - court_area - water_area - PI * 8.0 * 8.0)
 	_grass_gradient = TurfMap.create_default_grass_gradient(is_world_a)
 	_placed_positions.clear()
+	outer_site_names.clear()
 	_max_placed_radius = 0.0
 	for basin in ponds.basins:
 		if not basin.spring_effects.is_empty():
@@ -286,6 +291,7 @@ func configure(def: WorldDefinition, p_seed: int = 0) -> void:
 		"chunks": chunk_grid * chunk_grid,
 		"resources": 0,
 		"props": 0,
+		"old_backpacks": 0,
 		"rocks": 0,
 		"pebbles": 0,
 		"hazards": 0,
@@ -699,7 +705,7 @@ func _ground_faces(cx: int, cz: int, nav_proxy: bool) -> PackedVector3Array:
 					for p in patch:
 						var h := _land_height(p.x, p.y)
 						if nav_proxy:
-							h -= 2.6 * (1.0 - smoothstep(0.0, 1.15, ponds.fraction_at(p.x, p.y)))
+							h -= ponds.navigation_drop(p)
 						corners.append(Vector3(p.x, h, p.y))
 					faces.append_array(PondField.PondBlocks.vertices(corners[0], corners[1], corners[2], corners[3]))
 				continue
@@ -709,8 +715,7 @@ func _ground_faces(cx: int, cz: int, nav_proxy: bool) -> PackedVector3Array:
 				var p := ponds.blocks.corner(k)
 				var h := _ground_heights[k.y * stride + k.x]
 				if nav_proxy:
-					var r := ponds.fraction_at(p.x, p.y)
-					h -= 2.6 * (1.0 - smoothstep(0.0, 1.15, r))
+					h -= ponds.navigation_drop(p)
 				corners.append(Vector3(p.x, h, p.y))
 			faces.append_array(PondField.PondBlocks.vertices(corners[0], corners[1], corners[2], corners[3]))
 	return faces
@@ -866,8 +871,14 @@ func _populate_biomes(root: Node3D) -> void:
 				encounters.register_reward(basin.center)
 		encounters.distribute_caches(lantern_graph_nodes, world_seed)
 		stats["waystone_lanterns"] = _spawn_waystone_lanterns(props_grp, false)
+	# Fit camps into the remaining clearings without rerolling existing sites or loot.
+	stats["old_tents"] = _place_old_tents(props_grp)
+	# Independent streams and stable names keep the original sites and save keys intact.
+	stats["gravity_ores"] = _populate_outer_resource(res_grp, ResourceNode.GRAVITY_STONE, 0x47524156)
+	stats["purification_herbs"] = _populate_outer_resource(res_grp, ResourceNode.PURIFICATION_LEAF, 0x50555249)
+	res_idx += stats.gravity_ores + stats.purification_herbs
 	stats["resources"] = res_idx
-	stats["props"] = prop_idx + site_props
+	stats["props"] = prop_idx + site_props + stats["old_tents"]
 	stats["hazards"] = hazards
 
 func _spawn_grassland_group(parent: Node3D, actor: Script, prefix: String, salt: int,
@@ -3133,6 +3144,33 @@ func _populate_flame_flowers(res_grp: Node3D, res_idx: int) -> int:
 	stats["flame_flowers"] = added
 	return res_idx
 
+func _populate_outer_resource(parent: Node3D, id: String, salt: int) -> int:
+	var limit := turf_map.rim.inner_radius - 5.0
+	if limit <= 32.0 or world_def.resource_richness <= 0.0:
+		return 0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = world_seed ^ salt
+	var target := maxi(1, world_def.field_count(_field_area, WorldDefinition.OUTER_RESOURCE_PER_HA))
+	var rotation_offset := rng.randf_range(0.0, TAU)
+	var added := 0
+	for sector in target:
+		var inner := maxf(28.0, limit * (0.48 if sector % 5 == 4 else 0.69))
+		for attempt in 96:
+			var angle := rotation_offset + TAU * (sector + rng.randf()) / target if attempt < 64 else rng.randf_range(0.0, TAU)
+			var p := Vector2.from_angle(angle) * sqrt(rng.randf_range(inner * inner, limit * limit))
+			if not _can_place(p.x, p.y, 1.8) or water_depth(p.x, p.y) > 0.0 or is_under_ruin_or_chest(p):
+				continue
+			var at := Vector3(p.x, sample_height(p.x, p.y), p.y)
+			if attempt < 32 and id == ResourceNode.PURIFICATION_LEAF and get_turf_at(at) != TurfMap.TurfType.GRASS:
+				continue
+			var site_name := "%s_outer_%d" % [id, sector]
+			_spawn_resource_node(parent, site_name, id, 3, at, _random_pull_dir(rng), rng)
+			outer_site_names.append(site_name)
+			_record_placed(p.x, p.y, 1.8)
+			added += 1
+			break
+	return added
+
 func _populate_night_frost_fruits(res_grp: Node3D, res_idx: int) -> int:
 	stats["night_frost_fruits"] = 0
 	if world_def.resource_richness <= 0.0:
@@ -3813,6 +3851,60 @@ func _plan_trap_pits() -> void:
 		_poi_floor_rects.append({"inv": plan.inverse, "rect": plan.floor_rect})
 
 
+func _place_old_tents(parent: Node3D) -> int:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = world_seed ^ 0x54454e54
+	var target := rng.randi_range(7, 11)
+	var sector := TAU / target
+	var start := rng.randf_range(0.0, TAU)
+	var limit := turf_map.rim.inner_radius - OldTent.CLEARANCE
+	if limit <= 18.0:
+		return 0
+	var tents: Array[OldTent] = []
+	for i in target:
+		# A sector may be mostly sea. Widen the search instead of relaxing the footprint.
+		for attempt in 1024:
+			var angle := start + sector * (i + rng.randf()) if attempt < 128 else rng.randf_range(0.0, TAU)
+			var p := Vector2.from_angle(angle) * sqrt(rng.randf_range(18.0 ** 2, limit * limit))
+			if not _can_place(p.x, p.y, OldTent.CLEARANCE) or _is_in_lantern_core_band(p.x, p.y, LANTERN_CORE_BAND_HALF_WIDTH + OldTent.CLEARANCE):
+				continue
+			var yaw := rng.randf_range(-PI, PI)
+			var footprint := Transform2D(-yaw, p)
+			var height := sample_height(p.x, p.y)
+			if not _tent_ground_fits(footprint, height):
+				continue
+			var tent := OldTentScene.instantiate() as OldTent
+			tent.name = "OldTent_%d" % (tents.size() + 1)
+			tent.position = Vector3(p.x, height, p.y)
+			tent.rotation.y = yaw
+			parent.add_child(tent)
+			_record_placed(p.x, p.y, OldTent.CLEARANCE)
+			_poi_floor_rects.append({"inv": footprint.affine_inverse(), "rect": OldTent.FLOOR})
+			tents.append(tent)
+			break
+	var sites := TentSupplies.deal(tents.size(), world_seed)
+	var items := parent.get_node("../WorldItems") as Node3D if spawn_ground_pickup_bodies else null
+	for i in tents.size():
+		var tent := tents[i]
+		TentSupplies.furnish(tent, sites[i], world_def, _grass_gradient.sample(0.5), items, world_seed ^ (i * 7919))
+		if sites[i] == TentSupplies.Site.GOLD:
+			var pos := tent.transform * TentSupplies.CHEST
+			var frame := Transform2D(-tent.rotation.y, Vector2(pos.x, pos.z))
+			_poi_floor_rects.append({"inv": frame.affine_inverse(), "rect": CHEST_FLOOR})
+	return tents.size()
+
+
+func _tent_ground_fits(footprint: Transform2D, height: float) -> bool:
+	# The groundsheet sits only 1.5 cm above the terrain. Check the interior as
+	# well as the perimeter so a bank or shallow water cannot cut through it.
+	for z in range(-3, 5):
+		for x in range(-3, 4):
+			var p := footprint * Vector2(x, z)
+			if water_depth(p.x, p.y) > 0.0 or absf(sample_height(p.x, p.y) - height) > 0.014:
+				return false
+	return true
+
+
 func _place_small_ruins(parent: Node3D) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = world_seed ^ (0x534d5255 if is_world_a else 0x534d5256) ^ 0x1A2B
@@ -4289,7 +4381,7 @@ func grow_planted_tree(parent: Node3D, pos: Vector3, planted := true) -> Harvest
 	_rng = world_rng
 	return tree
 
-func _add_stylized_tree_prop(parent: Node3D, pname: String, pos: Vector3, height: float, leaf_tint: Color, leaf_tip_tint: Color, bark_tint: Color, planted := false, allow_random_unstable := true) -> HarvestableProp:
+func _add_stylized_tree_prop(parent: Node3D, pname: String, pos: Vector3, height: float, leaf_tint: Color, leaf_tip_tint: Color, bark_tint: Color, planted := false, natural := true) -> HarvestableProp:
 	if StylizedTreeLibrary.get_variant_count() <= 0:
 		return null
 
@@ -4314,9 +4406,16 @@ func _add_stylized_tree_prop(parent: Node3D, pname: String, pos: Vector3, height
 	body.attach_visual_mesh(tree_mi)
 	body.guaranteed_branch = planted
 	parent.add_child(body)
-	if allow_random_unstable and not planted and is_world_a and Vector2(pos.x,pos.z).length() > 20.0 and (_rng.randf() < 0.07 or int(stats.get("unstable_trees", 0)) == 0):
+	if natural and not planted and is_world_a and Vector2(pos.x,pos.z).length() > 20.0 and (_rng.randf() < 0.07 or int(stats.get("unstable_trees", 0)) == 0):
 		body.make_unstable()
 		stats["unstable_trees"] = int(stats.get("unstable_trees", 0)) + 1
+	# A separate stream keeps the tree layout (and other shared world objects) stable.
+	if natural and not planted:
+		var bag_rng := RandomNumberGenerator.new()
+		bag_rng.seed = hash(Vector3i((pos * 100.0).round())) ^ world_seed ^ 0x424147
+		if bag_rng.randf() < TREE_BACKPACK_CHANCE:
+			body.hang_backpack(bag_rng.randf_range(-PI, PI))
+			stats["old_backpacks"] += 1
 
 	return body
 

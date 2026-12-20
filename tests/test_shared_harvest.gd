@@ -7,9 +7,16 @@ const PORT := 29284
 var failed := false
 var chest: Node3D
 var resource: ResourceNode
+var herb: ResourceNode
 var harvest: Node
 var loot := 0
-var ore := 0
+var rewards: Array[String] = []
+
+class TestSession extends Node:
+	var game := {"is_generating_world": false, "in_prep_lab": false}
+
+	func active() -> bool:
+		return true
 
 class TestInteraction extends InteractionController:
 	var tracker: Callable
@@ -41,15 +48,21 @@ func run() -> void:
 	var controller := TestInteraction.new()
 	controller.world_controller = world
 	controller.tracker = func(): loot += 1
-	controller.harvest_attack_performed.connect(func(_target: ResourceNode, result: Dictionary): ore += int(result.get("dropped", 0)))
+	controller.harvest_attack_performed.connect(func(target: ResourceNode, result: Dictionary):
+		if int(result.get("dropped", 0)) > 0:
+			rewards.append(target.item_id))
 	root.add_child(controller)
 	chest = CHEST.instantiate()
 	root.add_child(chest)
 	resource = ResourceNode.new()
 	resource.position = Vector3.RIGHT
 	root.add_child(resource)
-	resource.setup("mat_gel", 1)
-	var session := Node.new()
+	resource.setup(ResourceNode.GRAVITY_STONE, 3)
+	herb = ResourceNode.new()
+	herb.position = Vector3.LEFT
+	herb.item_id = ResourceNode.PURIFICATION_LEAF
+	root.add_child(herb)
+	var session := TestSession.new()
 	session.name = "CoopSession"
 	root.add_child(session)
 	harvest = SHARED.new()
@@ -58,19 +71,28 @@ func run() -> void:
 
 	if server:
 		await create_timer(5.5).timeout
-		check(chest.is_open and not is_instance_valid(resource), "Host applies the client's chest and harvest")
-		check(loot == 0 and ore == 0, "Host cannot collect the client's loot")
+		check(chest.is_open and not is_instance_valid(resource) and not is_instance_valid(herb), "Host applies the client's chest and harvest")
+		check(loot == 0 and rewards.is_empty(), "Host cannot collect the client's loot")
 	elif late:
 		await create_timer(1.0).timeout
-		check(chest.is_open and not is_instance_valid(resource), "Late client replays the chest and harvest")
-		check(loot == 0 and ore == 0, "Late client cannot collect historical loot")
+		check(chest.is_open and not is_instance_valid(resource) and not is_instance_valid(herb), "Late client replays the chest and harvest")
+		check(loot == 0 and rewards.is_empty(), "Late client cannot collect historical loot")
 	else:
 		await create_timer(0.5).timeout
 		harvest.request_action(chest, "chest", null, Vector3.ZERO)
 		harvest.request_action(chest, "chest", null, Vector3.ZERO)
-		for index in 5:
-			harvest.request_action(resource, "resource", null, Vector3.ZERO)
+		harvest.request_action(resource, "resource", ItemInstance.new("crude_pick"), Vector3.ZERO)
+		var pick := ItemInstance.new("refined_pick")
+		for index in 3:
+			harvest.request_action(resource, "resource", pick, Vector3.ZERO)
+		await create_timer(0.25).timeout
+		check(is_instance_valid(resource) and is_equal_approx(resource.current_hp, resource.max_hp * 0.25), "Only refined hits damage the shared ore")
+		if is_instance_valid(resource):
+			harvest.request_action(resource, "resource", pick, Vector3.ZERO)
+		var axe := ItemInstance.new("refined_axe")
+		for index in 3:
+			harvest.request_action(herb, "resource", axe, Vector3.ZERO)
 		await create_timer(0.8).timeout
-		check(chest.is_open and not is_instance_valid(resource), "Claiming client receives shared changes")
-		check(loot >= 4 and loot <= 6 and ore > 0, "Only the claiming client gets each reward once")
+		check(chest.is_open and not is_instance_valid(resource) and not is_instance_valid(herb), "Claiming client receives shared changes")
+		check(loot >= SHARED.CHEST.MIN_NORMAL_REWARDS and loot <= 5 and rewards == [ResourceNode.GRAVITY_STONE, ResourceNode.PURIFICATION_LEAF], "Only the claiming client gets each reward once")
 	quit(int(failed))

@@ -1,0 +1,111 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/world/old_tent.gd" id="1_tent"]
+[ext_resource type="PackedScene" path="res://assets/models/buildings/old_tent.glb" id="2_model"]
+
+[sub_resource type="BoxShape3D" id="Side"]
+size = Vector3(0.14, 1.04, 4.14)
+
+[sub_resource type="ConvexPolygonShape3D" id="Gable"]
+points = PackedVector3Array(-2, 0, -0.07, 2, 0, -0.07, 2, 0.95, -0.07, 0, 3.04, -0.07, -2, 0.95, -0.07, -2, 0, 0.07, 2, 0, 0.07, 2, 0.95, 0.07, 0, 3.04, 0.07, -2, 0.95, 0.07)
+
+[sub_resource type="ConvexPolygonShape3D" id="Flap"]
+points = PackedVector3Array(1.04, 0, -0.1, 2, 0, -0.1, 2, 0.9, -0.1, 1.2, 1.18, -0.1, 1.04, 0, 0.1, 2, 0, 0.1, 2, 0.9, 0.1, 1.2, 1.18, 0.1)
+
+[sub_resource type="ConvexPolygonShape3D" id="Fold"]
+points = PackedVector3Array(1.2, 1.18, -0.1, 1.64, 1.04, -0.1, 0, 3.04, -0.1, 0, 2.68, -0.1, 1.2, 1.18, 0.1, 1.64, 1.04, 0.1, 0, 3.04, 0.1, 0, 2.68, 0.1)
+
+[sub_resource type="BoxShape3D" id="Flysheet"]
+size = Vector3(3.18, 0.12, 4.64)
+
+[sub_resource type="BoxShape3D" id="Bench"]
+size = Vector3(1.04, 0.72, 0.58)
+
+[sub_resource type="CylinderShape3D" id="Tank"]
+radius = 0.24
+height = 0.84
+
+[node name="OldTent" type="Node3D" groups=["old_tents"]]
+script = ExtResource("1_tent")
+
+[node name="Model" parent="." instance=ExtResource("2_model")]
+
+[node name="West" type="StaticBody3D" parent="."]
+collision_layer = 34
+collision_mask = 0
+
+[node name="Wall" type="CollisionShape3D" parent="West"]
+position = Vector3(-1.95, 0.52, 0)
+shape = SubResource("Side")
+
+[node name="East" type="StaticBody3D" parent="."]
+collision_layer = 34
+collision_mask = 0
+
+[node name="Wall" type="CollisionShape3D" parent="East"]
+position = Vector3(1.95, 0.52, 0)
+shape = SubResource("Side")
+
+[node name="Rear" type="StaticBody3D" parent="."]
+collision_layer = 34
+collision_mask = 0
+
+[node name="Wall" type="CollisionShape3D" parent="Rear"]
+position = Vector3(0, 0, -2)
+shape = SubResource("Gable")
+
+[node name="Entry" type="StaticBody3D" parent="."]
+collision_layer = 34
+collision_mask = 0
+
+[node name="Left" type="CollisionShape3D" parent="Entry"]
+position = Vector3(0, 0, 2.11)
+rotation = Vector3(0, 3.141593, 0)
+shape = SubResource("Flap")
+
+[node name="Right" type="CollisionShape3D" parent="Entry"]
+position = Vector3(0, 0, 2.11)
+shape = SubResource("Flap")
+
+[node name="LeftFold" type="CollisionShape3D" parent="Entry"]
+position = Vector3(0, 0, 2.11)
+rotation = Vector3(0, 3.141593, 0)
+shape = SubResource("Fold")
+
+[node name="RightFold" type="CollisionShape3D" parent="Entry"]
+position = Vector3(0, 0, 2.11)
+shape = SubResource("Fold")
+
+[node name="Canopy" type="StaticBody3D" parent="."]
+collision_layer = 34
+collision_mask = 0
+
+[node name="Left" type="CollisionShape3D" parent="Canopy"]
+position = Vector3(-1.08, 1.81, 0)
+rotation = Vector3(0, 0, 0.81)
+shape = SubResource("Flysheet")
+
+[node name="Right" type="CollisionShape3D" parent="Canopy"]
+position = Vector3(1.08, 1.81, 0)
+rotation = Vector3(0, 0, -0.81)
+shape = SubResource("Flysheet")
+
+[node name="Equipment" type="StaticBody3D" parent="."]
+collision_layer = 2
+collision_mask = 0
+
+[node name="Bench" type="CollisionShape3D" parent="Equipment"]
+position = Vector3(0.93, 0.36, -1.56)
+shape = SubResource("Bench")
+
+[node name="Tank" type="CollisionShape3D" parent="Equipment"]
+position = Vector3(1.69, 0.42, 2.54)
+shape = SubResource("Tank")
+
+[node name="WorkLight" type="OmniLight3D" parent="."]
+position = Vector3(-1.19, 1.29, 2.48)
+light_color = Color(0.96, 1, 0.79, 1)
+light_energy = 0.53
+light_size = 0.14
+omni_range = 2.15
+omni_attenuation = 1.45

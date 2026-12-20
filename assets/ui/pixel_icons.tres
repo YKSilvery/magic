@@ -1,6 +1,6 @@
-[gd_resource type="SpriteFrames" format=3]
+[gd_resource type="SpriteFrames" format=3 uid="uid://bmt4afjb6liyw"]
 
-[ext_resource type="Texture2D" path="res://assets/ui/pixel_icons.png" id="1_x7jfq"]
+[ext_resource type="Texture2D" uid="uid://c7frff7uo05a3" path="res://assets/ui/pixel_icons.png" id="1_x7jfq"]
 
 [sub_resource type="AtlasTexture" id="adhesion_juice"]
 resource_name = "adhesion_juice"

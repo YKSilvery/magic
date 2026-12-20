@@ -21,6 +21,7 @@ var _base_effects: Dictionary = {}
 var _world: WorldController
 var _model: Node3D
 var _impacted := false
+var gravity_motion := AlchemicalForces.GravityMotion.new()
 
 static func point_at(start: Vector3, velocity: Vector3, time: float) -> Vector3:
 	return start + velocity * time + Vector3.DOWN * (0.5 * GameConfig.GRAVITY * time * time)
@@ -61,6 +62,7 @@ static func impact_radius(base_effects: Dictionary = {}) -> float:
 	return BASE_IMPACT_RADIUS * InteractionResolver.reach_multiplier({}, 0.0, eff)
 
 func launch(caster: CollisionObject3D, start: Vector3, velocity: Vector3, base_effects: Dictionary = {}, world: WorldController = null) -> void:
+	add_to_group("gravity_projectiles")
 	_impacted = false
 	_time = 0.0
 	_caster = caster
@@ -82,6 +84,9 @@ func launch(caster: CollisionObject3D, start: Vector3, velocity: Vector3, base_e
 func _physics_process(delta: float) -> void:
 	if _impacted:
 		return
+	var dv := gravity_motion.take()
+	_velocity += dv
+	_start -= dv * _time
 	var end_time := minf(_time + delta, MAX_FLIGHT_TIME)
 	var space := get_world_3d().direct_space_state
 	var excluded_rid := _caster.get_rid() if is_instance_valid(_caster) else RID()

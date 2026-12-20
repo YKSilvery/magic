@@ -456,6 +456,19 @@ func _index_basin(basin: Basin) -> void:
 
 # The continuous outline guides the meadow and sand distribution. Physical
 # depths come exclusively from the indexed, deformed pond columns.
+func navigation_drop(pos: Vector2) -> float:
+	# Deep ponds use a broad proxy slope. On a one-cell pool that same drop
+	# exceeds the walkable slope and erodes the entire basin from the mesh.
+	if is_archipelago:
+		return 2.6 * (1.0 - smoothstep(0.0, 1.15, _archipelago_fraction_at(pos)))
+	var drop := 0.0
+	var key := Vector2i((pos / CELL).floor())
+	if _cells.has(key):
+		for basin: Basin in _cells[key]:
+			var depth := basin.depth if basin.depth < PondBlocks.STEP_HEIGHT else 2.6
+			drop = maxf(drop, depth * (1.0 - smoothstep(0.0, 1.15, basin.fraction_at(pos))))
+	return drop
+
 func fraction_at(x: float, z: float) -> float:
 	if is_archipelago:
 		return _archipelago_fraction_at(Vector2(x, z))

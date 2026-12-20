@@ -24,7 +24,7 @@ func run() -> void:
 	gen.build_world_sync(level, null, true)
 	var court := gen.courtyard
 	var sentry = court.root.get_node("AncientPatroller")
-	var altar := get_first_node_in_group("cognition_altars") as Node3D
+	var altar := court.root.get_node("CognitionAltar") as Node3D
 	var player: PlayerController = preload("res://scenes/player/player.tscn").instantiate()
 	var stats := SlimeStats.new()
 	level.add_child(stats)

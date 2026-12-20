@@ -1,7 +1,7 @@
 extends SceneTree
 
 const CRYSTAL := "cognition_crystal"
-const SOURCE := "pipe_straight"
+const SOURCE := "mod_delay_025"
 
 var failures := 0
 
@@ -14,12 +14,20 @@ func _initialize() -> void:
 	_test_catalog(inv)
 	_test_transaction(inv)
 	_test_save(inv)
-	_test_research(inv)
+	_test_scroll(inv)
 	inv.free()
 	quit(int(failures > 0))
 
 func _test_catalog(inv: Inventory) -> void:
-	for rarity in WandModuleCatalog.VALID_RARITIES:
+	for id in ["pipe_straight", "pipe_elbow", "pipe_tee", "pipe_cross", "coupler_dual"]:
+		inv.reset()
+		inv.add_item(id, 1)
+		inv.add_item(CRYSTAL, 1)
+		var before := inv.serialize_module_exchange()
+		check(not inv.begin_module_exchange(id, "tent").ok and inv.serialize_module_exchange() == before
+				and inv.get_item_count(id) == 1 and inv.get_item_count(CRYSTAL) == 1,
+				"Reject %s without payment, reservation or reroll" % id)
+	for rarity in ["common", "uncommon", "rare"]:
 		var ids := WandModuleCatalog.get_all_module_ids_by_rarity(rarity)
 		var valid := ids.size() >= 4
 		for source in ids:
@@ -31,7 +39,7 @@ func _test_catalog(inv: Inventory) -> void:
 			valid = valid and result.ok and choices.size() == 3 and not choices.has(source)
 			for id in choices:
 				valid = valid and ids.has(id) and choices.count(id) == 1 and ItemDatabase.get_item(id).category == "wand_module"
-		check(valid, "Three distinct alternatives for every %s module" % rarity)
+		check(valid, "Three distinct same-tier alternatives for every %s module" % rarity)
 
 func _test_transaction(inv: Inventory) -> void:
 	inv.reset()
@@ -86,6 +94,9 @@ func _test_save(inv: Inventory) -> void:
 	inv.claim_module_exchange(choices[2])
 	saves.apply_player_bundle(null, null, inv, saves.capture_player_bundle(null, null, inv))
 	check(not inv.claim_module_exchange(choices[2]).ok and inv.get_item_count(choices[2]) == 1, "Settled save cannot duplicate reward")
+	paid.inventory.module_exchange.choices[1] = "nozzle_jet"
+	saves.apply_player_bundle(null, null, inv, paid)
+	check(inv.get_module_exchange_choices().is_empty(), "A rare candidate cannot enter a common offer on load")
 	paid.inventory.module_exchange.choices[1] = choices[0]
 	saves.apply_player_bundle(null, null, inv, paid)
 	check(inv.get_module_exchange_choices().is_empty(), "Malformed offer discarded")
@@ -93,18 +104,26 @@ func _test_save(inv: Inventory) -> void:
 	before.inventory.erase("module_exchange")
 	saves.apply_player_bundle(null, null, inv, before)
 	check(inv.get_module_exchange_choices().is_empty() and inv.get_item_count(SOURCE) == 2, "Legacy saves do not inherit a pending offer")
+	inv.restore_module_exchange({"input": "pipe_straight", "choices": ["pipe_elbow", "pipe_tee", "pipe_cross"], "site": "tent"})
+	var legacy := inv.claim_module_exchange("pipe_elbow")
+	check(legacy.ok and legacy.site == "tent" and not inv.claim_module_exchange("pipe_cross").ok,
+			"An already paid legacy offer settles once and identifies its reserved altar")
 
-func _test_research(inv: Inventory) -> void:
+func _test_scroll(inv: Inventory) -> void:
 	inv.reset()
+	var stats := SlimeStats.new()
+	inv.setup(stats)
 	RecipeUnlockManager.reset_defaults()
-	var recipe := ItemDatabase.get_recipe("craft_wood_bowl").duplicate(true)
-	recipe.merge({"id": "test_altar_research", "grade": "advanced", "research_priority": 999}, true)
-	ItemDatabase.get_craft_recipes().append(recipe)
-	inv.add_item("mat_wood", 1)
+	RecipeUnlockManager.enter_layer(2) # Legacy scrolls can teach missed first-layer recipes.
+	inv.add_item("recipe_scroll", 1)
 	inv.add_item(SOURCE, 1)
-	inv.add_item(CRYSTAL, 2)
+	inv.add_item(CRYSTAL, 1)
+	var recipes := RecipeUnlockManager.scroll_choices()
 	inv.begin_module_exchange(SOURCE)
 	var choices := inv.get_module_exchange_choices()
-	check(not RecipeUnlockManager.is_unlocked(recipe.id) and inv.discover_recipe("mat_wood").get("recipe_id") == recipe.id
-			and RecipeUnlockManager.is_unlocked(recipe.id) and inv.stacks.is_empty() and choices.size() == 3
-			and inv.get_module_exchange_choices() == choices, "Research still spends its own sample and crystal independently of conversion")
+	check(choices.size() == 3 and RecipeUnlockManager.scroll_choices() == recipes, "Conversion grants no recipe knowledge")
+	var result := inv.use_item_at(0)
+	check(result.ok and result.recipe_id in recipes and RecipeUnlockManager.is_unlocked(result.recipe_id)
+			and inv.stacks.is_empty() and inv.get_module_exchange_choices() == choices,
+			"Reading a legacy scroll is independent of pending module choices")
+	stats.free()

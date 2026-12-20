@@ -38,6 +38,7 @@ var _leave_button := Button.new()
 var _restart_button: Button
 var _return_lab_button: Button
 var _in_prep_lab: bool = false
+var _in_developer_lab := false
 
 var _save_manager: SaveManagerScript = null
 var _current_save_id: String = ""
@@ -131,8 +132,9 @@ func _commit_nickname(notify_session: bool = true) -> void:
 		if session != null and session.has_method("notify_local_nickname"):
 			session.notify_local_nickname(nick)
 
-func set_in_prep_lab(in_lab: bool) -> void:
+func set_in_prep_lab(in_lab: bool, developer := false) -> void:
 	_in_prep_lab = in_lab
+	_in_developer_lab = developer
 	if is_inside_tree():
 		_update_room_buttons()
 
@@ -489,16 +491,17 @@ func _update_room_buttons() -> void:
 	var session := _session()
 	var connected: bool = session != null and session.has_room()
 	var is_client: bool = connected and not multiplayer.is_server()
-	_host_button.disabled = connected
-	_join_button.disabled = connected
+	_host_button.disabled = connected or _in_developer_lab
+	_join_button.disabled = connected or _in_developer_lab
 	_leave_button.disabled = not connected
 	_room_address.editable = not connected
 	_room_port.editable = not connected
 	if _restart_button != null:
 		_restart_button.disabled = connected
 	if _return_lab_button != null:
-		_return_lab_button.visible = not _in_prep_lab and not is_client
-		_return_lab_button.disabled = _in_prep_lab or is_client
+		_return_lab_button.text = "返回准备实验室" if _in_developer_lab else "返回准备实验室（自动存档）"
+		_return_lab_button.visible = (not _in_prep_lab or _in_developer_lab) and not is_client
+		_return_lab_button.disabled = not _return_lab_button.visible
 	if _save_now_button != null:
 		_save_now_button.disabled = is_client or _in_prep_lab
 		if _in_prep_lab:

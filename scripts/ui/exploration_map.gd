@@ -178,6 +178,27 @@ func restore_notes(rows: Variant) -> void:
 func serialize_notes() -> Array:
 	return _ink.serialize()
 
+func mark_record_tent(log_data: Dictionary) -> bool:
+	if _world_def == null or _tutorial_mode or log_data.get("world") != _world_def.id \
+			or int(log_data.get("layer", -1)) != _world_def.layer or int(log_data.get("seed", -1)) != _world_def.world_seed:
+		return false
+	if not log_data.has("x") or not log_data.has("z"):
+		return false
+	var pos := Vector2(log_data.x, log_data.z)
+	if not pos.is_finite():
+		return false
+	var radius := minf(12.0, _world_def.size_m * 0.5 - pos.length() - 0.02)
+	if radius <= 0.0:
+		return false
+	# Trace the silhouette and the open flap with the cyan field pen.
+	var points := PackedVector2Array([Vector2(-0.85, 0.52), Vector2(0, -1), Vector2(0.85, 0.52),
+		Vector2(-0.85, 0.52), Vector2(-0.26, 0.52), Vector2(0, -0.19), Vector2(0.26, 0.52)])
+	if not _ink.stamp(2, Transform2D(0.0, Vector2.ONE * radius, 0.0, pos) * points):
+		return false
+	_undo_btn.disabled = not _ink.can_undo()
+	queue_redraw()
+	return true
+
 func _ink_input(event: InputEvent) -> bool:
 	if _tool == MapTool.PAN or _choosing_destination or _world_def == null:
 		return false
@@ -461,9 +482,23 @@ func _is_current_lantern(lantern: Node3D) -> bool:
 func is_portal_discovered(portal: Node3D) -> bool:
 	if _tutorial_mode or _chart == null or not _is_current_portal(portal):
 		return false
-	var pos := Vector2(portal.global_position.x, portal.global_position.z)
+	return _is_charted(portal.global_position)
+
+func _is_charted(point: Vector3) -> bool:
+	var pos := Vector2(point.x, point.z)
 	var cell := Vector2i(((pos / _world_def.size_m + Vector2.ONE * 0.5) * RESOLUTION).floor())
 	return Rect2i(0, 0, RESOLUTION, RESOLUTION).has_point(cell) and _chart.get_pixelv(cell).a > 0.0
+
+func _charted_resources() -> Array[ResourceNode]:
+	var sites: Array[ResourceNode] = []
+	if _tutorial_mode or _chart == null or not is_instance_valid(world) or not is_instance_valid(world.world_container):
+		return sites
+	for site: ResourceNode in get_tree().get_nodes_in_group("outer_resources"):
+		if site.is_queued_for_deletion() or not site.is_harvestable() or not world.world_container.is_ancestor_of(site):
+			continue
+		if _is_charted(site.global_position) and _is_inside_dial(_dial_point(site.global_position), 6.0):
+			sites.append(site)
+	return sites
 
 func get_zoom() -> float:
 	return _zoom
@@ -658,6 +693,9 @@ func _get_tooltip(at_position: Vector2) -> String:
 			var pennant := Rect2(base_pos - Vector2(3, 17), Vector2(16, 20))
 			if pennant.has_point(at_position / _ui_scale()):
 				return "基地"
+	for site in _charted_resources():
+		if _dial_point(site.global_position).distance_to(dial_cursor) <= 6.0:
+			return "%s · %s" % [ResourceNode.DEPOSITS[site.item_id].name, site.harvest_hint()]
 	return ""
 
 func _get_coop_session() -> Node:
@@ -987,6 +1025,15 @@ func _draw() -> void:
 	_disc(center, r + rim_width, RIM)
 	_disc(center, r, FOG)
 	_draw_clipped_chart(center, radius, r)
+	for site in _charted_resources():
+		var p := _snap(_dial_point(site.global_position))
+		_disc(p, 5, MARKER_INK)
+		if site.item_id == ResourceNode.GRAVITY_STONE:
+			_disc(p, 3, Color("#b9a6da"))
+			_pixel_line(p + Vector2(-2, 0), p + Vector2(2, 0), Color("#f3edff"))
+		else:
+			_pixel_line(p + Vector2(-2, -1), p + Vector2(0, 2), Color("#7ec6a2"))
+			_pixel_line(p + Vector2(0, 2), p + Vector2(2, -2), Color("#d8f9df"))
 	_draw_notes(center, r)
 	_ring(center, r, _UIPanelStyle.LINE)
 	_ring(center, r + rim_width, MARKER_INK)

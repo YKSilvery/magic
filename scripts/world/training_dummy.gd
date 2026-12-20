@@ -1,5 +1,7 @@
 extends StaticBody3D
 
+signal direct_hit(damage: float)
+
 const StatusEffects := preload("res://scripts/core/actor_status_effects.gd")
 const ActorStatusVisuals := preload("res://scripts/visual/actor_status_visuals.gd")
 const ALCHEMICAL_FORCES := preload("res://scripts/interaction/alchemical_forces.gd")
@@ -20,10 +22,7 @@ func _process(delta: float) -> void:
 	_frost_visual = ActorStatusVisuals.step_frost(_frost_visual, effects, _frost_materials, delta)
 
 func _physics_process(delta: float) -> void:
-	if is_inside_tree():
-		var grav_strength := effects.get_strength("gravity")
-		if grav_strength > 0.01:
-			ALCHEMICAL_FORCES.pull_nearby(get_tree(), global_position + Vector3.UP * 0.5, 4.8, 0.9 * grav_strength, delta, self, true)
+	ALCHEMICAL_FORCES.emit_actor_gravity(self, effects.get_strength("gravity"), delta)
 
 func get_interaction_responses(_context: Dictionary) -> Dictionary:
 	return effects.get_responses().merged(InteractionResolver.RESTORATION_RESPONSES).merged(CONTACT_RESPONSES)
@@ -51,6 +50,7 @@ func apply_interaction(properties: Dictionary, context: Dictionary) -> Dictionar
 	if damage > 0.0:
 		last_damage = damage
 		hits += 1
+		direct_hit.emit(damage)
 		result["damaged"] = true
 		_show_contact()
 	return result

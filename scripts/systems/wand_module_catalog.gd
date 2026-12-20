@@ -1,10 +1,7 @@
 class_name WandModuleCatalog
 extends RefCounted
 
-# Single source of truth for all 1x1 wand functional modules (8 starter + 46 extended = 54 total).
-# `get_module_specs()` and `get_item_entries()` return the 46 extended catalog modules for
-# backward compatibility with ItemDatabase and existing tests; `get_all_module_specs()` and the
-# unified query APIs cover all 54 modules so adding future modules requires only registering here.
+# get_module_specs() returns extended modules. get_all_module_specs() also includes starter parts.
 
 const DIR_UP := 0
 const DIR_RIGHT := 1
@@ -99,6 +96,12 @@ static func get_module_spec(item_id: String) -> Dictionary:
 static func is_valid_module(item_id: String) -> bool:
 	_ensure_built()
 	return _all_specs_cache.has(item_id)
+
+
+static func is_exchangeable(item_id: String) -> bool:
+	# Basic pipes are craftable. Advanced routing parts such as the alternator
+	# still have a functional rarity and can trade within that tier.
+	return is_valid_module(item_id) and get_rarity(item_id) in [RARITY_COMMON, RARITY_UNCOMMON, RARITY_RARE]
 
 
 static func get_item_entries() -> Array[Dictionary]:
@@ -524,10 +527,10 @@ static func _build_catalog() -> void:
 		"coupler": {
 			"mode": "on_hit",
 			"builtin_form": "nova",
-			"builtin_effects": {"burning": 0.2, "contraction": 1.0},
+			"builtin_effects": {"burning": 0.2, "damage_strength": 0.07, "contraction": 1.0},
 			"builtin_dose": 0.12,
 		},
-		"description": "单输入双芯封装腔：主弹幕命中时在目标处额外释放一次内置「20% 燃烧 + 100% 收缩」汽化环。",
+		"description": "命中时立即释放小型汽化环，附加 7% 伤害和 20% 燃烧，收缩 100%。不额外耗液。",
 	})
 	_reg({
 		"id": "mod_pierce",
@@ -565,13 +568,40 @@ static func _build_catalog() -> void:
 	})
 	_reg({
 		"id": "mod_scatter",
-		"display_name": "构件「散射棱镜」",
+		"display_name": "构件「伴生棱镜」",
 		"rarity": RARITY_COMMON,
-		"icon_group": "scatter",
-		"emblem": "2V",
+		"icon_group": "companion",
+		"emblem": "+2",
 		"color": Color(0.74, 0.86, 0.98),
-		"split_fan": {"count": 2, "spread_deg": 24.0, "dose_mult": 0.6},
-		"description": "将单束液流拆分为 2 束 ±12° 弹幕，每束流量 ×0.6。",
+		"modifiers": {"companion": {"angle_deg": 8.0, "power": 0.20}},
+		"description": "保留主弹，左右各偏转 8° 发射一枚 20% 效力的伴生液弹。副弹不耗液、不触发封装腔。同路不叠加。",
+	})
+	_reg({
+		"id": "mod_aftershock",
+		"display_name": "构件「余震腔」",
+		"rarity": RARITY_UNCOMMON,
+		"category": CAT_COUPLER,
+		"icon_group": "aftershock",
+		"emblem": "EQ",
+		"color": Color(0.99, 0.76, 0.39),
+		"coupler": {
+			"mode": "on_hit",
+			"builtin_form": "nova",
+			"builtin_effects": {"contraction": 1.0},
+			"delay_s": 1.15,
+			"hit_damage_ratio": 0.35,
+		},
+		"description": "命中 1.15 秒后在原地释放收缩汽化环，造成主弹直伤的 35%。不额外耗液。可用减速留住目标。",
+	})
+	_reg({
+		"id": "mod_ambush",
+		"display_name": "构件「蓄势管」",
+		"rarity": RARITY_UNCOMMON,
+		"icon_group": "ambush",
+		"emblem": "1.8",
+		"color": Color(0.95, 0.81, 0.40),
+		"stateful": {"kind": "idle_charge", "power": 1.8},
+		"description": "停火 2.5 秒后，下一次施法经过此管的药液效力 ×1.8。连续开火保持原效力。同路不叠加。",
 	})
 	_reg({
 		"id": "mod_blood_amp",
@@ -937,7 +967,7 @@ static func _build_catalog() -> void:
 			"mode": "on_drip",
 			"drip_interval_s": 0.25,
 		},
-		"description": "封装腔变体：外层弹幕飞行途中每 0.25 秒自动向下释放一次内封药液。",
+		"description": "封装腔变体：外层弹幕飞行途中每 0.25 秒释放一次内封药液。抛射弹沿外层弹幕的发射方向抛出，其他形态向下释放。",
 	})
 	_reg({
 		"id": "mod_purity_res",

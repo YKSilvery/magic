@@ -50,6 +50,7 @@ var _gravity_mult := 1.0
 var _homing_strength := 0.0
 var _homing_range := ALCHEMICAL_FORCES.BASE_HOMING_RANGE
 var _gravity_strength := 0.0
+var gravity_motion := AlchemicalForces.GravityMotion.new()
 var _gust_strength := 0.0
 var _hit_targets: Dictionary = {}
 var _free_pierce_actor: Object = null
@@ -184,7 +185,7 @@ func launch(caster: CollisionObject3D, sample: Dictionary, start: Vector3, direc
 	_effects = InteractionResolver.actor_effects(profile.effects)
 	_homing_strength = _DeliveryCommon.extract_homing_strength(profile)
 	_homing_range = ALCHEMICAL_FORCES.homing_range(float(profile.reach_multiplier))
-	_gravity_strength = ALCHEMICAL_FORCES.wand_dose_scale(float(profile.effects.get("gravity", 0.0)), 0.10, 2.5)
+	var gravity_strength := ALCHEMICAL_FORCES.wand_dose_scale(float(profile.effects.get("gravity", 0.0)), 0.10, 2.5)
 	_gust_strength = clampf(ALCHEMICAL_FORCES.wand_dose_scale(float(profile.effects.get(InteractionResolver.GUST, 0.0)), 0.10, 2.0) * 1.0, 0.0, 2.0)
 	_remaining_pierce = int(profile.pierce_count)
 	_remaining_bounce = int(profile.bounce_count)
@@ -215,8 +216,8 @@ func launch(caster: CollisionObject3D, sample: Dictionary, start: Vector3, direc
 	_color.a = 1.0
 	var speed := (ANCIENT_SPEED if ancient else SPEED) * float(profile.speed_multiplier)
 	var visual_scale := float(profile.visual_scale)
-	launch_visual(caster, start, direction, distance, _color, profile.fire, speed, profile.explosive, profile.wet, visual_scale)
-	get_tree().call_group("network_wand", "send_wand_cast", start, direction, distance, _color, profile.fire, speed, profile.explosive, profile.wet)
+	launch_visual(caster, start, direction, distance, _color, profile.fire, speed, profile.explosive, profile.wet, visual_scale, gravity_strength)
+	get_tree().call_group("network_wand", "send_wand_cast", start, direction, distance, _color, profile.fire, speed, profile.explosive, profile.wet, _gravity_strength, visual_scale)
 
 static func cast_effects(sample: Dictionary, ancient: bool, effect_context: Dictionary = {}, stream_meta: Dictionary = {}) -> Dictionary:
 	return cast_profile(sample, ancient, effect_context, stream_meta).effects
@@ -282,6 +283,13 @@ static func cast_profile(sample: Dictionary, ancient: bool, effect_context: Dict
 	var damage := float(effects.get(InteractionResolver.DAMAGE_STRENGTH, 0.0))
 	if damage > 0.0:
 		effects[InteractionResolver.DAMAGE_STRENGTH] = damage * DIRECT_DAMAGE_MULTIPLIER
+	# Only the runtime copy owns its triggers. Snapshot the actual roll here so
+	# random alchemy, partial draws and ancient bonuses are counted exactly once.
+	if stream_meta.has("_trigger_depth"):
+		for child in stream_meta.get("triggers", {}).get("on_hit", []):
+			var ratio := float(child.get("hit_damage_ratio", 0.0))
+			if ratio > 0.0:
+				child["resolved_damage"] = maxf(0.0, float(effects.get(InteractionResolver.DAMAGE_STRENGTH, 0.0))) * ratio
 	var speed_mult := (MERGED_SPEED_MULT if merged_count >= 2 else 1.0) * kin_speed
 	var range_mult := (MERGED_RANGE_MULT if merged_count >= 2 else 1.0) * kin_range
 	var visual_scale := 1.0
@@ -311,7 +319,9 @@ static func cast_profile(sample: Dictionary, ancient: bool, effect_context: Dict
 static func _apply_effect_ops(effects: Dictionary, units: float, ops: Array) -> void:
 	_EffectOps.apply_ops(effects, units, ops, true)
 
-func launch_visual(caster: CollisionObject3D, start: Vector3, direction: Vector3, distance: float, tint: Color, fire: bool, speed: float, explosive := false, wet := false, visual_scale := 1.0) -> void:
+func launch_visual(caster: CollisionObject3D, start: Vector3, direction: Vector3, distance: float, tint: Color, fire: bool, speed: float, explosive := false, wet := false, visual_scale := 1.0, gravity_strength := 0.0) -> void:
+	add_to_group("gravity_projectiles")
+	_gravity_strength = gravity_strength
 	_wet = wet
 	_caster = caster
 	_direction = direction.normalized() if direction.length_squared() > 0.000001 else Vector3.FORWARD
@@ -375,7 +385,12 @@ func _physics_process(delta: float) -> void:
 			_direction = steered.normalized()
 			_orient_along(_direction)
 	if _gravity_strength > 0.01:
-		ALCHEMICAL_FORCES.pull_nearby(get_tree(), global_position, 3.8 * _visual_scale, 1.2 * _gravity_strength, delta, live_caster, false)
+		ALCHEMICAL_FORCES.pull_nearby(get_tree(), global_position, 3.8 * _visual_scale, 1.2 * _gravity_strength, delta, live_caster, true, self)
+	if _falling:
+		_fall_velocity += gravity_motion.take()
+	elif not gravity_motion.impulse.is_zero_approx():
+		_direction = gravity_motion.bend(_direction, _speed)
+		_orient_along(_direction)
 	var start_pos := global_position
 	var step: float
 	var move_dir: Vector3

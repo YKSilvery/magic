@@ -103,6 +103,7 @@ var slime_color_panel: Control = null
 var chat_hud: ChatHUDScript = null
 var recipe_unlock_banner: RecipeUnlockBannerScript = null
 var _developer_console: CanvasLayer
+var developer_lab: CanvasLayer
 
 const AUTOSAVE_INTERVAL_SEC := 90.0
 
@@ -359,6 +360,8 @@ func _connect_signals() -> void:
 				recipe_unlock_banner.show_first_win(enemy, ids)
 		)
 		recipe_unlock_banner.jump_requested.connect(_on_recipe_unlock_banner_jump)
+		recipe_unlock_banner.map_requested.connect(_open_field_map)
+		world_controller.world_loaded.connect(func(_def: WorldDefinition): recipe_unlock_banner.dismiss_map_notice())
 	if crafting_ui != null and crafting_ui.has_signal("switch_to_brewing_requested"):
 		crafting_ui.connect("switch_to_brewing_requested", func(): _open_workshop_brewing_tab())
 	if brewing_ui != null and brewing_ui.has_signal("switch_to_crafting_requested"):
@@ -383,6 +386,9 @@ func _connect_signals() -> void:
 		hud.show_toast("受到伤害 -%.1f kg（来源：%s）" % [amt, src])
 	)
 	slime_stats.died.connect(func():
+		if developer_lab != null:
+			developer_lab.call_deferred("restart_trial")
+			return
 		if in_prep_lab or prep_lab_return_pending:
 			return
 		var session := get_node_or_null("CoopSession")
@@ -480,6 +486,10 @@ func _connect_signals() -> void:
 	distiller_ui.status_message.connect(func(msg: String): hud.show_toast(msg))
 	distiller_ui.closed.connect(func(): interaction_controller.clear_active())
 	research_ui.closed.connect(func(): interaction_controller.clear_active())
+	research_ui.prototype_used.connect(func(message: String):
+		inventory_ui.close_panel()
+		hud.show_toast(message)
+	)
 
 	crafting_ui.item_crafted.connect(_on_equipment_crafted)
 	crafting_ui.workbench_broken.connect(_on_workbench_broken)
@@ -499,6 +509,7 @@ func _connect_signals() -> void:
 	main_hand_hud.action_requested.connect(_on_hand_action)
 	main_hand_hud.slot_right_clicked.connect(_on_main_hand_slot_right_clicked)
 	inventory_ui.use_requested.connect(_on_inventory_use_requested)
+	inventory_ui.record_requested.connect(_read_electronic_record)
 	inventory_ui.main_hand_use_requested.connect(_on_main_hand_use_requested)
 	inventory_ui.mortar_requested.connect(_on_inventory_mortar_requested)
 	inventory_ui.empty_container_requested.connect(_on_inventory_empty_container)
@@ -788,13 +799,57 @@ func request_return_to_prep_lab() -> void:
 
 
 func enter_prep_lab(auto_save_first: bool = false) -> void:
-	if is_generating_world or in_prep_lab:
+	if is_generating_world or (in_prep_lab and developer_lab == null):
 		return
 	prep_lab_return_pending = false
 	_exit_spectator_mode()
-	if auto_save_first:
+	if developer_lab != null:
+		_leave_developer_lab()
+	elif auto_save_first:
 		save_current_game(false)
+	_reset_lab_state()
+	prep_lab = PrepLabSceneScript.new()
+	world_container.add_child(prep_lab)
+	in_prep_lab = true
+	if player != null and prep_lab.has_method("get_spawn_position"):
+		player.reset_position(prep_lab.get_spawn_position())
+		player.set_physics_frozen(false)
+	if esc_menu != null:
+		esc_menu.set_in_prep_lab(true)
+	if hud != null:
+		hud.show_toast("欢迎来到观测实验室 — 与基地内的跃迁核心交互即可开始探险", 5.0)
+
+
+func enter_developer_lab() -> String:
+	if not OS.is_debug_build() or not in_prep_lab or is_generating_world or is_prep_lab_tutorial_active():
+		return "请在准备房间结束教程后输入 lab。"
+	if $CoopSession.has_room():
+		return "开发者实验室仅限单人，请先离开联机房间。"
+	if developer_lab == null:
+		_reset_lab_state()
+		_set_persistent_base_active(false)
+		collapse_controller.set_process(false)
+		clock.is_running = true
+		slime_stats.ignore_encumbrance = true
+		esc_menu.set_in_prep_lab(true, true)
+		developer_lab = load("res://scripts/ui/developer_lab.gd").new()
+		add_child(developer_lab)
+		developer_lab.setup(self)
+	developer_lab.open_panel()
+	return "开发者实验室 · L 开关面板，lab exit 返回准备房间。"
+
+
+func _leave_developer_lab() -> void:
+	developer_lab.close_panel()
+	developer_lab.queue_free()
+	developer_lab = null
+	collapse_controller.set_process(true)
+	slime_stats.ignore_encumbrance = false
+
+
+func _reset_lab_state() -> void:
 	_close_all_modals()
+	debug_menu.hide()
 	_pending_placement = null
 	if placement_ghost != null:
 		placement_ghost.hide_ghost()
@@ -843,9 +898,6 @@ func enter_prep_lab(auto_save_first: bool = false) -> void:
 	if recipe_unlock_banner != null:
 		recipe_unlock_banner.hide_banner()
 
-	prep_lab = PrepLabSceneScript.new()
-	world_container.add_child(prep_lab)
-	in_prep_lab = true
 	_autosave_elapsed = 0.0
 
 	if world_env != null and world_env.environment != null:
@@ -858,24 +910,20 @@ func enter_prep_lab(auto_save_first: bool = false) -> void:
 		day_night_controller.reset_for_new_run()
 		day_night_controller.apply_indoor_override()
 
-	if player != null and prep_lab.has_method("get_spawn_position"):
-		player.reset_position(prep_lab.get_spawn_position())
-		player.set_physics_frozen(false)
-	if esc_menu != null:
-		esc_menu.set_in_prep_lab(true)
-	if hud != null:
-		hud.show_toast("欢迎来到观测实验室 — 与基地内的跃迁核心交互即可开始探险", 5.0)
-
 
 func is_prep_lab_tutorial_active() -> bool:
 	return prep_lab_tutorial != null and prep_lab_tutorial.is_active
 
 
 func _is_lab_gameplay_blocked() -> bool:
-	return in_prep_lab and not is_prep_lab_tutorial_active()
+	return in_prep_lab and developer_lab == null and not is_prep_lab_tutorial_active()
 
 
 func _exit_prep_lab() -> void:
+	if developer_lab != null:
+		_leave_developer_lab()
+		# Console warps preserve the player's loadout, unlike starting a new run.
+		_reset_lab_state()
 	if is_prep_lab_tutorial_active():
 		prep_lab_tutorial.stop_tutorial(false)
 	in_prep_lab = false
@@ -1405,6 +1453,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		var ke := event as InputEventKey
 		if ke.pressed and not ke.echo:
 			match ke.keycode:
+				KEY_L:
+					if developer_lab != null and not _has_blocking_modal():
+						developer_lab.open_panel()
+						get_viewport().set_input_as_handled()
+					return
 				KEY_T:
 					if chat_hud != null and not _has_any_panel_open():
 						player.cancel_charge()
@@ -1423,10 +1476,8 @@ func _unhandled_input(event: InputEvent) -> void:
 						get_viewport().set_input_as_handled()
 						return
 				KEY_M:
-					if not _is_lab_gameplay_blocked() and not slime_stats.is_dead and not _has_any_panel_open():
-						player.cancel_charge()
-						player.stop_movement()
-						exploration_map.show()
+					if not _has_any_panel_open() or inventory_ui.get_right_mode() == "record" or recipe_unlock_banner.showing_map_notice():
+						_open_field_map()
 						get_viewport().set_input_as_handled()
 					return
 				KEY_F3:
@@ -1516,6 +1567,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_fire_main_hand_sling()
 			elif definition != null and held.item_id == "simple_teleport_device":
 				_begin_remote_portal_teleport(held)
+			elif held != null and held.item_id == "old_electronic_record":
+				_read_electronic_record(held)
 			elif definition != null and definition.shatter_radius > 0.0:
 				vial_aim.begin(held)
 				var cursor := _vial_cursor()
@@ -1812,8 +1865,8 @@ func _handle_world_left_click(vp_pos: Vector2) -> void:
 			_update_selected_outline()
 			return
 
-	# 2. Check Walkable Ground / Ship Floor (Layer 1)
-	var hit_g := camera_rig.raycast_from_viewport_pos(vp_pos, (1 << 0), false)
+	# 2. Pick visible building surfaces as well as terrain and ship floors.
+	var hit_g := camera_rig.raycast_walk_target(vp_pos, GameConfig.SLIME_BASE_RADIUS * slime_stats.get_size_scale())
 	if not hit_g.is_empty():
 		if interaction_controller.active_kind in ["harvest", "contact"]:
 			interaction_controller.clear_active()
@@ -2097,8 +2150,10 @@ func _open_brewing_station(station: PhysicalItem) -> void:
 
 func _open_distiller_station(station: PhysicalItem) -> void:
 	if is_generating_world or slime_stats.is_dead or warp_controller.is_warping:
+		interaction_controller.clear_active()
 		return
 	_close_non_inventory_modals()
+	player.cancel_charge()
 	player.stop_movement()
 	inventory_ui.open_station("distiller", station, player)
 
@@ -2124,6 +2179,30 @@ func _open_workshop_brewing_tab(target_recipe_id: String = "") -> void:
 			brewing_ui.call("select_recipe_by_id", target_recipe_id)
 		return
 	inventory_ui.open_brewing_browse(target_recipe_id)
+
+func _read_electronic_record(item: ItemInstance) -> void:
+	if item == null or not inventory.owns_instance(item) or slime_stats.is_dead or is_generating_world or warp_controller.is_warping:
+		return
+	var data: Dictionary = item.states.get("field_log", {})
+	var marked := not in_prep_lab and exploration_map.mark_record_tent(data)
+	player.cancel_charge()
+	player.stop_movement()
+	interaction_controller.clear_active()
+	inventory_ui.open_record(data, marked)
+	if marked:
+		recipe_unlock_banner.show_tent_marked()
+	else:
+		recipe_unlock_banner.dismiss_map_notice()
+
+func _open_field_map() -> void:
+	if developer_lab != null or _is_lab_gameplay_blocked() or slime_stats.is_dead or _has_blocking_modal() or debug_menu.visible:
+		return
+	recipe_unlock_banner.dismiss_map_notice()
+	if inventory_ui.is_open():
+		inventory_ui.close_panel(false)
+	player.cancel_charge()
+	player.stop_movement()
+	exploration_map.show()
 
 func _on_recipe_unlock_banner_jump(recipe_id: String, kind: String) -> void:
 	if in_prep_lab or is_generating_world or slime_stats.is_dead:
@@ -2172,7 +2251,7 @@ func _on_items_auto_ejected(ejected: Array[ItemInstance]) -> void:
 		var def := inst.get_def()
 		names.append("%s×%d" % [def.display_name if def != null else inst.item_id, inst.count])
 	audio_synth.play("drop")
-	hud.show_toast("负重上限缩减（损失质量）！已自动掉落最少数量物品：%s" % ", ".join(names), 4.0)
+	hud.show_toast("超重，已吐出：%s" % "、".join(names), 4.0)
 
 func _on_harvest_attack_performed(node: ResourceNode, result: Dictionary) -> void:
 	if node == null or not is_instance_valid(node) or not bool(result.get("hit", false)):
@@ -2510,6 +2589,8 @@ func _on_main_hand_slot_right_clicked(_slot_index: int, item: ItemInstance) -> v
 		_open_wand_assembly(item)
 	elif item.item_id == "simple_teleport_device":
 		_begin_remote_portal_teleport(item)
+	elif item.item_id == "old_electronic_record":
+		_read_electronic_record(item)
 
 func _on_inventory_drag_world_state_changed(active: bool, item: ItemInstance, global_pos: Vector2, can_use_on_player: bool) -> void:
 	_ui_drag_active = active
@@ -2593,6 +2674,9 @@ func _show_item_use(res: Dictionary) -> void:
 			hud.show_toast(r)
 		return
 	var eff := String(res.get("effect", ""))
+	if eff == "read_record":
+		_read_electronic_record(res.item)
+		return
 	if eff == "remote_portal_teleport":
 		_begin_remote_portal_teleport(res.get("item") as ItemInstance)
 		return

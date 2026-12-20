@@ -2,6 +2,7 @@ class_name WandDeliveryRunner
 extends RefCounted
 
 const WAND_BOLT := preload("res://scripts/world/wand_bolt.gd")
+const WandNova := preload("res://scripts/world/wand_nova.gd")
 const MAX_TRIGGER_DEPTH := 2
 const MAX_DELIVERIES_PER_CAST := 64
 
@@ -110,8 +111,31 @@ static func _schedule_or_spawn(
 			_spawn_delivery(parent, live_caster, spec, payload_bundle, live_ctx, depth, budget, slot_key)
 		)
 		parent.add_child(delayed)
+		if spec.has("resolved_damage"):
+			_show_aftershock_ring(delayed, aim_ctx)
 		return delayed
 	return _spawn_delivery(parent, caster, spec, payload_bundle, aim_ctx, depth, budget, slot_key)
+
+
+static func _show_aftershock_ring(timer: Node, aim_ctx: Dictionary) -> void:
+	var pos: Vector3 = aim_ctx["start"]
+	var world: Variant = aim_ctx.get("world_controller")
+	if is_instance_valid(world) and world.has_method("get_ground_height_at"):
+		pos.y = world.get_ground_height_at(pos) + 0.045
+	var ring := MeshInstance3D.new()
+	var mesh := TorusMesh.new()
+	mesh.outer_radius = WandNova.MIN_RADIUS
+	mesh.inner_radius = mesh.outer_radius - 0.05
+	mesh.rings = 48
+	mesh.ring_segments = 4
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_color = Color("#ffbc52")
+	mesh.material = material
+	ring.mesh = mesh
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	timer.add_child(ring)
+	ring.global_position = pos
 
 
 static func _spawn_delivery(
@@ -198,7 +222,7 @@ static func _spawn_delivery(
 		var rotated_offset := offset_xz.rotated(Vector3.UP, angle_rad)
 		runtime_spec["_aim_point"] = Vector3(start.x + rotated_offset.x, raw_aim.y, start.z + rotated_offset.z)
 	if depth < MAX_TRIGGER_DEPTH:
-		runtime_spec["_trigger_callback"] = func(_mode: String, child_specs: Array, pos: Vector3, dir: Vector3, hit_actor: Object):
+		runtime_spec["_trigger_callback"] = func(mode: String, child_specs: Array, pos: Vector3, dir: Vector3, hit_actor: Object):
 			if not is_instance_valid(parent) or parent.is_queued_for_deletion():
 				return
 			var live_caster: CollisionObject3D = caster if (caster != null and is_instance_valid(caster)) else null
@@ -213,8 +237,14 @@ static func _spawn_delivery(
 			for c_idx in range(child_specs.size()):
 				var c_raw: Variant = child_specs[c_idx]
 				if c_raw is Dictionary:
-					var child_slot := "%s/%s:%d" % [slot_key, _mode, c_idx]
-					_schedule_or_spawn(parent, live_caster, c_raw as Dictionary, payload_bundle, child_ctx, depth + 1, budget, child_slot)
+					var child_slot := "%s/%s:%d" % [slot_key, mode, c_idx]
+					var ctx := child_ctx
+					if mode == "on_drip" and c_raw.get("form") == WandAssembly.FORM_LOB:
+						# A vertical drip has no bearing for an arc. Keep this stream's launch
+						# direction without changing other (possibly delayed) drops in the batch.
+						ctx = child_ctx.duplicate()
+						ctx["direction"] = stream_dir
+					_schedule_or_spawn(parent, live_caster, c_raw as Dictionary, payload_bundle, ctx, depth + 1, budget, child_slot)
 
 	var form := String(spec.get("form", WandAssembly.FORM_BOLT))
 	if _custom_form_handlers.has(form):
@@ -237,7 +267,7 @@ static func _resolve_form_script(form: String) -> Variant:
 		WandAssembly.FORM_JET:
 			script_res = load("res://scripts/world/wand_jet.gd")
 		WandAssembly.FORM_NOVA:
-			script_res = load("res://scripts/world/wand_nova.gd")
+			script_res = WandNova
 		WandAssembly.FORM_ORB:
 			script_res = load("res://scripts/world/wand_orb.gd")
 		_:

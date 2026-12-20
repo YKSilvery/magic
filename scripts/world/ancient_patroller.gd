@@ -29,6 +29,7 @@ const SLAM_FLIGHT_TIME := 1.24
 const SLAM_RADIUS := 1.40
 
 var effects := StatusEffects.new()
+var gravity_motion := AlchemicalForces.GravityMotion.new()
 var mode := Mode.DORMANT
 var hp := MAX_HP
 var decay := 0.0
@@ -527,7 +528,7 @@ func _ground_move(dt: float) -> void:
 		velocity.z = base_vz + _knockback_velocity.z
 		_knockback_velocity = _knockback_velocity.move_toward(Vector3.ZERO, 14.0 * dt)
 	velocity.y = -0.45 if is_on_floor() else velocity.y - GameConfig.GRAVITY * dt
-	move_and_slide()
+	gravity_motion.slide(self)
 	if kb_active:
 		if is_on_wall():
 			_knockback_velocity = Vector3.ZERO
@@ -858,6 +859,7 @@ func _fly_slam(dt: float) -> void:
 		motion = _arc_point(_slam_start, _slam_target, next, _slam_height_multiplier) - _arc_point(_slam_start, _slam_target, _slam_time, _slam_height_multiplier)
 		velocity = motion / dt
 	_slam_time = next
+	motion += gravity_motion.drift_velocity(velocity, dt) * dt
 	var hit := move_and_collide(motion)
 	if hit:
 		if hit.get_normal().y >= 0.65 and motion.y < 0:
@@ -984,6 +986,8 @@ func blocks_wet_drip(point: Vector3, clearance: float) -> bool:
 func _physics_process(delta: float) -> void:
 	_update_hit_flash(delta)
 	_update_frost_visual(delta)
+	if hp > 0.0 and mode != Mode.STONE:
+		ALCHEMICAL_FORCES.emit_actor_gravity(self, effects.get_strength("gravity"), delta)
 	var network := _enemy_network()
 	if network != null and network.is_replica():
 		if _replica_position.is_finite():
@@ -1001,10 +1005,6 @@ func _physics_process(delta: float) -> void:
 	if _seam == null or mode == Mode.STONE:
 		return
 	_update_wetness(delta)
-	if hp > 0.0 and is_inside_tree():
-		var grav_strength := effects.get_strength("gravity")
-		if grav_strength > 0.01:
-			ALCHEMICAL_FORCES.pull_nearby(get_tree(), global_position + Vector3.UP * 0.5, 4.8, 0.9 * grav_strength, delta, self, true)
 	if mode not in [Mode.RUSH, Mode.SLAM_FLIGHT] and is_instance_valid(_ignored_player):
 		if not _player_in_sweep(global_position, global_position):
 			_restore_player_collision()
@@ -1039,7 +1039,7 @@ func _physics_process(delta: float) -> void:
 		Mode.DORMANT:
 			if _seen:
 				_enter(Mode.WAKING, 0.48)
-			elif not is_on_floor() or _knockback_velocity.length_squared() > 0.0001:
+			elif not is_on_floor() or _knockback_velocity.length_squared() > 0.0001 or not gravity_motion.impulse.is_zero_approx():
 				velocity.x = 0.0
 				velocity.z = 0.0
 				_ground_move(delta)
@@ -1150,7 +1150,7 @@ func _physics_process(delta: float) -> void:
 		Mode.AIRBORNE:
 			_air_peak = maxf(_air_peak, global_position.y)
 			velocity.y -= GameConfig.GRAVITY * delta
-			move_and_slide()
+			gravity_motion.slide(self)
 			if is_on_floor() and velocity.y <= 0:
 				_enter(Mode.STUN, 1.2)
 				var height := _air_peak - global_position.y - GameConfig.FALL_DAMAGE_HEIGHT_THRESHOLD

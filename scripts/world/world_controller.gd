@@ -115,6 +115,25 @@ func get_current_world_id() -> String:
 func get_world_seed() -> int:
 	return _current_def.world_seed if _current_def != null else 0
 
+func draw_tent_record(rng: RandomNumberGenerator) -> ItemInstance:
+	# Reserve on the loot authority at drop time, even if nobody picks the record up.
+	if _current_world_node == null or not multiplayer.is_server():
+		return null
+	var available: Array[OldTent] = []
+	var props := _current_world_node.get_node_or_null("Props")
+	for tent: OldTent in get_tree().get_nodes_in_group("old_tents"):
+		if not tent.record_issued and tent.get_parent() == props and not tent.is_queued_for_deletion():
+			available.append(tent)
+	if available.is_empty():
+		return null
+	var tent := available[rng.randi_range(0, available.size() - 1)]
+	tent.record_issued = true
+	var pos := tent.global_position
+	var record := ItemInstance.new("old_electronic_record")
+	record.states["field_log"] = {"world": _current_def.id, "layer": _current_def.layer, "seed": get_world_seed(),
+		"x": pos.x, "z": pos.z, "entry": rng.randi_range(1, 999)}
+	return record
+
 func contains_point(point: Vector2) -> bool:
 	var world := get_current_world_def()
 	if world == null or not point.is_finite() or point.length() > world.size_m * 0.5:
@@ -206,6 +225,29 @@ func get_grass_step_height() -> float:
 
 func get_generator_stats() -> Dictionary:
 	return _generator.stats if _generator != null else {}
+
+# Seeded sites still have a stable identity after a depleted node is freed.
+func outer_resource_delta() -> Dictionary:
+	var damage := {}
+	if _generator != null and is_instance_valid(_current_world_node):
+		var sites := _current_world_node.get_node("Resources")
+		for id in _generator.outer_site_names:
+			var site := sites.get_node_or_null(id) as ResourceNode
+			if site == null or site.is_queued_for_deletion():
+				damage[id] = 0.0
+			elif site.current_hp < site.max_hp:
+				damage[id] = site.current_hp
+	return damage
+
+func restore_outer_resources(damage: Dictionary) -> void:
+	if damage.is_empty() or _generator == null or not is_instance_valid(_current_world_node):
+		return
+	var sites := _current_world_node.get_node("Resources")
+	for id in _generator.outer_site_names:
+		if damage.has(id):
+			var site := sites.get_node_or_null(id) as ResourceNode
+			if site != null:
+				site.restore_health(float(damage[id]))
 
 func get_debug_landmarks(kind: String) -> PackedVector2Array:
 	if not OS.is_debug_build() or _generator == null:

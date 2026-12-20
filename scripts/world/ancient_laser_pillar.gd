@@ -1136,6 +1136,7 @@ func _physics_process(delta: float) -> void:
 	if mode == Mode.STONE or hp <= 0.0:
 		return
 
+	ALCHEMICAL_FORCES.emit_actor_gravity(self, effects.get_strength("gravity"), delta)
 	var network := _enemy_network()
 	if network != null and network.is_replica():
 		_update_hit_flash(delta)
@@ -1153,13 +1154,8 @@ func _physics_process(delta: float) -> void:
 	_update_frost_visual(delta)
 	_update_clank_shake(delta)
 	_step_burn_patches(delta)
-	tick_status_effects(delta)
 	if hp <= 0.0:
 		return
-	if is_inside_tree():
-		var grav_strength := effects.get_strength("gravity")
-		if grav_strength > 0.01:
-			ALCHEMICAL_FORCES.pull_nearby(get_tree(), global_position + Vector3.UP * 0.5, 4.8, 0.9 * grav_strength, delta, self, true)
 	if effects.is_paralyzed():
 		_hide_beams()
 		return

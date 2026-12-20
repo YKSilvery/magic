@@ -6,6 +6,7 @@ const WandSpray := preload("res://scripts/world/wand_spray.gd")
 const WandBolt := preload("res://scripts/world/wand_bolt.gd")
 const WandNova := preload("res://scripts/world/wand_nova.gd")
 const WandJet := preload("res://scripts/world/wand_jet.gd")
+const LiquidVfx := preload("res://scripts/world/wand_liquid_vfx.gd")
 const BlindVignetteOverlay := preload("res://scripts/ui/blind_vignette_overlay.gd")
 const PixelIcons := preload("res://scripts/ui/pixel_icons.gd")
 const GiantBeetle := preload("res://scripts/world/giant_beetle.gd")
@@ -31,6 +32,7 @@ class _MockCaster extends CharacterBody3D:
 
 
 class _MockEnemy extends CharacterBody3D:
+	var gravity_motion: AlchemicalForces.GravityMotion
 	var hp: float = 100.0
 	var hits: Array[Dictionary] = []
 	var knockbacks: Array[Vector3] = []
@@ -192,6 +194,7 @@ func _test_slime_stats_damage_and_encumbrance() -> void:
 	stats.effects.stack(StatusEffects.GRAVITY, 1.0)
 	_check(stats.get_total_move_mult(0.0) < normal_move * 0.75, "SlimeStats gravity reduces move speed")
 	_check(stats.get_jump_v_mult(0.0) < normal_jump * 0.65, "SlimeStats gravity reduces vertical jump")
+	stats.free()
 
 
 func _test_blind_vignette_overlay() -> void:
@@ -380,13 +383,14 @@ func _test_wand_nova_and_jet_adaptations() -> void:
 
 	# Gravity WandNova pulls nearby enemy inward during expansion
 	var enemy := _MockEnemy.new(Vector3(2.8, 0.5, 0.0))
+	enemy.gravity_motion = AlchemicalForces.GravityMotion.new()
 	enemy.add_to_group("enemies")
 	holder.add_child(enemy)
 	var nova_grav := WandNova.new()
 	holder.add_child(nova_grav)
 	nova_grav.launch(caster, {"test_liquid_gravity": 1.0}, Vector3(0.0, 0.45, 0.0), Vector3.FORWARD, 5.0, false, {}, {})
 	nova_grav._physics_process(0.1)
-	_check(enemy.knockbacks.size() >= 1 and enemy.knockbacks[0].x < -0.1, "Gravity WandNova pulls nearby enemy inward during expansion")
+	_check(enemy.gravity_motion.take().x < -0.1 and enemy.knockbacks.is_empty(), "Gravity WandNova pulls nearby enemy inward without knockback during expansion")
 
 	# Gravity WandJet pulls nearby enemy toward beam/impact
 	enemy.knockbacks.clear()
@@ -394,7 +398,7 @@ func _test_wand_nova_and_jet_adaptations() -> void:
 	var jet_grav := WandJet.new()
 	holder.add_child(jet_grav)
 	jet_grav.launch(caster, {"test_liquid_gravity": 0.15}, Vector3(0.0, 0.45, 0.0), Vector3.FORWARD, 10.0, false, {}, {})
-	_check(enemy.knockbacks.size() >= 1 and enemy.knockbacks[0].x < -0.1, "Gravity WandJet pulls nearby enemy toward beam/impact")
+	_check(enemy.gravity_motion.take().x < -0.1, "Gravity WandJet pulls nearby enemy toward beam/impact")
 
 	# WandJet gust scales with consumed dose (0.05u vs 0.20u)
 	enemy.global_position = Vector3(0.0, 0.45, -4.0)
@@ -418,6 +422,17 @@ func _test_wand_nova_and_jet_adaptations() -> void:
 	jet_homing.launch(caster, {"test_liquid_homing": 0.15, "test_liquid_brittle": 0.15}, Vector3(0.0, 0.45, 0.0), Vector3.FORWARD, 10.0, false, {}, {})
 	_check(jet_homing.last_beam_points.size() > 2, "Homing WandJet generates curved multi-point laser path (%d pts)" % jet_homing.last_beam_points.size())
 	_check(enemy.hits.size() == 1, "Homing WandJet curves to hit off-axis enemy inside homing_range")
+	var beam := holder.get_children().filter(func(n): return n is LiquidVfx._BeamFadeNode).back() as LiquidVfx._BeamFadeNode
+	var core := beam.get_child(0) as MeshInstance3D
+	var glow := beam.get_child(1) as MeshInstance3D
+	var start_core := core.global_transform
+	var start_glow := glow.global_transform
+	var material := core.get_active_material(0) as StandardMaterial3D
+	var alpha := material.albedo_color.a
+	beam._process(0.15)
+	_check(core.global_transform == start_core and glow.global_transform == start_glow and material.albedo_color.a > 0 and material.albedo_color.a < alpha, "Homing jet fades in place without pulling the core or glow toward the caster")
+	beam._process(0.10)
+	_check(not core.visible and not glow.visible, "Homing jet disappears at the end of the fade")
 
 	holder.queue_free()
 

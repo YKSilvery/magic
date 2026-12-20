@@ -92,7 +92,7 @@ func _run() -> void:
 	await _test_mod_rocket_recoil_on_real_player()
 	await _test_mod_accumulator_cycle_via_inventory()
 	await _test_blood_self_damage_and_overload_vent_on_real_player()
-	_test_item_mesh_builder_all_52_wand_modules()
+	_test_item_mesh_builder_all_wand_modules()
 	await _test_flame_core_and_pierce_on_hit_live()
 	await _test_coupler_triple_drip_alternator_and_hv_electrode()
 
@@ -265,13 +265,13 @@ func _test_blood_self_damage_and_overload_vent_on_real_player() -> void:
 	await process_frame
 
 
-func _test_item_mesh_builder_all_52_wand_modules() -> void:
+func _test_item_mesh_builder_all_wand_modules() -> void:
 	var module_ids: Array[String] = []
 	for id in ItemDatabase.get_all_item_ids():
 		var def := ItemDatabase.get_item(id)
 		if def != null and def.category == "wand_module":
 			module_ids.append(id)
-	_check(module_ids.size() == 52, "ItemDatabase registers all 52 wand modules (got %d)" % module_ids.size())
+	_check(module_ids.size() == WandModuleCatalog.get_all_module_specs().size(), "ItemDatabase registers all wand modules (got %d)" % module_ids.size())
 	var visual_ok := 0
 	for id in module_ids:
 		var node := ItemMeshBuilder.build_item_visual(id)

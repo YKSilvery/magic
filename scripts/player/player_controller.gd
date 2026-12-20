@@ -116,6 +116,7 @@ var _paddling_ashore: bool = false
 var _shore_jump := false
 var _stroke_speed := 0.0
 var _external_knockback: Vector3 = Vector3.ZERO
+var gravity_motion := AlchemicalForces.GravityMotion.new()
 
 var input_locked_by_ui: bool = false
 var physics_frozen: bool = false
@@ -419,6 +420,7 @@ func reset_position(pos: Vector3 = Vector3(0, 0.15, 0.8)) -> void:
 	state = MoveState.IDLE
 	_pending_interact_target = null
 	_move_target_pos = pos
+	gravity_motion.take()
 	_nav_waypoints.clear()
 	_nav_wp_idx = 0
 	_stuck_timer = 0.0
@@ -1170,7 +1172,7 @@ func _physics_process(delta: float) -> void:
 	var pre_slide_vy := velocity.y
 	_update_movement_facing()
 
-	move_and_slide()
+	gravity_motion.slide(self)
 	if state == MoveState.AIRBORNE and velocity.y > maxf(pre_slide_vy, 0.0):
 		velocity.y = maxf(pre_slide_vy, 0.0)
 	if state == MoveState.MOVING and get_slide_collision_count() > 0:
@@ -1217,7 +1219,7 @@ func _physics_process(delta: float) -> void:
 	if slime_stats != null:
 		var grav_strength := slime_stats.effects.get_strength("gravity")
 		if grav_strength > 0.01:
-			ALCHEMICAL_FORCES.pull_nearby(get_tree(), global_position + Vector3.UP * 0.45, 5.2, 0.85 * grav_strength, delta, self, false)
+			ALCHEMICAL_FORCES.pull_nearby(get_tree(), global_position + Vector3.UP * 0.45, 5.2, 0.85 * grav_strength, delta, self, true, self)
 
 # A kinematic walker has no simulated mass. Limit its shove to a finite
 # impulse per physics step so a heavy platform takes more effort to move.

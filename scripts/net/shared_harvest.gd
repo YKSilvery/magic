@@ -147,13 +147,33 @@ func _publish(action: Dictionary) -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func _request_history() -> void:
-	if multiplayer.is_server():
-		_receive_history.rpc_id(multiplayer.get_remote_sender_id(), _history)
+	var world := _world()
+	if multiplayer.is_server() and world != null:
+		# Changes made before hosting (including loaded saves) are absent from the action log.
+		var emptied := PackedStringArray()
+		for tree: HarvestableProp in get_tree().get_nodes_in_group("backpack_trees"):
+			if tree.hanging_backpack == null:
+				emptied.append(_key(tree))
+		var opened := PackedStringArray()
+		for chest in get_tree().get_nodes_in_group("treasure_chests"):
+			if chest is CHEST and chest.is_open:
+				opened.append(_key(chest))
+		_receive_history.rpc_id(multiplayer.get_remote_sender_id(), _history, _world_key(world), emptied, opened, world.outer_resource_delta())
 
 @rpc("authority", "call_remote", "reliable")
-func _receive_history(history: Array[Dictionary]) -> void:
+func _receive_history(history: Array[Dictionary], world_key: String, emptied: PackedStringArray, opened: PackedStringArray, outer_resources: Dictionary) -> void:
+	if _world() != null and world_key == _world_key(_world()):
+		for tree: HarvestableProp in get_tree().get_nodes_in_group("backpack_trees"):
+			if _key(tree) in emptied:
+				tree.release_backpack(false)
+		for chest in get_tree().get_nodes_in_group("treasure_chests"):
+			if chest is CHEST and not chest.is_open and _key(chest) in opened:
+				chest.restore_opened_state()
 	for i in history.size():
 		_receive_action(i + 1, history[i], false)
+	# The snapshot includes hits from both before and after hosting began.
+	if _world() != null and world_key == _world_key(_world()):
+		_world().restore_outer_resources(outer_resources)
 
 @rpc("authority", "call_remote", "reliable")
 func _receive_action(sequence: int, action: Dictionary, award := true) -> void:
@@ -184,7 +204,8 @@ func _apply(target: Node3D, action: Dictionary, award: bool, live := true) -> bo
 	if target is CHEST:
 		# History replay (late join) jumps straight to the dissolved chest.
 		if not live:
-			target.restore_opened_state()
+			if not target.is_open:
+				target.restore_opened_state()
 			return true
 		var shared := get_tree().get_first_node_in_group("shared_items")
 		if shared != null and shared.is_online():

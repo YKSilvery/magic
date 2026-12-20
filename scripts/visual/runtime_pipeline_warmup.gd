@@ -24,7 +24,23 @@ static func prepare(parent: Node3D, origin: Vector3, beacons: LootBeaconControll
 		marker.paint(Color(1, 0.4, 0.1, 0.5), Color(1, 0.3, 0.1, 0.2), 0.5)
 		_add_world_visuals(rig, outline_mask_viewport)
 		TreasureChest.prewarm_loot_visuals(rig)
+		HarvestableProp.HangingPackFX.attach(rig)
 		WaystoneLantern.prewarm_visuals(rig)
+		OldTent.prewarm_visuals(rig)
+		for id in ResourceNode.MagicResourceArt.OUTER_MODELS:
+			ResourceNode.MagicResourceArt.build_outer(rig, id).scale = Vector3.ONE * 0.02
+		var altar := preload("res://scripts/world/experimental_altar.gd").build_visual()
+		altar.scale = Vector3.ONE * 0.02
+		rig.add_child(altar)
+		var pack := ItemMeshBuilder.build_item_visual("old_backpack", 0.02)
+		rig.add_child(pack)
+		for source: MeshInstance3D in [altar, pack.find_child("Satchel", true, false)]:
+			var remnant := MeshInstance3D.new()
+			remnant.mesh = source.mesh
+			remnant.material_override = TreasureChest.Dissolve.surface(source)
+			rig.add_child(remnant)
+			remnant.global_transform = source.global_transform
+		rig.add_child(ItemMeshBuilder.build_item_visual("distiller", 0.04, true))
 	# Keep the previews alive across render submission, then remove them
 	# before the loading overlay is hidden.
 	await RenderingServer.frame_post_draw

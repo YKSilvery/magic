@@ -30,6 +30,8 @@ func run() -> void:
 	var material := ShaderMaterial.new()
 	material.shader = preload("res://shaders/terrain_turf.gdshader")
 	fx.setup(material)
+	# Isolate transient effects: ambient spores and leaves keep the process loop alive.
+	fx._ambient_enabled = false
 	root.add_child(fx)
 	fx.dust(Vector3.ZERO, 0.25)
 	var small := fx._motes.size()

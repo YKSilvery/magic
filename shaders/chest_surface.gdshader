@@ -23,14 +23,17 @@ uniform float emission_energy = 0.0;
 instance uniform float dissolve_progress = 0.0;
 instance uniform vec4 dissolve_frame = vec4(0.0);
 instance uniform vec4 dissolve_rim_color : source_color = vec4(1.0, 0.86, 0.52, 1.0);
-const float DISSOLVE_BLOCK = 0.085;
-// Box around the chest with its lid swung open, in chest space.
-const vec3 DISSOLVE_CENTER = vec3(0.0, 0.62, -0.18);
-const vec3 DISSOLVE_HALF = vec3(0.86, 0.66, 0.74);
+// Multi-part chests share the open lid's frame. Single meshes can erode in
+// their own coordinates, including a satchel lying on its side.
+uniform bool local_dissolve = false;
+uniform bool use_vertex_color = false;
+uniform float dissolve_block = 0.085;
+uniform vec3 dissolve_center = vec3(0.0, 0.62, -0.18);
+uniform vec3 dissolve_half = vec3(0.86, 0.66, 0.74);
 const float DISSOLVE_RIM = 0.075;
 
 varying vec2 world_xz;
-varying vec3 world_pos;
+varying vec3 dissolve_pos;
 varying float ground_facing;
 
 float dissolve_hash(vec3 cell) {
@@ -43,35 +46,35 @@ float dissolve_hash(vec3 cell) {
 
 // Returns < 0 for eroded blocks, otherwise the distance to the erosion front.
 // Blocks near the chest edges go first; noise punches scattered holes inward.
-// Instance uniforms are passed in so this helper only reads its arguments.
 float dissolve_margin(vec3 wp, vec4 frame, float progress) {
 	vec3 rel = wp - frame.xyz;
 	float c = cos(frame.w);
 	float s = sin(frame.w);
 	vec3 local_pos = vec3(c * rel.x - s * rel.z, rel.y, s * rel.x + c * rel.z);
-	vec3 cell = floor(local_pos / DISSOLVE_BLOCK);
-	vec3 centre = (cell + 0.5) * DISSOLVE_BLOCK;
-	vec3 edge = abs(centre - DISSOLVE_CENTER) / DISSOLVE_HALF;
+	vec3 cell = floor(local_pos / dissolve_block);
+	vec3 centre = (cell + 0.5) * dissolve_block;
+	vec3 edge = abs(centre - dissolve_center) / dissolve_half;
 	float edge_dist = clamp(max(edge.x, max(edge.y, edge.z)), 0.0, 1.0);
 	float threshold = (1.0 - edge_dist) * 0.62 + dissolve_hash(cell) * 0.38;
 	return threshold - progress * 1.08;
 }
 
 void vertex() {
-	world_xz = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
-	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	world_xz = wp.xz;
+	dissolve_pos = local_dissolve ? VERTEX : wp;
 	ground_facing = 1.0 - smoothstep(-0.45, 0.85, (MODEL_NORMAL_MATRIX * NORMAL).y);
 }
 
 void fragment() {
 	float dissolve_edge = 1.0;
 	if (dissolve_progress > 0.0001) {
-		dissolve_edge = dissolve_margin(world_pos, dissolve_frame, dissolve_progress);
+		dissolve_edge = dissolve_margin(dissolve_pos, dissolve_frame, dissolve_progress);
 		if (dissolve_edge < 0.0) {
 			discard;
 		}
 	}
-	vec3 tex_col = texture(albedo_map, UV).rgb;
+	vec3 tex_col = use_vertex_color ? COLOR.rgb : texture(albedo_map, UV).rgb;
 	if (desaturate > 0.001) {
 		float tl = sl_luma(tex_col);
 		vec3 mono = vec3(clamp(tl * 1.18 + 0.04, 0.0, 1.0));

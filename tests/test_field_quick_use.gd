@@ -97,14 +97,14 @@ func run() -> void:
 	check(felled == 80 and branches.size() > 0 and branches.size() < 16, "Felling trees produces occasional single physical branches (%d / %d)" % [branches.size(), felled])
 	var seeds := get_nodes_in_group("physical_items").filter(func(n): return n.item_id == "perfect_seed")
 	check(seeds.size() >= 12 and seeds.size() <= 42, "Natural trees independently drop single physical seeds (%d / %d)" % [seeds.size(), felled])
-	inv.add_item("perfect_branch", 1)
+	inv.add_item("mat_wood", 3)
 	inv.add_item("mat_fiber", 1)
 	var recipe := ItemDatabase.get_recipe("craft_simple_wand")
 	var craft := game.crafting_ui
 	craft._selected_recipe = recipe
 	craft._on_start_forging()
 	craft._release_strike()
-	check(inv.get_item_count("perfect_branch") == 0 and inv.get_item_count("mat_fiber") == 0 and inv.get_item_count("simple_wand") == 1, "One branch and one fiber produce a wand through forging")
+	check(inv.get_item_count("mat_wood") == 0 and inv.get_item_count("mat_fiber") == 0 and inv.get_item_count("simple_wand") == 1, "Three wood and one fiber produce a wand through forging")
 	var grass_colors := {}
 	var biomes := {}
 	var gen := game.world_controller._generator

@@ -557,11 +557,39 @@ func _serialize_world_delta(game: Node, initial_enemy_ids: Dictionary) -> Dictio
 		if is_instance_valid(beetle) and not beetle.is_queued_for_deletion() and beetle.has_method("has_dropped_back_bottle") and beetle.has_dropped_back_bottle():
 			dropped_bottle_beetles.append(String(beetle.enemy_network_id()))
 	dropped_bottle_beetles.sort()
+	var emptied_trees: Array[String] = []
+	for tree_prop: HarvestableProp in tree.get_nodes_in_group("backpack_trees"):
+		if tree_prop.hanging_backpack == null:
+			emptied_trees.append(_pos_key(tree_prop.global_position))
+	var issued_tents: Array[String] = []
+	var spent_altars: Array[String] = []
+	var reserved_altars := {}
+	for tent: OldTent in tree.get_nodes_in_group("old_tents"):
+		if tent.record_issued:
+			issued_tents.append(_pos_key(tent.global_position))
+		if tent.is_in_group("spent_altar_tents"):
+			spent_altars.append(_pos_key(tent.global_position))
+		elif tent.is_in_group("altar_tents"):
+			var altar := tent.get_node("ExperimentalAltar")
+			if not altar.reserved_by.is_empty():
+				reserved_altars[_pos_key(tent.global_position)] = altar.reserved_by
 
+	# Fixed equipment belongs to the generated tent, not the loose item pool.
+	# An absent entry in this table means that the station was destroyed.
+	var tent_distillers := {}
+	for station: PhysicalItem in tree.get_nodes_in_group("derelict_distillers"):
+		if not station.is_queued_for_deletion() and not station.is_claimed:
+			tent_distillers[_pos_key(station.global_position)] = _encode_physical_item(station, false)
 	var saved_items := _serialize_physical_items(game)
+	var world_ctrl: WorldController = game.get("world_controller")
 
 	return {
+		"outer_resources": world_ctrl.outer_resource_delta() if world_ctrl != null else {},
 		"opened_chests": opened_chests,
+		"emptied_trees": emptied_trees,
+		"issued_tents": issued_tents,
+		"spent_altars": spent_altars,
+		"reserved_altars": reserved_altars,
 		"repaired_portals": repaired_portals,
 		"ruin_mechanisms": mechanisms,
 		"lit_lanterns": lit_lanterns,
@@ -571,6 +599,7 @@ func _serialize_world_delta(game: Node, initial_enemy_ids: Dictionary) -> Dictio
 		"killed_enemies": killed_enemies,
 		"dropped_bottle_beetles": dropped_bottle_beetles,
 		"physical_items": saved_items,
+		"tent_distillers": tent_distillers,
 	}
 
 func _serialize_physical_items(game: Node) -> Array:
@@ -590,10 +619,12 @@ func _serialize_physical_items(game: Node) -> Array:
 		var pi := node as PhysicalItem
 		if not is_instance_valid(pi) or pi.is_queued_for_deletion() or pi.is_claimed or pi.count <= 0:
 			continue
+		if pi.is_in_group("derelict_distillers"):
+			continue
 		var in_cargo := (pi.get_parent() == persistent_cargo) or (cargo_tracker != null and cargo_tracker.is_aabb_fully_inside(pi.get_world_aabb()))
 		var def := pi.get_def()
 		var is_station := def != null and (def.station_tier > 0 or def.is_brewing_station or def.is_distiller_station)
-		if in_cargo or is_station:
+		if in_cargo or is_station or pi.is_in_group("tent_supplies") or pi.item_id in ["old_electronic_record", "old_backpack"]:
 			priority_items.append(_encode_physical_item(pi, in_cargo))
 			continue
 		# Skip untouched world-generated ground pebbles so we don't bloat or duplicate them
@@ -621,6 +652,10 @@ func _encode_physical_item(pi: PhysicalItem, in_cargo: bool) -> Dictionary:
 		"in_cargo": in_cargo,
 		"brewing_wear_applied": pi.brewing_wear_applied,
 	}
+	if pi.is_in_group("tent_supplies"):
+		data["tent_supply"] = true
+	if pi.is_in_group("derelict_distillers"):
+		data["repaired"] = not pi.needs_distiller_repair()
 	if pi.distiller_liquid != null:
 		data["distiller_liquid"] = serialize_item_instance(pi.distiller_liquid)
 	if pi.distiller_fuel != null:
@@ -634,6 +669,20 @@ func _restore_world_delta(game: Node, delta: Dictionary) -> void:
 	var world_ctrl: WorldController = game.get("world_controller")
 
 	Spring.restore_all(tree, delta.get("springs", {}))
+	if world_ctrl != null:
+		world_ctrl.restore_outer_resources(delta.get("outer_resources", {}))
+	for tree_prop: HarvestableProp in tree.get_nodes_in_group("backpack_trees"):
+		if _pos_key(tree_prop.global_position) in delta.get("emptied_trees", []):
+			tree_prop.release_backpack(false)
+	for tent: OldTent in tree.get_nodes_in_group("old_tents"):
+		var key := _pos_key(tent.global_position)
+		tent.record_issued = key in delta.get("issued_tents", [])
+		if tent.is_in_group("altar_tents"):
+			var altar := tent.get_node("ExperimentalAltar")
+			if key in delta.get("spent_altars", []):
+				altar.consume(false)
+			else:
+				altar.reserved_by = delta.get("reserved_altars", {}).get(key, "")
 
 	# 1. Opened chests
 	var opened_set := {}
@@ -735,6 +784,16 @@ func _restore_world_delta(game: Node, delta: Dictionary) -> void:
 			if is_instance_valid(beetle) and beetle.has_method("mark_back_bottle_dropped") and dropped_bottles.has(String(beetle.enemy_network_id())):
 				beetle.mark_back_bottle_dropped()
 
+	if delta.get("tent_distillers") is Dictionary:
+		for station in tree.get_nodes_in_group("derelict_distillers"):
+			var entry: Dictionary = delta.tent_distillers.get(_pos_key(station.global_position), {})
+			if entry.is_empty():
+				station.queue_free()
+				continue
+			station.restore_condition(bool(entry.get("repaired", false)))
+			station.durability = float(entry.item.durability)
+			restore_distiller_slots(station, entry)
+
 	# 6. Physical items (cargo, stations, loose world items)
 	var persistent_cargo: Node3D = game.get("persistent_cargo")
 	if persistent_cargo != null:
@@ -743,6 +802,9 @@ func _restore_world_delta(game: Node, delta: Dictionary) -> void:
 	var world_items_parent: Node3D = world_ctrl.get_world_items_parent() if world_ctrl != null else null
 	if world_items_parent != null:
 		for c in world_items_parent.get_children():
+			# Saves from before furnished tents have no snapshot of their loose supplies.
+			if c.is_in_group("tent_supplies") and not delta.has("tent_distillers"):
+				continue
 			if c is PhysicalItem and not c.name.begins_with("GroundPebble_"):
 				c.queue_free()
 
@@ -761,13 +823,17 @@ func _restore_world_delta(game: Node, delta: Dictionary) -> void:
 		var pi := PhysicalItem.new()
 		target_parent.add_child(pi)
 		pi.setup_from_instance(inst)
+		if raw_entry.get("tent_supply", false):
+			pi.add_to_group("tent_supplies")
 		pi.brewing_wear_applied = float(raw_entry.get("brewing_wear_applied", 0.0))
-		if raw_entry.get("distiller_liquid") is Dictionary:
-			pi.set_distiller_liquid(deserialize_item_instance(raw_entry["distiller_liquid"]))
-		if raw_entry.get("distiller_fuel") is Dictionary:
-			pi.set_distiller_fuel(deserialize_item_instance(raw_entry["distiller_fuel"]))
+		if pi.get_def().is_distiller_station:
+			restore_distiller_slots(pi, raw_entry)
 		pi.global_position = _array_to_vec3(raw_entry.get("position", [0.0, 0.3, 0.0]))
 		pi.rotation = _array_to_vec3(raw_entry.get("rotation", [0.0, 0.0, 0.0]))
+
+static func restore_distiller_slots(station: PhysicalItem, data: Dictionary) -> void:
+	station.set_distiller_liquid(deserialize_item_instance(data.get("distiller_liquid", {})))
+	station.set_distiller_fuel(deserialize_item_instance(data.get("distiller_fuel", {})))
 
 func serialize_exploration_map(map_node: Node) -> Dictionary:
 	return _serialize_exploration_map(map_node)

@@ -526,6 +526,22 @@ static func _render_dynamic_bowl_image(
 	return img
 
 static func _build_procedural_icon(id: String) -> Texture2D:
+	if id == "old_electronic_record":
+		return _draw_grid([
+			"................", "....DDDDDDDD....", "...DWWWWWWWSD...", "..DWSBBBBBBSSD..",
+			"..DWBCCCCCCBSD..", "..DWBWWWWWCBSD..", "..DWBCCCCCCBSD..", "..DWBWWWWCCBSD..",
+			"..DWBCCCCCCBSD..", "..DSBBBBBBBSSD..", "..DSSSSSSSSSSD..", "..DSBBBSBGGBSD..",
+			"..DSSSSSSSSSSD..", "...DBBBBBBBBD...", "....DDDDDDDD....", "................",
+		], {"D": Color("#202836"), "B": Color("#2c474a"), "S": Color("#85948a"),
+			"C": Color("#4aada6"), "W": Color("#d2ffdf"), "G": Color("#f2bd61")})
+	if id == "old_backpack":
+		return _draw_grid([
+			"......DDDD......", ".....DSSSSD.....", "....DSDDDDSD....", "...DSD....DSD...",
+			"...DSD....DSD...", "..DDDDDDDDDDDD..", ".DWWWYYYYYYYYSD.", ".DWYYYYYYYYYYSD.",
+			".DSYYYYYYYYYYSD.", ".DSDSSSDDSSSDSD.", ".DSYDDDBBDDDYSD.", ".DSYYYDWWDYYYSD.",
+			".DSYYYDSSDYYYSD.", "..DSSSSDDSSSSD..", "...DDDDDDDDDD...", "................",
+		], {"D": Color("#3b3433"), "S": Color("#987452"), "Y": Color("#dac18b"),
+			"W": Color("#f6e5ba"), "B": Color("#b48146")})
 	if id in ["resin_flask", "reef_flask"]:
 		return get_dynamic_bottle_icon({}, 0.0, false, id)
 	if _CrackedVial.is_cracked_id(id):
@@ -688,6 +704,20 @@ static func _build_procedural_icon(id: String) -> Texture2D:
 			"...DDDD.........",
 			"................",
 		], {"D": Color("#4a3808"), "Y": Color("#f5d22b"), "W": Color("#fffbe0")})
+	if id == "mat_gravity_stone":
+		return _draw_grid([
+			"................", "......KKKK......", "....KKLLHHK.....", "...KLLHHHHHK....",
+			"...KHHHHMMMK.KK.", "..KHHHMMMDMK.KH.", "..KMMWMMDDDK....", ".KKWWMWDDDWKK...",
+			"..KMDDDWWWDK....", "..KMMDDDDDK..K..", "...KMMDDDDK.KMK.", ".KK.KMDDDK...K..",
+			".KH..KDDK.......", "......KK........", "................", "................",
+		], {"K": Color("#292538"), "D": Color("#504962"), "M": Color("#716883"), "H": Color("#988fb3"), "L": Color("#c0b6d7"), "W": Color("#ebdfff")})
+	if id == "mat_purification_leaf":
+		return _draw_grid([
+			"................", "............KKK.", ".........KKKGLK.", ".......KKGGLGGK.",
+			"......KGGLWDGDK.", ".....KGGLWDGDK..", "....KGGLWDGGDK..", "....KGLWDGGDK...",
+			"...KGLWDGDDK....", "...KGWDGDDK.....", "...KWDGDKK......", "...KWDKK........",
+			"..KWKK..........", ".KLK............", "..K.............", "................",
+		], {"K": Color("#203f3c"), "D": Color("#376858"), "G": Color("#64a88d"), "L": Color("#9ed8b9"), "W": Color("#e9f7dc")})
 	if id == "mat_night_frost_fruit":
 		return _draw_grid([
 			"................",
@@ -707,7 +737,8 @@ static func _build_procedural_icon(id: String) -> Texture2D:
 			"................",
 			"................",
 		], {"D": Color("#233352"), "B": Color("#55c0eb"), "C": Color("#8ce8ff"), "W": Color("#eefbff")})
-	if id == "frost_juice":
+	if id in ["frost_juice", "gravity_juice"]:
+		var gravity := id == "gravity_juice"
 		return _draw_grid([
 			"................",
 			"......KKKK......",
@@ -725,7 +756,7 @@ static func _build_procedural_icon(id: String) -> Texture2D:
 			".....GGGGGG.....",
 			"................",
 			"................",
-		], {"K": Color("#996d44"), "G": Color("#cfefff"), "B": Color("#58c4ee"), "C": Color("#8ce8ff"), "W": Color("#f0fcff")})
+		], {"K": Color("#996d44"), "G": Color("#cfefff"), "B": Color("#685787") if gravity else Color("#58c4ee"), "C": Color("#a99ac7") if gravity else Color("#8ce8ff"), "W": Color("#f0fcff")})
 	if id == "mat_ink_sac":
 		return _draw_grid([
 			"................",
@@ -1089,6 +1120,9 @@ static func _build_procedural_icon(id: String) -> Texture2D:
 			"................",
 			"................",
 		], {"D": Color("#3d4a6e"), "B": Color("#c89c57"), "C": Color("#7d95cf"), "L": Color("#a9c0f5"), "H": Color("#d5e2ff"), "W": Color("#f5f9ff")})
+	var def := ItemDatabase.get_item(id)
+	if def != null and def.is_liquid:
+		return get_dynamic_bottle_icon(def.effects, 1.0)
 	var mod_specs := _ModuleCatalog.get_module_specs()
 	if mod_specs.has(id):
 		return _build_wand_module_icon(id, mod_specs[id] as Dictionary)
@@ -1386,6 +1420,63 @@ static func _wand_module_grid_for(icon_group: String, port_count: int) -> Array[
 				"....DDSSSSSD....",
 				"......DDDDD.....",
 				"................",
+				"................",
+			]
+		"companion":
+			return [
+				"................",
+				".............DD.",
+				"..........DDDLWD",
+				".......DDDMLHWD.",
+				"......DMLHMD....",
+				"BbDDDDLLMD..DMLD",
+				"BbGLLHHHMMMMHWWD",
+				"BbGWHWWWWWWWWWWD",
+				"BbGWHWWWWWWWWWWD",
+				"BbGLLHHHMMMMHWWD",
+				"BbDDDDLLMD..DMLD",
+				"......DMLHMD....",
+				".......DDDMLHWD.",
+				"..........DDDLWD",
+				".............DD.",
+				"................",
+			]
+		"aftershock":
+			return [
+				"......DDDD......",
+				"....DDLLLLDD....",
+				"...DLMD..DMLD...",
+				"..DLM.DDDD.MLD..",
+				".DLM.DfHHfD.MLD.",
+				"BbDDDfD..DfDDDBb",
+				"BbGMDH.DD.HDMGBb",
+				"BbGHfWDWWDWfHGBb",
+				"BbGHfWDWWDWfHGBb",
+				"BbGMDH.DD.HDMGBb",
+				"BbDDDfD..DfDDDBb",
+				".DLM.DfHHfD.MLD.",
+				"..DLM.DDDD.MLD..",
+				"...DLMD..DMLD...",
+				"....DDLLLLDD....",
+				"......DDDD......",
+			]
+		"ambush":
+			return [
+				"................",
+				"........D.......",
+				".....D..fD......",
+				"..D..MD.HfD.....",
+				"..MD.HMD.HfD....",
+				"BbDMD.HMD.HfDDBb",
+				"BbGHMD.HMD.HfDBb",
+				"BbGWHMD.HMD.HfBb",
+				"BbGWHMD.HMD.HfBb",
+				"BbGHMD.HMD.HfDBb",
+				"BbDMD.HMD.HfDDBb",
+				"..MD.HMD.HfD....",
+				"..D..MD.HfD.....",
+				".....D..fD......",
+				"........D.......",
 				"................",
 			]
 		"scatter":

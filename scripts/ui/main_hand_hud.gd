@@ -316,11 +316,14 @@ func setup(p_inventory: Inventory) -> void:
 	if inventory != null:
 		if inventory.inventory_changed.is_connected(refresh):
 			inventory.inventory_changed.disconnect(refresh)
+		if inventory.wand_charged.is_connected(_redraw_charge):
+			inventory.wand_charged.disconnect(_redraw_charge)
 		if inventory.main_hand_changed.is_connected(_on_main_hand_changed):
 			inventory.main_hand_changed.disconnect(_on_main_hand_changed)
 	inventory = p_inventory
 	if inventory != null:
 		inventory.inventory_changed.connect(refresh)
+		inventory.wand_charged.connect(_redraw_charge)
 		inventory.main_hand_changed.connect(_on_main_hand_changed)
 	refresh()
 
@@ -418,6 +421,10 @@ func _build_slot_tooltip(item: ItemInstance, def: ItemDefinition, slot_idx: int,
 		lines.append("点击或按 %d 切换至主手" % (slot_idx + 1))
 	return "\n".join(lines)
 
+func _redraw_charge() -> void:
+	if inventory.active_hotbar_index < _slot_nodes.size() and inventory.active_hotbar_index >= 0:
+		_slot_nodes[inventory.active_hotbar_index]["inner"].queue_redraw()
+
 func _draw_indicators(slot_idx: int) -> void:
 	if inventory == null or slot_idx < 0 or slot_idx >= _slot_nodes.size():
 		return
@@ -429,6 +436,14 @@ func _draw_indicators(slot_idx: int) -> void:
 		return
 	var inner: Control = _slot_nodes[slot_idx]["inner"]
 	var is_active := slot_idx == inventory.active_hotbar_index
+	if is_active and def.is_wand() and inventory.is_wand_charged() and not item.is_broken():
+		var assembly: Dictionary = item.states.get(WandAssembly.STATE_KEY, {})
+		for part in assembly.get("modules", []):
+			if part.get("item_id") == "mod_ambush":
+				var circuit := WandAssembly.evaluate_circuit(item)
+				if circuit.is_ready and circuit.lit_cells.has("%d,%d" % [part.col, part.row]):
+					inner.draw_rect(Rect2(Vector2.ZERO, inner.size).grow(-2), Color("#ffd46a"), false, 2)
+					break
 	if def.is_container or def.is_chargeable_weapon() or def.is_wand():
 		var capacity := item.get_channel_capacity()
 		var total_units := item.get_contents_total_units()

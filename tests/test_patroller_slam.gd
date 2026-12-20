@@ -73,7 +73,7 @@ func check_collapse_skin() -> void:
 	enemy.setup()
 	enemy._enter(Patroller.Mode.SLAM_WINDUP)
 	enemy.advance_collapse(3.5, true)
-	var parts := enemy.find_children("*", "MeshInstance3D", true, false)
+	var parts := enemy._case.find_children("*", "MeshInstance3D", true, false)
 	var half_faded := true
 	for part: MeshInstance3D in parts:
 		var material := part.material_override as ShaderMaterial
@@ -98,7 +98,7 @@ func real_court() -> void:
 	level.add_child(stats)
 	level.add_child(player)
 	player.setup(stats,null,null)
-	var altar := get_first_node_in_group("cognition_altars") as Node3D
+	var altar := court.root.get_node("CognitionAltar") as Node3D
 	enemy.position = court.local_ground(Court.ALTAR+Vector2(-3.5,0),gen.sample_height)+Vector3.UP*0.04
 	player.reset_position(court.root.to_global(court.local_ground(Court.ALTAR+Vector2(3.5,0),gen.sample_height))+Vector3.UP*0.04)
 	var opened := false

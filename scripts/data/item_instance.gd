@@ -421,6 +421,7 @@ func get_inspection_mixture_properties() -> String:
 	var lines := PackedStringArray([String(data["title"])])
 	for entry in data["entries"]:
 		lines.append("  · %s %s" % [String(entry["label"]), String(entry["value_text"])])
+	lines.append("在「捣药」界面可查看配方、原料和药液性质。")
 	return "\n".join(lines)
 
 func get_drink_sample(units: float) -> Dictionary:
@@ -483,6 +484,9 @@ static func describe_component(properties: Dictionary) -> PackedStringArray:
 
 static func describe_dose_effects(properties: Dictionary) -> PackedStringArray:
 	var descriptions := PackedStringArray()
+	var purify := float(properties.get("purify", 0.0))
+	if purify > 0.0:
+		descriptions.append("当前所有状态减弱 %s%%" % _format_inspection_number(minf(purify, 1.0) * 100.0))
 	var healing := float(properties.get("heal", 0.0))
 	if healing > 0.0:
 		descriptions.append("持续恢复 %s" % format_weight(healing))

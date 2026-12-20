@@ -14,7 +14,8 @@ WIKI = ROOT / "docs" / "wiki"
 GROUPS = ("野外材料", "种子", "研究与知识", "液体", "近战工具", "法杖", "容器与研磨器具", "制作设施")
 NAMES = {"cut": "切割", "pick": "镐力", "hammer": "锤力", "impact": "冲击", "damage_strength": "直接伤害",
          "heal_fraction": "恢复", "wet": "潮湿", "agility": "敏捷", "adhesion": "黏附",
-         "extension": "延展", "contraction": "收缩", "burning": "燃烧", "flammable": "易燃"}
+         "extension": "延展", "contraction": "收缩", "burning": "燃烧", "flammable": "易燃",
+         "gravity": "重力", "purify": "净化"}
 KINDS = {"craft": "锻造", "alchemy": "精炼", "mortar": "研磨"}
 
 

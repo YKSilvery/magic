@@ -6,6 +6,7 @@ const PLANT_SCENES := {
 	"thorn_seed": preload("res://scenes/world/thorn_sapling.tscn"),
 }
 const Portal := preload("res://scripts/world/portal_ruin.gd")
+const Experimental := preload("res://scripts/world/experimental_altar.gd")
 const REPAIRED_MESSAGE := "传送门已修复，走入蓝色薄膜选择目的地"
 const MECHANISM_VISUAL_RANGE := 32.0
 const OUT_OF_REACH := "请选择身旁一块空旷的草地或泥土。"
@@ -157,6 +158,53 @@ func _restore_mechanism(id: String, state: int, animated: bool) -> void:
 			mechanism.apply_fixture_state(state, animated)
 			return
 
+# Reserve on payment, not on opening the panel. A paid draw can be picked
+# up at another altar, so only the owner may retire the original prototype.
+func request_exchange(altar: Experimental, item: String) -> bool:
+	if not get_parent().active():
+		return false
+	_refresh_world()
+	var key := altar.site_id()
+	if _locks.has(key) or _has_pending(key) or not altar.reserved_by.is_empty():
+		_notice("这座祭坛已有待领取的构件。")
+	elif multiplayer.is_server():
+		get_parent().game.research_ui.begin_exchange(altar, item, "local")
+	else:
+		_sequence += 1
+		_pending[_sequence] = {"action": key, "module": item}
+		_request.rpc_id(1, _loaded_key, _sequence, key, altar.global_position, "")
+	return true
+
+func on_exchange_claimed(altar: Experimental) -> void:
+	if not get_parent().active():
+		return
+	_refresh_world()
+	if multiplayer.is_server():
+		_broadcast_spent(altar.site_id())
+	else:
+		_claim_exchange.rpc_id(1, _loaded_key, altar.site_id())
+
+@rpc("any_peer", "call_remote", "reliable")
+func _claim_exchange(world_key: String, site: String) -> void:
+	var peer := multiplayer.get_remote_sender_id()
+	if not multiplayer.is_server() or not get_parent().ready_peers.has(peer) or world_key != _loaded_key:
+		return
+	var altar := Experimental.find_site(get_tree(), site) as Experimental
+	if altar != null and altar.reserved_by == get_parent().peer_save_key(peer):
+		altar.consume()
+		_broadcast_spent(site)
+
+func _broadcast_spent(site: String) -> void:
+	for peer in get_parent().ready_peers:
+		_receive_spent.rpc_id(peer, _loaded_key, site)
+
+@rpc("authority", "call_remote", "reliable")
+func _receive_spent(world_key: String, site: String) -> void:
+	if world_key == _loaded_key:
+		var altar := Experimental.find_site(get_tree(), site) as Experimental
+		if altar != null:
+			altar.consume()
+
 func request_repair(gate: Portal) -> bool:
 	if not get_parent().active():
 		return false
@@ -218,6 +266,9 @@ func _request(world_key: String, sequence: int, action: String, point: Vector3, 
 		accepted = PLANT_SCENES.has(seed_id) and not hit.is_empty() and not game.collapse_controller.is_position_collapsed(hit.position) and game.world_controller.can_place_fixture(hit, actor.global_position)
 		if accepted:
 			point = hit.position
+	elif accepted and action.begins_with("altar:"):
+		var altar := Experimental.find_site(get_tree(), action) as Experimental
+		accepted = altar != null and altar.reserved_by.is_empty() and altar.available_to(actor)
 	elif accepted:
 		var gate := _get_portal(action)
 		accepted = gate != null and gate.can_repair_from(actor.global_position)
@@ -232,6 +283,15 @@ func _authorized(world_key: String, sequence: int, accepted: bool) -> void:
 	var request: Dictionary = _pending[sequence]
 	_pending.erase(sequence)
 	_refresh_world()
+	if request.has("module"):
+		if not accepted:
+			_notice("这座实验祭坛暂时无法使用。")
+			return
+		var altar := Experimental.find_site(get_tree(), request.action) as Experimental
+		var paid: bool = world_key == _loaded_key and altar != null and get_parent().active() \
+			and get_parent().game.research_ui.begin_exchange(altar, request.module, "local")
+		_finish.rpc_id(1, sequence, request.action, paid)
+		return
 	if not accepted or world_key != _loaded_key or not get_parent().active():
 		_notice(OUT_OF_REACH if request.action == "plant" else "这座传送门暂时无法修复。")
 		if accepted:
@@ -259,6 +319,10 @@ func _finish(sequence: int, action: String, spent: bool) -> void:
 	if spent and reservation.world == _loaded_key:
 		if action == "plant":
 			_commit_plant(reservation.point, reservation.seed_id)
+		elif action.begins_with("altar:"):
+			var altar := Experimental.find_site(get_tree(), action) as Experimental
+			if altar != null:
+				altar.reserved_by = get_parent().peer_save_key(peer)
 		else:
 			_commit_repair(action)
 
@@ -327,6 +391,10 @@ func _send_snapshot(peer: int) -> void:
 				lanterns[_position_key(lantern.global_position)] = true
 	# Spring volume changes continuously, so never store a stale copy in history.
 	var payload := state.duplicate()
+	var spent: Array[String] = []
+	for tent in get_tree().get_nodes_in_group("spent_altar_tents"):
+		spent.append(_position_key(tent.global_position))
+	payload["spent_altars"] = spent
 	payload["springs"] = Spring.capture_all(get_tree())
 	_receive_snapshot.rpc_id(peer, _loaded_key, payload)
 	_ready_sent[peer] = _loaded_key
@@ -367,6 +435,9 @@ func _receive_debug_spawn(key: String, index: int, kind: String, point: Vector3)
 		_debug_spawn_count += 1
 
 func _restore(state: Dictionary) -> void:
+	for tent in get_tree().get_nodes_in_group("altar_tents"):
+		if _position_key(tent.global_position) in state.get("spent_altars", []):
+			tent.get_node("ExperimentalAltar").consume(false)
 	if state.has("springs"):
 		Spring.restore_all(get_tree(), state.springs)
 	var entries: Array = state.get("debug_spawns", [])

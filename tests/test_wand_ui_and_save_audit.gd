@@ -32,7 +32,7 @@ func _approx(a: float, b: float, eps: float = 0.001) -> bool:
 	return absf(a - b) <= eps
 
 
-func _all_52_module_ids() -> Array[String]:
+func _all_module_ids() -> Array[String]:
 	var ids: Array[String] = []
 	ids.append_array(STARTER_IDS)
 	ids.append_array(_WandModuleCatalog.get_module_ids_by_rarity("all"))
@@ -61,7 +61,7 @@ func _initialize() -> void:
 
 func _run_all() -> void:
 	_test_item_database_and_recipes()
-	_test_pixel_icons_all_52()
+	_test_pixel_icons_all_modules()
 	_test_save_roundtrip_modules_and_complex_wand()
 	await _test_wand_assembly_ui_audit()
 	_test_developer_console_test_modules()
@@ -74,12 +74,12 @@ func _run_all() -> void:
 # 1. ItemDatabase & Recipe Integrity
 # =============================================================================
 func _test_item_database_and_recipes() -> void:
-	var all_52 := _all_52_module_ids()
-	_check(all_52.size() == 52, "total wand modules == 52 (got %d)" % all_52.size())
+	var all_ids := _all_module_ids()
+	_check(all_ids.size() == _WandModuleCatalog.get_all_module_specs().size(), "wand module count matches catalog (got %d)" % all_ids.size())
 
-	# Check uniqueness of all 52 module IDs
+	# Check uniqueness of all module IDs
 	var seen_mod := {}
-	for id in all_52:
+	for id in all_ids:
 		_check(not seen_mod.has(id), "no duplicate module id: %s" % id)
 		seen_mod[id] = true
 
@@ -95,8 +95,8 @@ func _test_item_database_and_recipes() -> void:
 			_check(not def.display_name.is_empty(), "item %s has display_name" % iid)
 			_check(def.mass_kg >= 0.0, "item %s has non-negative mass_kg" % iid)
 
-	# Check all 52 wand modules specifically
-	for id in all_52:
+	# Check all wand modules specifically
+	for id in all_ids:
 		var def := ItemDatabase.get_item(id)
 		_check(def != null, "module %s registered in ItemDatabase" % id)
 		if def == null:
@@ -139,19 +139,19 @@ func _test_item_database_and_recipes() -> void:
 
 
 # =============================================================================
-# 2. PixelIcons Audit (all 52 modules + cache collision check)
+# 2. PixelIcons Audit (all modules + cache collision check)
 # =============================================================================
-func _test_pixel_icons_all_52() -> void:
-	var all_52 := _all_52_module_ids()
+func _test_pixel_icons_all_modules() -> void:
+	var all_ids := _all_module_ids()
 	var catalog_specs := _WandModuleCatalog.get_module_specs()
 
 	# Verify no cache collision with any other ItemDatabase item
 	var pre_icons := {}
 	for iid in ItemDatabase.get_all_item_ids():
-		if not (iid in all_52):
+		if not (iid in all_ids):
 			pre_icons[iid] = _PixelIcons.get_icon(iid)
 
-	for id in all_52:
+	for id in all_ids:
 		var tex := _PixelIcons.get_icon(id)
 		_check(tex != null, "PixelIcons.get_icon(%s) != null" % id)
 		if tex == null:
@@ -182,7 +182,7 @@ func _test_pixel_icons_all_52() -> void:
 	# Verify no cache collision with any other ItemDatabase item
 	for iid in pre_icons:
 		var after_t := _PixelIcons.get_icon(iid)
-		_check(after_t == pre_icons[iid], "ItemDatabase item %s icon unchanged after loading 52 modules" % iid)
+		_check(after_t == pre_icons[iid], "ItemDatabase item %s icon unchanged after loading all modules" % iid)
 		if not String(iid).begins_with("test_liquid_"):
 			_check(after_t != null, "ItemDatabase item %s has non-null icon" % iid)
 
@@ -191,8 +191,8 @@ func _test_pixel_icons_all_52() -> void:
 # 3. ItemInstance & Complex Wand Save/Load JSON Round-Trip
 # =============================================================================
 func _test_save_roundtrip_modules_and_complex_wand() -> void:
-	# Every one of the 52 modules round-trips as an inventory ItemInstance via JSON
-	for id in _all_52_module_ids():
+	# Every one of the modules round-trips as an inventory ItemInstance via JSON
+	for id in _all_module_ids():
 		var inst := ItemInstance.new(id, 3, 87.5)
 		var raw := _SaveManager.serialize_item_instance(inst)
 		var json_str := JSON.stringify(raw)
@@ -283,18 +283,18 @@ func _test_save_roundtrip_modules_and_complex_wand() -> void:
 # 4. WandAssemblyUI Audit (ports, couplers, emblems, telemetry, tooltips)
 # =============================================================================
 func _test_wand_assembly_ui_audit() -> void:
-	var all_52 := _all_52_module_ids()
+	var all_ids := _all_module_ids()
 	var catalog_specs := _WandModuleCatalog.get_module_specs()
 
-	# 4a. Rotated ports match WandAssembly.get_rotated_ports for all 52 modules x 4 rotations
-	for id in all_52:
+	# 4a. Rotated ports match WandAssembly.get_rotated_ports for all modules x 4 rotations
+	for id in all_ids:
 		for rot in range(4):
 			var ui_ports := _WandAssemblyUI._get_ui_rotated_ports(id, rot)
 			var wa_ports := WandAssembly.get_rotated_ports(id, rot)
 			_check(ui_ports == wa_ports, "UI rotated ports match WandAssembly for %s rot=%d" % [id, rot])
 
-	# 4b. Rarity colors for all 52 modules (starter + catalog)
-	for id in all_52:
+	# 4b. Rarity colors for all modules (starter + catalog)
+	for id in all_ids:
 		var expected_rarity := _WandModuleCatalog.get_rarity(id)
 		var expected_col: Color = _WandModuleCatalog.RARITY_COLORS[expected_rarity]
 		var ui_col := _WandAssemblyUI._get_ui_rarity_color(id, Color.MAGENTA)
@@ -333,8 +333,8 @@ func _test_wand_assembly_ui_audit() -> void:
 	root.add_child(ui)
 	ui.setup(inv)
 
-	# Test tooltips for all 52 modules (bag + placed)
-	for id in all_52:
+	# Test tooltips for all modules (bag + placed)
+	for id in all_ids:
 		var inst := ItemInstance.new(id, 2)
 		var bag_tip := ui._build_bag_item_tooltip(inst, "module")
 		_check(not String(bag_tip.get("title", "")).is_empty(), "bag tooltip title non-empty for %s" % id)
@@ -409,14 +409,14 @@ func _test_wand_assembly_ui_audit() -> void:
 	_check(ui._status_lbl.text == "液路畅通", "mod_flame_core status == 液路畅通")
 	_check(ui._val_pattern_lbl.text.contains("单束"), "mod_flame_core pattern contains 单束")
 
-	# 4f. Render test: draw all 52 modules at 88x88 and 48x48 across all 4 rotations on a Control canvas
-	var draw_probe := _DrawProbe.new(all_52)
+	# 4f. Render test: draw all modules at 88x88 and 48x48 across all 4 rotations on a Control canvas
+	var draw_probe := _DrawProbe.new(all_ids)
 	root.add_child(draw_probe)
 	draw_probe.queue_redraw()
 	await process_frame
 	await process_frame
-	_check(draw_probe.drawn_calls == 52 * 4 * 2,
-		"draw_pipe_module rendered all 52 modules x 4 rots x 2 sizes (got %d)" % draw_probe.drawn_calls)
+	_check(draw_probe.drawn_calls == all_ids.size() * 4 * 2,
+		"draw_pipe_module rendered all modules x 4 rots x 2 sizes (got %d)" % draw_probe.drawn_calls)
 
 	draw_probe.queue_free()
 	ui.queue_free()
@@ -486,9 +486,9 @@ func _test_developer_console_test_modules() -> void:
 	var expected_counts := {
 		"craftable": 5,
 		"common": 18,
-		"uncommon": 16,
+		"uncommon": 22,
 		"rare": 13,
-		"all": 52,
+		"all": 58,
 	}
 	for rarity in expected_counts:
 		var ids: Array[String] = []
@@ -526,7 +526,7 @@ func _test_developer_console_test_modules() -> void:
 	# Case-insensitive
 	g.inventory.reset()
 	var out_upper := console.execute(PackedStringArray(["test_modules", "ALL"]))
-	_check(out_upper.contains("共 52 件") and out_upper.contains("背包 52 件"),
+	_check(out_upper.contains("共 58 件") and out_upper.contains("背包 58 件"),
 		"console.execute(test_modules ALL) works case-insensitively (got %s)" % out_upper)
 
 	root.remove_child(g.player)

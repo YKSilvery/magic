@@ -800,9 +800,13 @@ func _refresh_telemetry() -> void:
 				pattern_text += " · %.2fs" % delay_s
 		else:
 			var max_pierce := 0
+			var companion_count := 0
 			var forms_seen := {}
 			var has_delay := false
 			for s in streams:
+				if s.get("is_companion", false):
+					companion_count += 1
+					continue
 				max_pierce = maxi(max_pierce, int(s.get("pierce_count", 0)))
 				forms_seen[WandAssembly.get_form_label(String(s.get("form", WandAssembly.FORM_BOLT)))] = true
 				if float(s.get("delay_s", 0.0)) > 0.01:
@@ -812,7 +816,13 @@ func _refresh_telemetry() -> void:
 				var only_form := String(forms_seen.keys()[0])
 				if only_form != "液弹":
 					form_suffix = only_form
-			if max_pierce > 0:
+			if companion_count > 0:
+				pattern_text = "一主两副" if streams.size() == 3 else "%d主%d副" % [streams.size() - companion_count, companion_count]
+				if not form_suffix.is_empty():
+					pattern_text += " · " + form_suffix
+				if max_pierce > 0:
+					pattern_text += " (+%d)" % max_pierce
+			elif max_pierce > 0:
 				pattern_text = "%d束集束%s (+%d)" % [streams.size(), form_suffix, max_pierce]
 			else:
 				pattern_text = "%d束分流%s" % [streams.size(), form_suffix]

@@ -22,10 +22,13 @@ static func solution(effects: Dictionary, units: float, density: float) -> Dicti
 	if _standards.is_empty():
 		for id in ItemDatabase.get_liquid_ids_for_layer(999):
 			var def := ItemDatabase.get_item(id)
-			_standards[def.effects] = def
-	var standard: ItemDefinition = _standards.get(effects)
-	if standard != null and absf(standard.mass_kg - density) < 1e-12:
-		return {standard.id: units}
+			# Equal concentrations can have different densities (e.g. gravity liquids).
+			if not _standards.has(def.effects):
+				_standards[def.effects] = []
+			_standards[def.effects].append(def)
+	for standard: ItemDefinition in _standards.get(effects, []):
+		if absf(standard.mass_kg - density) < 1e-12:
+			return {standard.id: units}
 	var key := PROFILE + JSON.stringify([density, effects], "", true, true)
 	return {key: units}
 

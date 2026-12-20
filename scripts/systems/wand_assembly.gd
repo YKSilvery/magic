@@ -262,7 +262,7 @@ static func create_starter_simple_wand() -> ItemInstance:
 	ensure_assembly(wand)
 	for col in range(3):
 		place_module(wand, "pipe_straight", col, 1, 0, false)
-	var vial := ItemInstance.new("glass_vial", 1, 100.0, {"bubble_water": 1.0})
+	var vial := ItemInstance.new("glass_vial", 1, 100.0, {"bubble_water": 3.0})
 	set_inlet_bottle(wand, vial, 0)
 	return wand
 
@@ -555,6 +555,11 @@ static func apply_module_to_packet(packet: Dictionary, spec: Dictionary, cell_ke
 	var mods: Variant = spec.get("modifiers", {})
 	if mods is Dictionary and not (mods as Dictionary).is_empty():
 		var m: Dictionary = mods
+		if m.has("companion"):
+			out["companion"] = m["companion"]
+		if m.has("idle_power") and not out.has("charged"):
+			out["charged"] = true
+			out["potency_mult"] = float(out["potency_mult"]) * float(m["idle_power"])
 		out["dose_mult"] = float(out["dose_mult"]) * float(m.get("dose_mult", 1.0))
 		out["consume_mult"] = maxf(0.05, float(out.get("consume_mult", 1.0)) * float(m.get("consume_mult", 1.0)))
 		out["potency_mult"] = float(out["potency_mult"]) * float(m.get("potency_mult", 1.0))
@@ -676,7 +681,8 @@ static func _make_builtin_delivery_spec(ref: Dictionary) -> Dictionary:
 		"builtin_dose": b_dose,
 		"power_scale": 1.0,
 		"potency_mult": 1.0,
-		"delay_s": 0.0,
+		"delay_s": float(ref.get("delay_s", 0.0)),
+		"hit_damage_ratio": float(ref.get("hit_damage_ratio", 0.0)),
 		"angle_offset_deg": 0.0,
 		"merged_count": 1,
 		"pierce_count": 0,
@@ -776,6 +782,26 @@ static func _expand_delivery_split_and_burst(
 	else:
 		for fan_s in fan_specs:
 			out.append(fan_s)
+
+	# Expand once, after real fan/burst costs and triggers have been computed.
+	var companion: Dictionary = base_spec.get("companion", {})
+	if not companion.is_empty():
+		for i in range(out.size()):
+			var main := out[i]
+			for sign_dir in [-1.0, 1.0]:
+				var side := main.duplicate()
+				side["form"] = FORM_BOLT
+				side["angle_offset_deg"] = float(main.get("angle_offset_deg", 0.0)) + sign_dir * float(companion["angle_deg"])
+				side["power_scale"] = float(main["power_scale"]) * float(companion["power"])
+				side["consume_dose_units"] = 0.0
+				side["recoil"] = 0.0
+				side["self_damage"] = 0.0
+				side["self_leak_dose"] = 0.0
+				side["triggers"] = {}
+				side["drip_interval_s"] = 0.0
+				side.erase("companion")
+				side["is_companion"] = true
+				out.append(side)
 	return out
 
 
@@ -853,6 +879,7 @@ static func _packet_to_delivery_spec(
 		"consume_dose_units": consume_dose,
 		"consume_mult": consume_mult,
 		"power_scale": potency,
+		"companion": packet.get("companion", {}),
 		"potency_mult": potency,
 		"delay_s": maxf(0.0, float(packet.get("delay_s", 0.0))),
 		"angle_offset_deg": float(packet.get("angle_add_deg", 0.0)),
@@ -997,6 +1024,7 @@ static func _build_streams_from_outlets(
 		var extra_bounce := 0
 		var merged_effect_ops: Array[Dictionary] = []
 		var merged_op_counts := {}
+		var merged_companion := {}
 		var merged_split_fan := {}
 		var merged_burst := {}
 		var merged_hv := {}
@@ -1060,6 +1088,8 @@ static func _build_streams_from_outlets(
 					if int(local_counts[ok]) > int(merged_op_counts.get(ok, 0)):
 						merged_op_counts[ok] = int(local_counts[ok])
 						merged_effect_ops.append(op)
+			if p.has("companion"):
+				merged_companion = p["companion"]
 			var p_sf: Variant = p.get("split_fan", {})
 			if p_sf is Dictionary and not (p_sf as Dictionary).is_empty():
 				if merged_split_fan.is_empty() or int((p_sf as Dictionary).get("count", 1)) > int(merged_split_fan.get("count", 1)):
@@ -1158,6 +1188,7 @@ static func _build_streams_from_outlets(
 			"consume_dose_units": consume_dose_units,
 			"consume_mult": consume_mult,
 			"power_scale": power_scale,
+			"companion": merged_companion,
 			"potency_mult": potency_mult,
 			"pierce_count": pierce_count,
 			"angle_offset_deg": angle_add,
@@ -1342,13 +1373,9 @@ static func _trace_circuit_pass(
 				if coupler_cfg.has("builtin_effects"):
 					packet = apply_module_to_packet(packet, spec, ckey)
 					var b_refs: Array = packet.get("coupler_refs", [])
-					b_refs.append({
-						"ckey": ckey,
-						"mode": String(coupler_cfg.get("mode", "on_hit")),
-						"builtin_form": String(coupler_cfg.get("builtin_form", FORM_NOVA)),
-						"builtin_effects": (coupler_cfg.get("builtin_effects", {}) as Dictionary).duplicate(true),
-						"builtin_dose": float(coupler_cfg.get("builtin_dose", 0.12)),
-					})
+					var builtin_ref := coupler_cfg.duplicate(true)
+					builtin_ref["ckey"] = ckey
+					b_refs.append(builtin_ref)
 					packet["coupler_refs"] = b_refs
 				elif coupler_cfg.has("payload_dirs") and coupler_cfg["payload_dirs"] is Dictionary:
 					var pdirs: Dictionary = coupler_cfg["payload_dirs"]
@@ -1504,7 +1531,7 @@ static func _trace_circuit_pass(
 	}
 
 
-static func evaluate_circuit(wand: ItemInstance, extra_module_specs: Dictionary = {}) -> Dictionary:
+static func evaluate_circuit(wand: ItemInstance, extra_module_specs: Dictionary = {}, idle_charged := false) -> Dictionary:
 	var empty_result := {
 		"streams": [] as Array[Dictionary],
 		"cast_plan": _build_cast_plan([] as Array[Dictionary], false),
@@ -1550,10 +1577,15 @@ static func evaluate_circuit(wand: ItemInstance, extra_module_specs: Dictionary 
 		var rot := int(m.get("rot", 0))
 		var ckey := _cell_key(c, r)
 		ports_map[ckey] = get_rotated_ports(item_id, rot, extra_module_specs)
+		var module_spec := get_module_spec(item_id, extra_module_specs)
+		var stateful: Dictionary = module_spec.get("stateful", {})
+		if idle_charged and stateful.get("kind") == "idle_charge":
+			module_spec = module_spec.duplicate()
+			module_spec["modifiers"] = {"idle_power": stateful["power"]}
 		module_map[ckey] = {
 			"item_id": item_id,
 			"rot": rot,
-			"spec": get_module_spec(item_id, extra_module_specs),
+			"spec": module_spec,
 		}
 
 	var has_bottle := false

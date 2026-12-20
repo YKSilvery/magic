@@ -2,6 +2,7 @@ extends RefCounted
 ## Shared by the generator and the headless survey. Categories describe physical
 ## content, never a chance of player interest. Unknown content cannot fill a gap.
 const FAMILY := {
+	"mat_gravity_stone": "mineral", "mat_purification_leaf": "plant",
 	"mat_wood": "basic", "mat_moss": "basic", "mat_gel": "basic",
 	"mat_fiber": "basic", "mat_resin": "basic",
 	"mat_crystal": "mineral", "mat_metal": "mineral",

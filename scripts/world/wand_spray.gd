@@ -119,7 +119,7 @@ func _physics_process(delta: float) -> void:
 
 		if _gravity_strength > 0.01 and is_inside_tree():
 			var cone_center := global_position + _dir * (_range_len * 0.5)
-			ALCHEMICAL_FORCES.pull_nearby(get_tree(), cone_center, _range_len * 0.65, 1.25 * _gravity_strength, delta, live_caster, false)
+			ALCHEMICAL_FORCES.pull_nearby(get_tree(), cone_center, _range_len * 0.65, 1.25 * _gravity_strength, delta, live_caster, false, self)
 
 		_tick_accum += delta
 		while _tick_accum >= SPRAY_TICK_INTERVAL and _ticks_remaining > 0:

@@ -1,7 +1,27 @@
 extends RefCounted
 
-const IDS := ["mat_gel", "mat_moss", "mat_resin", "mat_crystal", "mat_wood", "mat_bubble_fruit", "mat_adhesive_fruit", "mat_extension_leaf", "mat_flame_petal", "mat_night_frost_fruit", "mat_ink_sac", "mat_reef_shell"]
+const IDS := ["mat_gel", "mat_moss", "mat_resin", "mat_crystal", "mat_wood", "mat_bubble_fruit", "mat_adhesive_fruit", "mat_extension_leaf", "mat_flame_petal", "mat_night_frost_fruit", "mat_ink_sac", "mat_reef_shell", "mat_gravity_stone", "mat_purification_leaf"]
 const NIGHT_FROST_FRUIT_SCALE := 1.25
+const OUTER_MODELS := {
+	"mat_gravity_stone": preload("res://assets/models/nature/gravity_ore.glb"),
+	"mat_purification_leaf": preload("res://assets/models/nature/purification_herb.glb"),
+}
+static var outer_materials := {}
+
+static func build_outer(root: Node3D, id: String) -> Node3D:
+	var model := (OUTER_MODELS[id] as PackedScene).instantiate() as Node3D
+	for part: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+		if not outer_materials.has(id):
+			var mat := ShaderMaterial.new()
+			mat.shader = preload("res://shaders/collapse_world.gdshader")
+			mat.set_shader_parameter("use_vertex_color", true)
+			mat.set_shader_parameter("use_albedo_tex", true)
+			mat.set_shader_parameter("albedo_tex", part.get_active_material(0).albedo_texture)
+			outer_materials[id] = mat
+		part.material_override = outer_materials[id]
+	root.add_child(model)
+	return model
+
 static var meshes := {}
 static var material: ShaderMaterial
 var surface := SurfaceTool.new()
@@ -60,6 +80,13 @@ const TWIG := [[0, 1], [0.9, 0.82], [1, 0.55]]
 
 func shape(id: String, picked: bool, variant: String = "") -> void:
 	match id:
+		"mat_gravity_stone":
+			form(Vector3.ZERO, 0.74, [[0,0],[0.27,0.82],[0.68,1],[0.91,0.61],[1,0]], Color("#625b78"), 6, Vector3(0.09,0,0), Vector2(0.37,0.33))
+			form(Vector3.ZERO, 0.74, [[0.38,0.88],[0.46,0.96],[0.51,0.93]], Color("#baaedf"), 6, Vector3(0.09,0,0), Vector2(0.37,0.33))
+		"mat_purification_leaf":
+			form(Vector3.ZERO, 0.48, LEAF, Color("#519e86"), 5, Vector3(0.48,0,0), Vector2(0.115,0.28))
+			form(Vector3(0,0.03,0), 0.46, LEAF, Color("#badcc4"), 4, Vector3(0.46,0,0), Vector2(0.14,0.028))
+			form(Vector3(0.22,0.37,0), 0.19, ROUND, Color("#b3e6da"), 6, Vector3.ZERO, Vector2(0.083,0.083))
 		"mat_moss": moss(picked)
 		"mat_gel": gel(picked)
 		"mat_bubble_fruit": bubble_fruit(picked)

@@ -120,28 +120,133 @@ static func apply_gust_burst(tree: SceneTree, center: Vector3, radius: float, st
 			affected += 1
 	return affected
 
-static func pull_nearby(tree: SceneTree, center: Vector3, radius: float, strength: float, dt: float, exclude_node: Node = null, affect_player: bool = true) -> int:
+# A sustained field is not a hit. Sum the vectors before limiting the result, and
+# consume it once per motion step. Never feed a previous drift back into steering.
+class GravityMotion:
+	var impulse := Vector3.ZERO
+	var _current := Vector3.ZERO
+	var last_frame := -1
+
+	func add(dv: Vector3) -> void:
+		var frame := Engine.get_physics_frames()
+		# A source may run after its target. Carry that contribution across one
+		# tick, but never bank forces while an actor is frozen or a replica.
+		if frame != last_frame:
+			impulse = _current if frame == last_frame + 1 else Vector3.ZERO
+			_current = Vector3.ZERO
+			last_frame = frame
+		_current += dv
+		impulse += dv
+
+	func take() -> Vector3:
+		var age := Engine.get_physics_frames() - last_frame
+		var dv := impulse if age == 0 else (_current if age == 1 else Vector3.ZERO)
+		impulse = Vector3.ZERO
+		_current = Vector3.ZERO
+		return dv
+
+	func bend(direction: Vector3, speed: float) -> Vector3:
+		var dv := take()
+		var next := direction * speed + dv
+		return next.normalized() if not dv.is_zero_approx() and not next.is_zero_approx() else direction
+
+	func drift_velocity(drive: Vector3, dt: float) -> Vector3:
+		var drift := take()
+		drift.y = 0.0
+		if drift.is_zero_approx():
+			return Vector3.ZERO
+		var speed := Vector2(drive.x, drive.z).length()
+		# Even a slow walker retains at least 45% of its outward speed.
+		var cap := minf(2.4, speed * 0.55) if speed > 0.001 else 2.4
+		return (drift * (0.10 / dt)).limit_length(cap)
+
+	func slide(body: CharacterBody3D) -> void:
+		var drive := body.velocity
+		var drift := drift_velocity(drive, body.get_physics_process_delta_time())
+		if drift.is_zero_approx():
+			body.move_and_slide()
+			return
+		body.velocity += drift
+		body.move_and_slide()
+		body.velocity.x = drive.x
+		body.velocity.z = drive.z
+
+	func attract_item(body: RigidBody3D, dt: float) -> void:
+		var dv := take()
+		dv.y = clampf(dv.y, -4.0 * dt, 4.0 * dt)
+		var flat := Vector3(dv.x, 0.0, dv.z)
+		if not flat.is_zero_approx():
+			var toward := flat.normalized()
+			var speed := body.linear_velocity.dot(toward)
+			# Overcome static friction once per body (not once per stone). Keep
+			# thrown momentum, but stop accelerating drops already moving inward.
+			var desired := minf(4.5, flat.length() * 0.20 / dt)
+			var gain := minf(maxf(0.0, desired - speed), flat.length() + 8.0 * dt)
+			dv = toward * gain + Vector3.UP * dv.y
+		body.apply_central_impulse(dv.limit_length(36.0 * dt) * body.mass)
+
+static func emit_actor_gravity(actor: Node3D, strength: float, dt: float, radius := 4.8, height := 0.5) -> void:
+	if strength > 0.01 and actor.is_inside_tree() and actor.is_visible_in_tree():
+		pull_nearby(actor.get_tree(), actor.global_position + Vector3.UP * height, radius, 0.9 * strength, dt, actor, true, actor)
+
+# Persistent fields query Jolt's broad phase instead of scanning every drop on
+# the island for each ore. Ray-swept shots have no physics body of their own.
+static func _field_bodies(source: Node3D, center: Vector3, radius: float, affect_player: bool) -> Array[Node3D]:
+	var query := PhysicsShapeQueryParameters3D.new()
+	var sphere := SphereShape3D.new()
+	sphere.radius = radius
+	query.shape = sphere
+	query.transform = Transform3D(Basis.IDENTITY, center)
+	query.collision_mask = 8 | 128 | (4 if affect_player else 0)
+	var out: Array[Node3D] = []
+	for hit in source.get_world_3d().direct_space_state.intersect_shape(query, 256):
+		var body := hit.collider as Node3D
+		# Rooted plants use CharacterBody3D for collision but have no locomotion.
+		if body is CharacterBody3D and body.get("gravity_motion") == null:
+			continue
+		if body != source and not out.has(body) and _is_movable_target(body, affect_player):
+			out.append(body)
+	return out
+
+static func pull_nearby(tree: SceneTree, center: Vector3, radius: float, strength: float, dt: float, exclude_node: Node = null, affect_player: bool = true, source: Node3D = null) -> int:
 	if tree == null or not is_finite(radius) or radius <= 0.001 or not is_finite(strength) or strength <= 0.0 or not is_finite(dt) or dt <= 0.0:
 		return 0
 	var s := clampf(strength, 0.0, 4.0)
 	var pulled := 0
-	for target in _collect_movable_targets(tree, affect_player):
-		if target == exclude_node:
+	var targets := _field_bodies(source, center, radius, affect_player) if source != null else _collect_movable_targets(tree, affect_player)
+	for shot: Node3D in tree.get_nodes_in_group("gravity_projectiles"):
+		if source == null or source.get_world_3d() == shot.get_world_3d():
+			targets.append(shot)
+	for target in targets:
+		if target == exclude_node or target == source or target.is_queued_for_deletion():
+			continue
+		# Suspended loot disables gravity until its hover fades. Skip the pull
+		# before waking the body or accumulating any impulse for later.
+		if target is RigidBody3D and target.gravity_scale == 0.0:
 			continue
 		var to_center := center - target.global_position
 		var dist := to_center.length()
-		if dist > radius or dist < 0.65:
+		if dist > radius or dist < 0.001:
 			continue
 		var falloff := clampf(1.0 - (dist / radius) * 0.55, 0.25, 1.0)
 		var is_player := _is_player(target)
-		var pull_vec := Vector3(to_center.x, 0.0 if is_player else to_center.y * 0.25, to_center.z)
+		var shot := target.is_in_group("gravity_projectiles")
+		var pull_vec := Vector3(to_center.x, to_center.y if shot else 0.0, to_center.z)
+		if target is RigidBody3D and absf(to_center.y) > 0.45:
+			pull_vec.y = to_center.y * 0.25
 		if pull_vec.length_squared() <= 0.0001:
 			continue
 		var pull_dir := pull_vec.normalized()
 		var pull_accel := (14.0 if is_player else 22.0) * s * falloff
-		var max_step := maxf(dist - 0.65, 0.0) * 6.0
+		var max_step := pull_vec.length() * 6.0
 		var dv := pull_dir * minf(pull_accel * dt, max_step)
-		if target is RigidBody3D:
+		var motion := target.get("gravity_motion") as GravityMotion
+		if motion != null:
+			if target is RigidBody3D:
+				target.sleeping = false
+			motion.add(dv)
+			pulled += 1
+		elif target is RigidBody3D:
 			var rb := target as RigidBody3D
 			if rb.freeze:
 				continue
@@ -162,7 +267,7 @@ static func spawn_gravity_well(parent: Node, at: Vector3, radius: float, strengt
 		return null
 	var well := _GravityWell.new()
 	var pull_cb := func(tree: SceneTree, center: Vector3, rad: float, str_val: float, dt: float) -> void:
-		pull_nearby(tree, center, rad, str_val, dt, null, true)
+		pull_nearby(tree, center, rad, str_val, dt, well, true, well)
 	well.configure(maxf(radius, 0.5), clampf(strength, 0.1, 4.0), maxf(duration, 0.1), pull_cb)
 	parent.add_child(well)
 	well.global_position = at

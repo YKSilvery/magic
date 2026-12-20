@@ -5,6 +5,7 @@ const PORT := 29337
 const HOST_SEED := 779340
 const CLIENT_SEED := 826351
 const GAME := preload("res://scenes/main.tscn")
+const Flight := preload("res://scripts/world/thrown_vial.gd")
 
 var failed := false
 
@@ -92,6 +93,11 @@ func run() -> void:
 
 	if host:
 		RecipeUnlockManager.claim_first_win("giant_spore_flower")
+		for site: ResourceNode in get_nodes_in_group("outer_resources"):
+			if site.item_id == ResourceNode.GRAVITY_STONE:
+				for i in 4:
+					InteractionResolver.strike(site, ItemInstance.new("refined_pick"), site.global_position)
+				break
 		session.host_game(PORT)
 		if not check(await wait_for(func(): return session.active(), 5.0), "Host opens a listening session"):
 			quit(1)
@@ -110,15 +116,23 @@ func run_host(game: GameRoot, session: Node) -> void:
 	check(game.world_controller.get_world_seed() == HOST_SEED, "Host retains its world seed")
 	RecipeUnlockManager.claim_first_win("ancient_patroller")
 	var client: Node3D = session.avatars.values()[0]
+	# The host also simulates preplaced supplies in distant tents.
+	var initial_counts := {}
+	for id in ["mat_parts", "mat_crystal", "mat_moss", "mat_bubble_fruit", "mat_night_frost_fruit", "mat_tiger_elytron", "mat_blaze_core", "mat_rhino_horn"]:
+		initial_counts[id] = count_items(id)
 	setup_hunt(game, true)
 	check(await wait_for(func(): return client.held_item.item_id == "ancient_wand", 12.0), "Host sees the equipped client wand")
+	check(await wait_for(func(): return client.gravity_strength > 0.2, 3.0), "Host sees the client's gravity status")
+	var items := game.world_controller.get_world_items_parent()
+	check(await wait_for(func(): return items.get_children().any(func(n): return n is Flight and n._visual_only and n._gravity_strength > 0.5), 5.0), "Host simulates the client's flying gravity vial")
+	check(await wait_for(func(): return items.get_children().filter(func(n): return n is AlchemicalForces._GravityWell).size() == 1, 4.0), "Host receives one well at the client's vial impact")
 	check(await wait_for(func(): return client.held_item.item_id.is_empty(), 12.0), "Host sees the client return to empty hand")
 	check(client is CollisionObject3D and client.is_in_group("network_players"), "Remote player is a collidable world actor")
 	check(await wait_for(func(): return absf(client.body_mass - 60.0) < 0.01, 20.0), "Host sees the injured client before healing")
 	check(await wait_for(func(): return spy.drops.has("mat_night_frost_fruit") and spy.drops.has("mat_moss") and spy.drops.has("mat_parts") and spy.drops.has("mat_tiger_elytron") and spy.drops.has("mat_blaze_core") and spy.drops.has("mat_rhino_horn"), 15.0), "Host resolves all six client kills")
 	print("Host drops ", spy.drops)
-	for id in ["mat_parts", "mat_crystal", "mat_moss", "mat_bubble_fruit", "mat_night_frost_fruit", "mat_tiger_elytron", "mat_blaze_core", "mat_rhino_horn"]:
-		check(count_items(id) == int(spy.drops.get(id, -1)), "Host physical count matches one payout for " + id)
+	for id in initial_counts:
+		check(count_items(id) - initial_counts[id] == int(spy.drops.get(id, -1)), "Host physical count matches one payout for " + id)
 	var applied := InteractionResolver.apply_sample(client, {"mat_gel": 1.0}, 1.0, {"source": "法杖飞弹"})
 	check(is_equal_approx(float(applied.get("heal_fraction", 0)), 0.04), "Host submits a 4 kg healing dose")
 	check(await wait_for(func(): return session.ready_peers.is_empty() and session.avatars.is_empty(), 35.0),
@@ -133,12 +147,20 @@ func run_client(game: GameRoot, session: Node) -> void:
 	), "Client adopts the host seed and observes the host avatar"):
 		return
 	var targets := setup_hunt(game, false)
+	game.slime_stats.effects.stack("gravity", 0.8)
 	var expect_control := OS.get_cmdline_user_args().has("--expect-host-control")
 	check(Loot.trial_enabled() == (not expect_control), "Client follows the host hunt table")
 	game.inventory.add_item("ancient_wand", 1)
 	game.inventory.equip_to_main_hand_from_stack(game.inventory.stacks.size() - 1)
 	await create_timer(1.0).timeout
 	game.inventory.unequip_main_hand()
+	var vial := ItemInstance.new("glass_vial", 1, 100.0, {"gravity_juice": 1.0})
+	game.inventory.add_instance(vial)
+	game.inventory.equip_to_main_hand_from_stack(game.inventory.stacks.find(vial))
+	game.vial_aim.begin(vial)
+	var aim := game.player.global_position + Vector3.LEFT * 9.0
+	check(game.vial_aim.release(game.inventory, game.player, aim, game.world_controller), "Client throws a gravity vial")
+	check(await wait_for(func(): return game.world_controller.outer_resource_delta().values().has(0.0), 4.0), "Late join receives ore depleted before hosting")
 	check(RecipeUnlockManager.is_unlocked("mortar_spore_toxin"), "Late join receives earlier first wins")
 	check(RecipeUnlockManager.is_unlocked("craft_refined_pick") and RecipeUnlockManager.is_unlocked("craft_refined_axe"), "Live first win unlocks the full bundle on client")
 	if not check(await wait_for(func(): return get_first_node_in_group("frost_bats") != null and targets[0].mode != AncientLaserPillar.Mode.SEALED, 10.0), "Client sees dynamic frost bat and active pillar"):

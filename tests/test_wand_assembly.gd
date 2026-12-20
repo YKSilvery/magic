@@ -49,12 +49,15 @@ func _test_starter_wand_and_mass() -> void:
 	var eval := WandAssembly.evaluate_circuit(wand)
 	_check(bool(eval.get("is_ready", false)), "starter wand circuit is ready")
 	_check(eval.get("streams", []).size() == 1, "starter wand has 1 straight stream")
-	_check(absf(wand.get_contents_total_units() - 1.0) < 0.001, "starter wand bottle has 1.0 bubble_water")
+	_check(absf(wand.get_contents_total_units() - 3.0) < 0.001, "starter wand holds three units")
+	_check(eval.shots_remaining == 30, "starter straight circuit has 30 shots")
 	_check(absf(wand.get_channel_capacity("contents") - 3.0) < 0.001, "starter wand capacity comes from glass_vial (3.0)")
 
 	var base_mass := wand.get_def().mass_kg
 	var bottle := WandAssembly.get_inlet_bottle(wand, 0)
-	_check(bottle != null, "starter wand has bottle in inlet_0")
+	_check(bottle != null and ItemInstance.Mixture.same_properties(bottle.get_contents_unit_effects(), ItemDatabase.get_item("bubble_water").effects), "starter inlet contains only bubble water")
+	_check(wand.get_inspection_mixture_properties().contains("「捣药」") and bottle.get_inspection_mixture_properties().contains("「捣药」"), "loaded wand and vial details point to brewing")
+	_check(ItemInstance.new("glass_vial").get_inspection_mixture_properties().is_empty(), "empty vial has no brewing hint")
 	var expected_mass := base_mass + bottle.get_total_mass() + 3.0 * ItemDatabase.get_item("pipe_straight").mass_kg
 	_check(absf(wand.get_total_mass() - expected_mass) < 0.001, "starter wand total mass includes chassis + bottle + 3 pipes")
 
@@ -147,6 +150,7 @@ func _test_broken_weapon_preserves_contents_and_blocks_cast() -> void:
 	_check(inv.return_disassembled_item(bottle), "bottle safely returned to inventory")
 	var mods := WandAssembly.remove_all_unlocked_modules(wand)
 	_check(mods.size() == 3, "all 3 straight pipes extracted from broken wand")
+	inv.free()
 
 func _test_sling_pouch_no_infusion() -> void:
 	var sdef := ItemDatabase.get_item("sling_pouch")
@@ -169,6 +173,7 @@ func _test_sling_pouch_no_infusion() -> void:
 	sling.durability = 0.0
 	var shot_broken := inv.take_sling_shot()
 	_check(shot_broken.is_empty(), "broken sling cannot fire")
+	inv.free()
 
 func _test_save_load_roundtrip() -> void:
 	var wand := WandAssembly.create_starter_simple_wand()
@@ -177,7 +182,7 @@ func _test_save_load_roundtrip() -> void:
 	var restored := SaveManager.deserialize_item_instance(data)
 	_check(restored != null and restored.is_broken(), "restored wand keeps broken durability=0")
 	var bottle := WandAssembly.get_inlet_bottle(restored, 0)
-	_check(bottle != null and absf(bottle.get_contents_total_units() - 1.0) < 0.001, "restored wand keeps magazine bottle")
+	_check(bottle != null and absf(bottle.get_contents_total_units() - 3.0) < 0.001, "restored wand keeps magazine bottle")
 	var eval := WandAssembly.evaluate_circuit(restored)
 	_check(bool(eval.get("structural_connected", false)), "restored wand keeps pipe layout")
 	_check(not bool(eval.get("is_ready", true)), "restored broken wand is not ready to fire")

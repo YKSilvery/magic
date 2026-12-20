@@ -9,7 +9,7 @@ const HOMING := "homing"
 const SHOCK := "shock"
 # Operation properties change delivery geometry before contact. Never dispatch them to actors.
 const OPERATION_PROPERTIES := {"extension": "延展", "contraction": "收缩", "homing": "追踪"}
-const INSTANT_PROPERTIES := {"gust": "疾风"}
+const INSTANT_PROPERTIES := {"gust": "疾风", "purify": "净化"}
 const SIGNED_RESTORATION := ["heal", "heal_fraction", "recovery"]
 const RESTORATION_RESPONSES := {"heal": 1.0, "heal_fraction": 1.0, "recovery": 1.0}
 

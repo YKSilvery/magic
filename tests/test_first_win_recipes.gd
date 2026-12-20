@@ -32,7 +32,7 @@ func run() -> void:
 	var loot := Loot.new()
 	root.add_child(loot)
 	loot.add_to_group("world_loot_spawners")
-	check(RecipeUnlockManager.research_choices("mat_wood").is_empty(), "First layer cannot research around mechanical processing")
+	check("craft_refined_pick" not in RecipeUnlockManager.scroll_choices(), "A scroll cannot bypass a current-layer first win")
 	check(RecipeUnlockManager.is_unlocked("craft_advanced_platform"), "Production is independent of combat")
 	for type in [GiantSporeFlower, Floatstone, Patroller]:
 		for i in 2:
@@ -52,9 +52,20 @@ func run() -> void:
 		check(RecipeUnlockManager.is_unlocked(id), "Automatically learned " + id)
 	RecipeUnlockManager.enter_layer(2)
 	check(not RecipeUnlockManager.claim_first_win("ancient_patroller"), "Layer transfer retains victories")
+	check(not RecipeUnlockManager.is_unlocked("craft_reef_flask"), "A forest victory cannot reveal the archipelago recipe")
+	var stone := Floatstone.new()
+	root.add_child(stone)
+	stone.setup()
+	InteractionResolver.resolve(stone, {"damage_strength": 10.0}, {"source": "test", "direct": true})
+	check(RecipeUnlockManager.is_unlocked("craft_reef_flask"), "The first archipelago floatstone teaches the pressure flask")
+	RecipeUnlockManager.claim_first_win("rhino_beetle")
+	check(RecipeUnlockManager.is_unlocked("craft_advanced_tool_belt"), "Rhino victory teaches the advanced tool belt")
 	RecipeUnlockManager.reset_defaults()
 	check(not RecipeUnlockManager.is_unlocked("mortar_spore_toxin") and RecipeUnlockManager.first_win_ids().is_empty(), "New run resets victories and recipes")
 	RecipeUnlockManager.enter_layer(2)
-	check("craft_refined_pick" in RecipeUnlockManager.research_choices("mat_wood"), "Next layer permits catch-up research")
+	var hint := RecipeUnlockManager.unlock_hint("craft_refined_pick")
+	check("首次击败古代巡逻者" in hint and "祭坛" not in hint and not RecipeUnlockManager.is_unlocked("craft_refined_pick"),
+			"Later layers still identify the first victory without directing players to an altar")
+	check("craft_refined_pick" in RecipeUnlockManager.scroll_choices(), "Legacy scrolls retain their later-layer pool")
 	await process_frame
 	quit(int(failures > 0))

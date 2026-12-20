@@ -23,7 +23,14 @@ const EnergyTrenchScript := preload("res://scripts/world/energy_trench.gd")
 const RuinMechanism := preload("res://scripts/world/ruin_mechanism.gd")
 const Hazard := preload("res://scenes/world/hazard_zone.tscn")
 
+const MAX_TARGETS := 64
+const TARGETS := ["dummy", "beetle", "tiger_beetle", "rhino_beetle", "fire_flower", "spore_flower",
+	"giant_frog", "frost_bat", "night_bat", "patroller", "laser_pillar", "floatstone", "bubble_flower", "guide_bug"]
+const TARGET_ALIASES := {"giant_flame_flower": "fire_flower", "giant_spore_flower": "spore_flower",
+	"frog": "giant_frog", "bat": "frost_bat", "shadow_bat": "night_bat", "pillar": "laser_pillar"}
+
 const SPAWN_TYPES := {
+	"tent": "旧帐篷", "old_tent": "旧帐篷",
 	"portal": "传送门遗迹", "chest": "宝箱", "thorn_chest": "干枯荆棘宝箱", "waystone": "指路石灯", "lantern": "指路石灯", "altar": "认知祭坛",
 	"patroller": "古代巡逻者", "beetle": "巨型甲虫", "tiger_beetle": "巨型虎甲虫", "floatstone": "晶能浮石", "bubble_flower": "水泡花",
 	"fire_flower": "巨型火焰花", "giant_flame_flower": "巨型火焰花", "rhino_beetle": "重型独角仙",
@@ -39,17 +46,78 @@ const SPAWN_TYPES := {
 	"simple_workbench": "简易工作台", "advanced_platform": "高级合成平台", "alchemy_workbench": "炼药台",
 }
 const SPAWN_RESOURCES := [
+	ResourceNode.GRAVITY_STONE, ResourceNode.PURIFICATION_LEAF,
 	ResourceNode.ADHESIVE_FRUIT, ResourceNode.EXTENSION_LEAF, ResourceNode.FLAME_PETAL, ResourceNode.NIGHT_FROST_FRUIT,
 	"mat_bubble_fruit", "mat_crystal", "mat_fiber", "mat_gel", "mat_metal",
 	"mat_moss", "mat_parts", "mat_pebble", "mat_resin", "mat_wood",
 ]
 
 const RESOURCE_ALIASES := {
+	"gravity_ore": ResourceNode.GRAVITY_STONE, "purification_herb": ResourceNode.PURIFICATION_LEAF,
 	"metal": "mat_metal", "crystal": "mat_crystal", "fiber": "mat_fiber", "thorns": "mat_fiber",
 	"flame_flower": ResourceNode.FLAME_PETAL, "night_frost": ResourceNode.NIGHT_FROST_FRUIT, "frost_fruit": ResourceNode.NIGHT_FROST_FRUIT,
 }
 
+static func is_target(kind: String) -> bool:
+	return kind in TARGETS or TARGET_ALIASES.has(kind)
+
+# Rows face the camera in the lab. An explicit X/Z always places the first target
+# exactly there, then distributes the rest in rings around that anchor.
+static func spawn_targets(game: GameRoot, kind: String, count: int, point := Vector2.INF) -> int:
+	if not is_target(kind) or count < 1 or count > MAX_TARGETS:
+		return 0
+	var session := game.get_node("CoopSession")
+	if session.active() and not session.multiplayer.is_server():
+		return 0
+	var lab := game.developer_lab
+	var nearby := point == Vector2.INF
+	var player := game.player.global_position
+	var forward := Vector2(0, -1).rotated(-game.camera_rig.yaw_angle) if lab != null else Vector2.DOWN
+	var spacing := 4.5 if kind == "guide_bug" else 2.25
+	var occupied := PackedVector2Array()
+	if nearby:
+		point = Vector2(player.x, player.z) + forward * (5.0 if lab != null else 4.0)
+		for enemy: Node3D in game.get_tree().get_nodes_in_group("enemies"):
+			var pos := enemy.global_position
+			occupied.append(Vector2(pos.x, pos.z))
+	var created := 0
+	var ring := 0
+	var slot := 0
+	for i in MAX_TARGETS * 4:
+		var at := point
+		if nearby:
+			var col: int = [0, -1, 1, -2, 2, -3, 3][i % 7]
+			at += (forward * (i / 7) + forward.orthogonal() * col) * spacing
+			var blocked := false
+			for other in occupied:
+				if at.distance_squared_to(other) < 1.9 * 1.9:
+					blocked = true
+					break
+			if blocked:
+				continue
+		elif i > 0:
+			if slot == ring * 6:
+				ring += 1
+				slot = 0
+			at += Vector2.from_angle(TAU * slot / (ring * 6)) * ring * spacing
+			slot += 1
+		var inside: bool = lab.arena.contains_point(at) if lab != null else game.world_controller.contains_point(at)
+		if not inside:
+			if i == 0 and not nearby:
+				return 0
+			continue
+		var position := Vector3(at.x, 0.0, at.y)
+		position.y = game.world_controller.get_ground_height_at(position)
+		var ok: bool = session.get_node("Fixtures").spawn_debug(kind, position) if session.active() else create(game, kind, position)
+		if not ok:
+			break
+		created += 1
+		if created == count:
+			break
+	return created
+
 static func create(game: GameRoot, kind: String, position: Vector3) -> bool:
+	kind = TARGET_ALIASES.get(kind, kind)
 	var item_id: String = RESOURCE_ALIASES.get(kind, kind)
 	var world := game.world_controller
 	var parent := world.get_world_items_parent()
@@ -63,6 +131,9 @@ static func create(game: GameRoot, kind: String, position: Vector3) -> bool:
 		entity = deposit
 	else:
 		match kind:
+			"tent", "old_tent":
+				entity = preload("res://scenes/world/old_tent.tscn").instantiate() as Node3D
+				entity.rotation.y = PI # Default spawn is south of the player.
 			"warp_core":
 				if game.persistent_base == null or game.persistent_base.warp_core == null:
 					return false
@@ -99,7 +170,7 @@ static func create(game: GameRoot, kind: String, position: Vector3) -> bool:
 				parent.add_child(flower, true)
 				flower.setup(local)
 				return true
-			"spore_flower", "giant_spore_flower":
+			"spore_flower":
 				var flower := GiantSporeFlowerScript.new()
 				flower.name = "DebugGiantSporeFlower"
 				flower.position = local
@@ -109,33 +180,29 @@ static func create(game: GameRoot, kind: String, position: Vector3) -> bool:
 			"guide_bug":
 				var flock: Array = GuideBugScript.spawn_flock(parent, local, 4)
 				return not flock.is_empty()
-			"giant_frog", "frog":
+			"giant_frog":
 				var frog := GiantFrogScript.new()
 				frog.name = "DebugGiantFrog"
 				frog.position = local
 				parent.add_child(frog, true)
 				frog.setup(local, local)
 				return true
-			"frost_bat", "bat":
-				var bat := FrostBatScript.new()
-				bat.name = "DebugFrostBat"
+			"frost_bat", "night_bat":
+				var bat: FrostBat = NightBatScript.new() if kind == "night_bat" else FrostBatScript.new()
+				bat.name = "DebugNightBat" if kind == "night_bat" else "DebugFrostBat"
+				bat.ignore_daylight_despawn = game.developer_lab != null
 				bat.position = local
 				parent.add_child(bat, true)
 				bat.setup()
 				return true
-			"night_bat", "shadow_bat":
-				var bat := NightBatScript.new()
-				bat.name = "DebugNightBat"
-				bat.position = local
-				parent.add_child(bat, true)
-				bat.setup()
-				return true
-			"laser_pillar", "pillar":
+			"laser_pillar":
 				var pillar := AncientLaserPillarScript.new()
 				pillar.name = "DebugAncientLaserPillar"
 				pillar.position = local
 				parent.add_child(pillar, true)
 				pillar.setup()
+				if game.developer_lab != null:
+					pillar.awaken_by_mechanism()
 				return true
 			"guarded_chest", "pillar_chest":
 				_spawn_guarded_chest(world, parent, local)
@@ -145,6 +212,9 @@ static func create(game: GameRoot, kind: String, position: Vector3) -> bool:
 			"hazard":
 				entity = Hazard.instantiate() as Node3D
 			"dummy":
+				if game.developer_lab != null:
+					game.developer_lab.arena.add_dummy(game, position)
+					return true
 				entity = preload("res://scenes/world/training_dummy.tscn").instantiate()
 			"patroller":
 				# The patroller uses its parent's local origin as its patrol area.
@@ -156,7 +226,7 @@ static func create(game: GameRoot, kind: String, position: Vector3) -> bool:
 				patrol_area.add_child(patroller)
 				patroller.setup()
 				return true
-			"fire_flower", "giant_flame_flower", "rhino_beetle":
+			"fire_flower", "rhino_beetle":
 				var elite: Node3D = RhinoScript.new() if kind == "rhino_beetle" else FireFlowerScript.new()
 				elite.name = "DebugRhinoBeetle" if kind == "rhino_beetle" else "DebugFireFlower"
 				elite.position = local

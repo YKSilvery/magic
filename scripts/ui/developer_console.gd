@@ -13,12 +13,24 @@ const LANDMARKS := {
 	"spring": "药液泉眼",
 	"ruin": "古代庭院",
 	"small_ruin": "小型遗迹",
+	"tent": "旧帐篷",
+	"old_tent": "旧帐篷",
+	"tent_gold": "金箱帐篷",
+	"tent_distiller": "蒸馏器帐篷",
+	"tent_altar": "微型祭坛帐篷",
+	"old_backpack": "挂有旧背包的树",
 	"trap_pit": "失控机关坑",
 	"portal": "传送门遗迹",
 }
 const LANDMARK_GROUPS := {
 	"ruin": "ancient_courtyard",
 	"small_ruin": "small_ruin_poi",
+	"tent": "old_tents",
+	"old_tent": "old_tents",
+	"tent_gold": "gold_tents",
+	"tent_distiller": "distiller_tents",
+	"tent_altar": "altar_tents",
+	"old_backpack": "backpack_trees",
 	"trap_pit": "trap_pit_poi",
 	"portal": "portal_ruins",
 }
@@ -27,7 +39,7 @@ const _UIPanelStyle = preload("res://scripts/ui/ui_panel_style.gd")
 # The console stays a dark slate strip so it reads as a terminal over paper and world alike.
 const CONSOLE_BG := _UIPanelStyle.SLATE
 const CONSOLE_WELL := Color("#2c3540")
-const TARGET_EXAMPLES := "ore（矿带）、metal（金属矿）、crystal（晶簇）、thorns（可采荆棘）、thicket（荆棘丛）、pond（水池）、spring（药液泉眼）、ruin（大遗迹）、small_ruin（小型遗迹）、trap_pit（失控机关坑）、portal（传送门）或物品 ID"
+const TARGET_EXAMPLES := "ore（矿带）、metal（金属矿）、crystal（晶簇）、thorns（可采荆棘）、thicket（荆棘丛）、pond（水池）、spring（药液泉眼）、ruin（大遗迹）、small_ruin（小型遗迹）、tent（旧帐篷）、trap_pit（失控机关坑）、portal（传送门）或物品 ID"
 
 var game: GameRoot
 var _output: RichTextLabel
@@ -42,6 +54,7 @@ var _last_completion := ""
 var _completion_caret := -1
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	layer = 100
 	var backdrop := ColorRect.new()
 	backdrop.color = Color(_UIPanelStyle.SLATE.darkened(0.5), 0.48)
@@ -152,17 +165,21 @@ func _complete(direction: int) -> void:
 
 func _completion_candidates(args: PackedStringArray) -> PackedStringArray:
 	if args.is_empty():
-		return PackedStringArray(["help", "items", "give", "drop", "spawn", "circle", "time", "locate", "tp", "teleport", "warp", "layer", "goto_layer", "reveal", "test_props", "test_modules", "clear", "list", "/list", "recipes", "/recipes"])
+		return PackedStringArray(["help", "items", "give", "drop", "spawn", "circle", "time", "locate", "tp", "teleport", "warp", "layer", "goto_layer", "reveal", "lab", "test_props", "test_modules", "clear", "list", "/list", "recipes", "/recipes"])
 	var options := PackedStringArray()
 	var command := args[0].to_lower()
 	if args.size() == 1:
 		match command:
+			"lab":
+				return PackedStringArray(["exit"])
 			"give", "drop", "items":
 				return PackedStringArray(ItemDatabase.get_all_item_ids())
 			"locate", "tp", "teleport":
 				options.append_array(PackedStringArray(LANDMARKS.keys()))
 				options.append_array(PackedStringArray(RESOURCE_ALIASES.keys()))
-				options.append_array(PackedStringArray(ItemDatabase.get_all_item_ids()))
+				for item_id in ItemDatabase.get_all_item_ids():
+					if not LANDMARKS.has(item_id):
+						options.append(item_id)
 			"spawn":
 				return _spawn_candidates()
 			"circle":
@@ -175,6 +192,8 @@ func _completion_candidates(args: PackedStringArray) -> PackedStringArray:
 				return PackedStringArray(["craftable", "common", "uncommon", "rare", "all"])
 			"list", "/list":
 				options.append("recipes")
+	elif args.size() == 2 and command == "spawn" and DebugSpawn.is_target(args[1].to_lower()):
+		return PackedStringArray(["1", "3", "5", "10", "20", "32", str(DebugSpawn.MAX_TARGETS)])
 	elif args.size() == 2 and command == "time":
 		match args[1].to_lower():
 			"set":
@@ -246,14 +265,23 @@ func execute(args: PackedStringArray) -> String:
 	if not OS.is_debug_build() or args.is_empty():
 		return ""
 	match args[0].to_lower():
+		"lab":
+			if args.size() == 1:
+				return game.enter_developer_lab()
+			if args.size() == 2 and args[1] == "exit" and game.developer_lab != null:
+				game.enter_prep_lab()
+				return "已返回准备房间。"
+			return "用法  lab（进入） / lab exit（返回）"
 		"help":
 			return "\n".join([
+				"lab — 从单人准备房间进入开发者实验室，L 开关面板，lab exit 返回",
 				"/list recipes [关键词] — 查询全部配方，可按名称、ID、材料或层级筛选；/list 显示全部",
 				"items [关键词] — 列出物品 ID，支持按 ID 或名称筛选",
 				"give <物品ID> [数量] — 放入背包，受负重限制",
 				"drop <物品ID> [数量] — 生成在附近地面",
-				"spawn list [关键词] — 查询可生成的世界资源、设施与陷阱",
+				"spawn list [关键词] — 查询敌人、资源、设施与陷阱",
 				"spawn <类型> [X Z] — 生成目标，省略坐标则放在附近",
+				"spawn <敌人或木偶> [数量] [X Z] — 例如 spawn beetle 10，数量 1–%d" % DebugSpawn.MAX_TARGETS,
 				"circle [半径|auto] — 查看毒圈、固定半径或恢复自动收缩",
 				"time [get|set <时间>|speed <倍率>|add <小时>|pause|resume] — 查看或控制昼夜时间（支持 HH:MM、小数或 dawn/noon/dusk/night 等预设）",
 				"locate <目标> — 查看最近目标的坐标和距离",
@@ -334,7 +362,23 @@ func _item_command(args: PackedStringArray) -> String:
 		if not args[2].is_valid_int() or int(args[2]) < 1 or int(args[2]) > 1000:
 			return "数量必须是 1 至 1000 的整数。"
 		count = int(args[2])
-	if args[0].to_lower() == "give":
+	var give := args[0].to_lower() == "give"
+	if item_id == "old_electronic_record":
+		if not multiplayer.is_server():
+			return "联机时由房主分配记录。"
+		var provided := 0
+		var rng := RandomNumberGenerator.new()
+		for i in count:
+			if give and game.inventory.get_free_carry_mass() < def.mass_kg:
+				break
+			var record := game.world_controller.draw_tent_record(rng)
+			if record == null:
+				break
+			if not give or not game.inventory.add_instance(record):
+				game.interaction_controller.spawn_physical_item(record, game.player.global_position)
+			provided += 1
+		return "已分配旧电子记录 %d / %d（受本层剩余帐篷数和负重限制）。" % [provided, count]
+	if give:
 		if not def.can_pick_up:
 			return "%s 只能放在地面，可用 drop %s 生成。" % [def.display_name, item_id]
 		if def.requires_container:
@@ -461,26 +505,47 @@ func _list_spawn_types(filter: String) -> String:
 func _spawn_command(args: PackedStringArray) -> String:
 	if args.size() == 1 or args[1].to_lower() == "list":
 		return _list_spawn_types(" ".join(args.slice(2)))
-	if args.size() != 2 and args.size() != 4:
-		return "用法  spawn <类型> [X Z]。输入 spawn list 查看类型。"
-	var point := _default_spawn_point()
-	if args.size() == 4:
-		if not args[2].is_valid_float() or not args[3].is_valid_float():
-			return "X 和 Z 必须是数字。"
-		point = Vector2(float(args[2]), float(args[3]))
-	if not game.world_controller.contains_point(point):
-		return "生成位置超出地图范围。"
 	var kind := args[1].to_lower()
+	var target := DebugSpawn.is_target(kind)
+	var has_count := target and args.size() in [3, 5]
+	if not has_count and args.size() not in [2, 4]:
+		return "用法  spawn <类型> [X Z]，敌人或木偶可用 spawn <类型> [数量] [X Z]。"
+	var count := 1
+	if has_count:
+		if not args[2].is_valid_int() or int(args[2]) < 1 or int(args[2]) > DebugSpawn.MAX_TARGETS:
+			return "数量必须是 1 至 %d 的整数。" % DebugSpawn.MAX_TARGETS
+		count = int(args[2])
+	var has_coords := args.size() >= 4
+	var point := Vector2.INF
+	if has_coords:
+		if not args[-2].is_valid_float() or not args[-1].is_valid_float():
+			return "X 和 Z 必须是数字。"
+		point = Vector2(float(args[-2]), float(args[-1]))
+		if not point.is_finite():
+			return "生成位置超出地图范围。"
 	var item_id: String = RESOURCE_ALIASES.get(kind, kind)
 	if not SPAWN_TYPES.has(kind) and not item_id in SPAWN_RESOURCES:
 		return "未知类型。输入 spawn list 查看类型。"
+	var session := game.get_node_or_null("CoopSession")
+	if session != null and session.active() and not session.multiplayer.is_server():
+		return "联机时由房主执行生成命令。"
+	if target:
+		var total := DebugSpawn.spawn_targets(game, kind, count, point)
+		if total == 0:
+			return "生成位置超出地图范围或空间不足。"
+		var where := "（X %.1f，Z %.1f）" % [point.x, point.y] if has_coords else ""
+		var amount := " ×%d" % total if count > 1 else ""
+		return "已生成 %s%s%s。" % [kind, amount, where] + ("空间不足，未全部生成。" if total < count else "")
+	if not has_coords:
+		point = _default_spawn_point()
+		if kind in ["tent", "old_tent"]:
+			point.y += OldTent.CLEARANCE
+	if not game.world_controller.contains_point(point):
+		return "生成位置超出地图范围。"
 	var position := Vector3(point.x, 0.0, point.y)
 	position.y = game.world_controller.get_ground_height_at(position)
-	var session := game.get_node_or_null("CoopSession")
 	var created: bool
 	if session != null and session.active():
-		if not session.multiplayer.is_server():
-			return "联机时由房主执行生成命令。"
 		created = session.get_node("Fixtures").spawn_debug(kind, position)
 	else:
 		created = DebugSpawn.create(game, kind, position)
@@ -576,6 +641,8 @@ func _locate_command(args: PackedStringArray) -> String:
 	var candidates := PackedVector2Array()
 	if LANDMARK_GROUPS.has(kind):
 		for node: Node3D in get_tree().get_nodes_in_group(LANDMARK_GROUPS[kind]):
+			if kind == "old_backpack" and node.hanging_backpack == null:
+				continue
 			if game.world_container.is_ancestor_of(node) and not node.is_queued_for_deletion():
 				candidates.append(Vector2(node.global_position.x, node.global_position.z))
 	elif LANDMARKS.has(kind):

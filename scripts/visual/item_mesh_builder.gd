@@ -6,6 +6,7 @@ extends RefCounted
 # inventory slots/previews, crafting previews, and brewing minigame ingredients!
 static var _toon_shader: Shader = null
 static var _toon_alpha_shader: Shader = null
+static var _canvas: StandardMaterial3D
 
 static func get_toon_shader() -> Shader:
 	if _toon_shader == null:
@@ -53,10 +54,17 @@ static func build_world_visual(item_id: String, count := 1) -> Node3D:
 	var def := ItemDatabase.get_item(item_id)
 	var volume := maxf(0.15, def.volume_units * count)
 	var scale_factor := clampf(pow(volume, 1.0 / 3.0) * 1.365, 0.88, 2.55)
-	if def.category == "material":
+	if def.is_melee() or def.is_wand():
+		# Keep long tools about a metre tall across tiers, independent of inventory volume.
+		scale_factor = 2.1
+	elif def.category in ["tool", "weapon"]:
+		scale_factor *= 1.35
+	elif def.category == "material":
 		scale_factor *= 1.30
 	if item_id in ["perfect_seed", "thorn_seed"]:
 		scale_factor *= 0.68
+	if item_id == "old_backpack":
+		scale_factor = 1.0 # The imported satchel and its hanging strap are in metres.
 	if item_id in ResourceArt.IDS:
 		var root := Node3D.new()
 		ResourceArt.build(root, item_id, true)
@@ -64,7 +72,7 @@ static func build_world_visual(item_id: String, count := 1) -> Node3D:
 		return root
 	return build_item_visual(item_id, scale_factor)
 
-static func build_item_visual(item_id: String, scale_factor: float = 1.0) -> Node3D:
+static func build_item_visual(item_id: String, scale_factor: float = 1.0, broken_distiller := false) -> Node3D:
 	var root := Node3D.new()
 	root.name = "ItemVisual_" + item_id
 	var def := ItemDatabase.get_item(item_id)
@@ -87,7 +95,7 @@ static func build_item_visual(item_id: String, scale_factor: float = 1.0) -> Nod
 			_add_mesh(root, c1, Vector3(0, 0.25, 0), Vector3.ZERO, main_mat)
 			var s2 := SphereMesh.new(); s2.radius = 0.08; s2.height = 0.16
 			_add_mesh(root, s2, Vector3(0.11, 0.08, 0.06), Vector3.ZERO, main_mat)
-		"mat_bubble_fruit", "mat_adhesive_fruit", "mat_extension_leaf", "mat_flame_petal", "mat_night_frost_fruit", "mat_ink_sac", "mat_reef_shell":
+		"mat_bubble_fruit", "mat_adhesive_fruit", "mat_extension_leaf", "mat_flame_petal", "mat_night_frost_fruit", "mat_ink_sac", "mat_reef_shell", "mat_gravity_stone", "mat_purification_leaf":
 			preload("res://scripts/world/magic_resource_art.gd").build(root, item_id, true)
 		"mat_float_sac":
 			var sac_mat := make_toon_alpha_material(Color(col.r, col.g, col.b, 0.56), col, 0.22, 0.65, 0.48)
@@ -234,7 +242,7 @@ static func build_item_visual(item_id: String, scale_factor: float = 1.0) -> Nod
 			var cap_b := CylinderMesh.new(); cap_b.top_radius = 0.11; cap_b.bottom_radius = 0.11; cap_b.height = 0.05
 			_add_mesh(root, cap_b, Vector3(0, 0.03, 0), Vector3.ZERO, cap_mat)
 			_add_mesh(root, cap_b, Vector3(0, 0.29, 0), Vector3.ZERO, cap_mat)
-		"potion_jump", "potion_heal", "bubble_water", "adhesion_juice", "extension_juice", "burning_juice", "frost_juice", "blind_juice", "armor_juice", "armor_elixir", "crystal_slurry", "crystal_thorn_liquid", "frost_shard_mixture", "flame_oil", "shadow_corrosion_liquid", "spore_toxin", "concentrated_spore_elixir", "magic_glycerin", "glass_vial", "cracked_glass_vial":
+		"potion_jump", "potion_heal", "bubble_water", "adhesion_juice", "extension_juice", "burning_juice", "frost_juice", "gravity_juice", "blind_juice", "armor_juice", "armor_elixir", "crystal_slurry", "crystal_thorn_liquid", "frost_shard_mixture", "flame_oil", "shadow_corrosion_liquid", "spore_toxin", "concentrated_spore_elixir", "magic_glycerin", "glass_vial", "cracked_glass_vial":
 			var glass_mat := make_toon_alpha_material(Color(0.75, 0.92, 1.0, 0.45), Color.BLACK, 0.0, 0.70, 0.45)
 			var body := SphereMesh.new(); body.radius = 0.14; body.height = 0.26
 			_add_mesh(root, body, Vector3(0, 0.13, 0), Vector3.ZERO, glass_mat)
@@ -375,6 +383,12 @@ static func build_item_visual(item_id: String, scale_factor: float = 1.0) -> Nod
 			var firebox_glow := Color("#ff8a36")
 			var glow_mat := make_toon_material(firebox_glow, firebox_glow, 0.72)
 			var glass_mat := make_toon_material(Color("#8be2f0"), Color("#56b8cc"), 0.28, 0.15, 0.12)
+			if broken_distiller:
+				frame_mat = make_toon_material(Color("#593932"))
+				copper_mat = make_toon_material(Color("#995337"))
+				brass_mat = make_toon_material(Color("#488276"))
+				glow_mat = make_toon_material(Color("#251f24"))
+				glass_mat = make_toon_material(Color("#869891"))
 			var base := BoxMesh.new(); base.size = Vector3(0.46, 0.07, 0.32)
 			_add_mesh(root, base, Vector3(0, 0.20, 0), Vector3.ZERO, frame_mat)
 			var leg := BoxMesh.new(); leg.size = Vector3(0.055, 0.18, 0.055)
@@ -393,7 +407,15 @@ static func build_item_visual(item_id: String, scale_factor: float = 1.0) -> Nod
 			_add_mesh(root, neck, Vector3(-0.09, 0.51, 0.0), Vector3.ZERO, brass_mat)
 			# Condenser coil arm leading to receiving crystal flask
 			_rod(root, Vector3(-0.09, 0.545, 0.0), Vector3(0.03, 0.585, 0.0), 0.024, 0.022, copper_mat)
-			_rod(root, Vector3(0.03, 0.585, 0.0), Vector3(0.13, 0.44, 0.0), 0.022, 0.018, copper_mat)
+			if broken_distiller:
+				# Snapped condenser, verdigris, and a listing splint across the rusty stand.
+				_rod(root, Vector3(0.13, 0.40, 0.0), Vector3(0.19, 0.49, 0.0), 0.022, 0.018, brass_mat)
+				_rod(root, Vector3(-0.09, 0.37, 0), Vector3(-0.09, 0.40, 0), 0.105, 0.11, brass_mat, 12)
+				_block(root, Vector3(0, 0.12, 0.141), Vector3(0.43, 0.06, 0.03), Vector3(0, 0, -0.32), make_toon_material(Color("#ac794a")))
+				for x in [-0.17, 0.17]:
+					_block(root, Vector3(x, 0.12 - x * 0.33, 0.149), Vector3.ONE * 0.022, Vector3.ZERO, frame_mat)
+			else:
+				_rod(root, Vector3(0.03, 0.585, 0.0), Vector3(0.13, 0.44, 0.0), 0.022, 0.018, copper_mat)
 			var flask := SphereMesh.new(); flask.radius = 0.072; flask.height = 0.15
 			_add_mesh(root, flask, Vector3(0.13, 0.32, 0.0), Vector3.ZERO, glass_mat)
 			var collar := TorusMesh.new(); collar.inner_radius = 0.042; collar.outer_radius = 0.058
@@ -443,6 +465,7 @@ static func build_item_visual(item_id: String, scale_factor: float = 1.0) -> Nod
 			var haft := make_toon_material(Color("#3f5a5e"))
 			var grip := Vector3(-0.13, 0.023, 0)
 			var crown := Vector3(0.09, 0.43, 0)
+			_add_grip(root, grip.lerp(crown, 0.25))
 			_rod(root, grip, crown, 0.037, 0.025, haft)
 			var axis := (crown - grip).normalized()
 			for band in [0.10, 0.34, 0.39]:
@@ -463,6 +486,7 @@ static func build_item_visual(item_id: String, scale_factor: float = 1.0) -> Nod
 			_rod(root, fork, Vector3(0.15, 0.49, -0.01), 0.026, 0.009, tip)
 			_rod(root, fork, Vector3(0.008, 0.44, 0.055), 0.019, 0.004, bark)
 			if item_id == "simple_wand":
+				_add_grip(root, base.lerp(fork, 0.35))
 				var fiber := make_toon_material(Color("#b19bc1"))
 				var axis := (fork - base).normalized()
 				for i in 4:
@@ -477,6 +501,7 @@ static func build_item_visual(item_id: String, scale_factor: float = 1.0) -> Nod
 			var bright := make_toon_material(Color("#bacbd1") if refined else Color("#a5b1a5"))
 			var grip := Vector3(-0.085, 0.012, 0)
 			var joint := Vector3(0.045, 0.39, 0)
+			_add_grip(root, grip.lerp(joint, 0.25))
 			var axis := (joint - grip).normalized()
 			_rod(root, grip, joint + axis * 0.055, 0.031, 0.026, haft)
 			var elbow := joint + Vector3(0.13, -0.018, 0)
@@ -543,6 +568,30 @@ static func build_item_visual(item_id: String, scale_factor: float = 1.0) -> Nod
 			_block(root, Vector3(0, 0.455, 0), Vector3(0.29, 0.024, 0.22), Vector3.ZERO, trim)
 			for x in [-0.31, 0.31]:
 				_rod(root, Vector3(x, 0.426, -0.13), Vector3(x, 0.51, -0.13), 0.055, 0.043, trim)
+		"old_backpack":
+			var pack := preload("res://assets/models/items/old_backpack.glb").instantiate()
+			var satchel := pack.get_node("Satchel") as MeshInstance3D
+			if _canvas == null:
+				_canvas = satchel.get_active_material(0).duplicate()
+				# Compensate for the green cast of the canopy without making the cloth glow at night.
+				_canvas.albedo_color = Color(1.24, 1.12, 1.0)
+				_canvas.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+			satchel.material_override = _canvas
+			root.add_child(pack)
+		"old_electronic_record":
+			var shell := make_toon_material(Color("#65736d"))
+			var bezel := make_toon_material(Color("#273942"))
+			var screen := make_toon_material(Color("#439993"))
+			var text := make_toon_material(Color("#b6fbda"), Color("#69daa0"), 0.55)
+			var brass := make_toon_material(Color("#cea662"))
+			_block(root, Vector3(0, 0.043, 0), Vector3(0.245, 0.086, 0.33), Vector3.ZERO, shell)
+			_block(root, Vector3(0, 0.085, -0.028), Vector3(0.215, 0.025, 0.225), Vector3.ZERO, bezel)
+			_block(root, Vector3(0, 0.099, -0.028), Vector3(0.18, 0.01, 0.189), Vector3.ZERO, screen)
+			for i in 4:
+				var width := 0.085 if i == 3 else 0.137
+				_block(root, Vector3(-0.068 + width * 0.5, 0.106, -0.087 + i * 0.035), Vector3(width, 0.006, 0.012), Vector3.ZERO, text)
+			for x in [-0.075, -0.025, 0.025, 0.075]:
+				_block(root, Vector3(x, 0.09, 0.123), Vector3(0.033, 0.018, 0.031), Vector3.ZERO, brass if x > 0.05 else bezel)
 		"recipe_scroll":
 			var parchment := make_toon_material(Color("#d6c397"))
 			var seal := make_toon_material(Color("#9e6653"))
@@ -557,6 +606,7 @@ static func build_item_visual(item_id: String, scale_factor: float = 1.0) -> Nod
 			axe_pivot.name = "AxePivot" if refined else "CrudeAxePivot"
 			axe_pivot.rotation = Vector3(0.0, 0.0, 0.24)
 			root.add_child(axe_pivot)
+			_add_grip(root, axe_pivot.transform * Vector3(0.0, 0.085, 0.0))
 
 			var wood_mat := make_toon_material(Color(0.56, 0.37, 0.21), Color.BLACK, 0.0, 0.10, 0.12)
 			var stone_mat := make_toon_material(Color("#8298a7") if refined else Color(0.58, 0.60, 0.59), Color.BLACK, 0.0, 0.18, 0.16)
@@ -837,6 +887,12 @@ static func compute_local_aabb(node: Node3D, apply_root_scale: bool = true) -> A
 	if apply_root_scale and node.scale != Vector3.ONE:
 		combined = Transform3D(Basis.from_scale(node.scale), Vector3.ZERO) * combined
 	return combined
+
+static func _add_grip(root: Node3D, at: Vector3) -> void:
+	var grip := Marker3D.new()
+	grip.name = "Grip"
+	grip.position = at
+	root.add_child(grip)
 
 static func _rod(parent: Node3D, start: Vector3, end: Vector3, base_radius: float, tip_radius: float, mat: Material, sides: int = 6) -> void:
 	var mesh := CylinderMesh.new()

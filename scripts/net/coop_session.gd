@@ -110,6 +110,9 @@ func get_connected_peer_ids() -> Array[int]:
 	ids.sort()
 	return ids
 
+func peer_save_key(peer_id: int) -> String:
+	return "guest:" + str(_peer_uids.get(peer_id, "peer_%d" % peer_id))
+
 func get_peer_state(peer_id: int) -> Dictionary:
 	var avatar: Avatar = avatars.get(peer_id)
 	if not is_instance_valid(avatar):
@@ -877,10 +880,11 @@ func _physics_process(delta: float) -> void:
 	var hand := game.inventory.main_hand_item
 	var burn_bits := clampi(roundi(game.slime_stats.effects.get_strength("burning") * 15.0), 0, 15)
 	var wet_bits := clampi(roundi(game.slime_stats.effects.get_strength("wet") * 15.0), 0, 15)
+	var gravity_bits := clampi(roundi(game.slime_stats.effects.get_strength("gravity") * 255.0), 0, 255)
 	var packet := PackedInt32Array([
 		roundi(p.x), roundi(p.y), roundi(p.z),
 		_pack_mass(game.slime_stats.mass), roundi(yaw * 100.0), _pack_mass(game.inventory.get_total_mass()),
-		burn_bits | (wet_bits << 4),
+		burn_bits | (wet_bits << 4) | (gravity_bits << 8),
 		_hand_ids.find(hand.item_id) if hand != null else 0,
 		game.player.get_network_anim_state(),
 		roundi(clampf(game.player.velocity.y, -30.0, 30.0) * 100.0),
@@ -955,6 +959,7 @@ func _receive_pose(id: int, run_id: int, seq: int, data: PackedInt32Array) -> vo
 	var status_packed := int(data[6])
 	var burn_str := float(status_packed & 0xF) / 15.0
 	var wet_str := float((status_packed >> 4) & 0xF) / 15.0
+	avatars[id].gravity_strength = float((status_packed >> 8) & 0xFF) / 255.0
 	avatars[id].pose(Vector3(data[0], data[1], data[2]) * 0.01, _unpack_mass(data[3]),
 		data[4] * 0.01, _unpack_mass(data[5]), burn_str,
 		data[8], float(data[9]) * 0.01, wet_str)
@@ -1018,16 +1023,16 @@ func _apply_effect(properties: Dictionary, impulse: Vector3, melee := false, sou
 	if impulse != Vector3.ZERO:
 		game.player.launch_from_explosion(impulse)
 
-func send_wand_cast(start: Vector3, dir: Vector3, reach: float, tint: Color, fire: bool, speed: float, explosive := false, wet := false) -> void:
+func send_wand_cast(start: Vector3, dir: Vector3, reach: float, tint: Color, fire: bool, speed: float, explosive := false, wet := false, gravity := 0.0, scale := 1.0) -> void:
 	if not active():
 		return
 	if multiplayer.is_server():
-		_relay_cast(1,start,dir,reach,tint,fire,speed,explosive,wet)
+		_relay_cast(1,start,dir,reach,tint,fire,speed,explosive,wet,gravity,scale)
 	else:
-		_submit_cast.rpc_id(1,start,dir,reach,tint,fire,speed,explosive,wet)
+		_submit_cast.rpc_id(1,start,dir,reach,tint,fire,speed,explosive,wet,gravity,scale)
 
 @rpc("any_peer","reliable")
-func _submit_cast(start: Vector3, dir: Vector3, reach: float, tint: Color, fire: bool, speed: float, explosive: bool, wet := false) -> void:
+func _submit_cast(start: Vector3, dir: Vector3, reach: float, tint: Color, fire: bool, speed: float, explosive: bool, wet := false, gravity := 0.0, scale := 1.0) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if not multiplayer.is_server() or not ready_peers.has(id) or not avatars.has(id) or not is_instance_valid(avatars[id]):
 		return
@@ -1037,9 +1042,9 @@ func _submit_cast(start: Vector3, dir: Vector3, reach: float, tint: Color, fire:
 		return
 	if not is_finite(reach) or not is_finite(speed) or not is_finite(tint.r) or not is_finite(tint.g) or not is_finite(tint.b) or not is_finite(tint.a):
 		return
-	if not _accept_cast_arrival(id, Time.get_ticks_msec()):
+	if not is_finite(gravity) or not is_finite(scale) or not _accept_cast_arrival(id, Time.get_ticks_msec()):
 		return
-	_relay_cast(id,start,dir.normalized(),clampf(reach,0.8,32.0),tint,fire,clampf(speed,1,32),fire and explosive,wet)
+	_relay_cast(id,start,dir.normalized(),clampf(reach,0.8,32.0),tint,fire,clampf(speed,1,32),fire and explosive,wet,clampf(gravity,0.0,2.5),clampf(scale,0.25,3.0))
 
 func _accept_cast_arrival(id: int, now_ms: int) -> bool:
 	var next_at := int(_next_cast_at_ms.get(id, now_ms))
@@ -1049,15 +1054,15 @@ func _accept_cast_arrival(id: int, now_ms: int) -> bool:
 	_next_cast_at_ms[id] = maxi(now_ms, next_at) + Inventory.WAND_CAST_COOLDOWN_MS
 	return true
 
-func _relay_cast(id: int, start: Vector3, dir: Vector3, reach: float, tint: Color, fire: bool, speed: float, explosive: bool, wet := false) -> void:
+func _relay_cast(id: int, start: Vector3, dir: Vector3, reach: float, tint: Color, fire: bool, speed: float, explosive: bool, wet := false, gravity := 0.0, scale := 1.0) -> void:
 	if id != 1:
-		_show_cast(id,start,dir,reach,tint,fire,speed,explosive,wet)
+		_show_cast(id,start,dir,reach,tint,fire,speed,explosive,wet,gravity,scale)
 	for peer in ready_peers:
 		if peer != id:
-			_show_cast.rpc_id(peer,id,start,dir,reach,tint,fire,speed,explosive,wet)
+			_show_cast.rpc_id(peer,id,start,dir,reach,tint,fire,speed,explosive,wet,gravity,scale)
 
 @rpc("authority","reliable")
-func _show_cast(id: int, start: Vector3, dir: Vector3, reach: float, tint: Color, fire: bool, speed: float, explosive: bool, wet := false) -> void:
+func _show_cast(id: int, start: Vector3, dir: Vector3, reach: float, tint: Color, fire: bool, speed: float, explosive: bool, wet := false, gravity := 0.0, scale := 1.0) -> void:
 	var avatar: Avatar = avatars.get(id)
 	var parent: Node = game.world_controller.get_world_items_parent()
 	if parent == null:
@@ -1067,7 +1072,7 @@ func _show_cast(id: int, start: Vector3, dir: Vector3, reach: float, tint: Color
 	avatar.animate_wand_cast(dir)
 	var bolt := Bolt.new()
 	parent.add_child(bolt)
-	bolt.launch_visual(avatar, start, dir, reach, tint, fire, speed, explosive, wet)
+	bolt.launch_visual(avatar, start, dir, reach, tint, fire, speed, explosive, wet, scale, gravity)
 
 func notify_local_attack_anim(target_world_pos: Vector3) -> void:
 	if not active() or not target_world_pos.is_finite():

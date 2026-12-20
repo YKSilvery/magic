@@ -94,9 +94,11 @@ func _physics_process(delta: float) -> void:
 	var step := 0.0
 	var end: Vector3
 	if not _falling:
+		_direction = gravity_motion.bend(_direction, _speed)
 		step = minf(_remaining, _speed * delta)
 		end = start_pos + _direction * step
 	else:
+		_fall_velocity += gravity_motion.take()
 		_fall_time += delta
 		var h_damp := exp(-FALL_HORIZ_DRAG * delta)
 		_fall_velocity.x *= h_damp

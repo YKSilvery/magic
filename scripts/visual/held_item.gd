@@ -28,7 +28,10 @@ func show_item(id: String) -> void:
 	_model = ItemMeshBuilder.build_world_visual(id)
 	_bounds = ItemMeshBuilder.compute_local_aabb(_model)
 	var grip := _bounds.get_center()
-	if ItemDatabase.get_item(id).category in ["tool", "weapon"]:
+	var handle := _model.get_node_or_null("Grip") as Marker3D
+	if handle != null:
+		grip = _model.transform * handle.position
+	elif ItemDatabase.get_item(id).category in ["tool", "weapon"]:
 		grip.y = _bounds.position.y + _bounds.size.y * 0.26
 	_model.position = -grip
 	add_child(_model)

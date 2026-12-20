@@ -19,6 +19,7 @@ var _visual_only := false
 var _homing_strength := 0.0
 var _homing_range := ALCHEMICAL_FORCES.BASE_HOMING_RANGE
 var _gravity_strength := 0.0
+var gravity_motion := AlchemicalForces.GravityMotion.new()
 
 static func point_at(start: Vector3, velocity: Vector3, time: float) -> Vector3:
 	return start + velocity * time + Vector3.DOWN * (0.5 * GameConfig.GRAVITY * time * time)
@@ -45,6 +46,7 @@ static func max_dose_scale_for_capacity(capacity: float) -> float:
 	return 2.0 + (cap - 3.0) * 0.35
 
 func launch(item: ItemInstance, start: Vector3, velocity: Vector3, world: WorldController) -> void:
+	add_to_group("gravity_projectiles")
 	_visual_only = false
 	_item = item
 	_radius = splash_radius(item)
@@ -73,7 +75,8 @@ func launch(item: ItemInstance, start: Vector3, velocity: Vector3, world: WorldC
 	_model = ItemMeshBuilder.build_item_visual(item.item_id)
 	add_child(_model)
 
-func launch_visual(item_id: String, start: Vector3, velocity: Vector3, world: WorldController) -> void:
+func launch_visual(item_id: String, start: Vector3, velocity: Vector3, world: WorldController, gravity := 0.0, radius := 0.0) -> void:
+	add_to_group("gravity_projectiles")
 	_visual_only = true
 	_item = null
 	_start = start
@@ -81,7 +84,8 @@ func launch_visual(item_id: String, start: Vector3, velocity: Vector3, world: Wo
 	_cur_velocity = velocity
 	_homing_strength = 0.0
 	_homing_range = ALCHEMICAL_FORCES.BASE_HOMING_RANGE
-	_gravity_strength = 0.0
+	_gravity_strength = gravity
+	_radius = radius
 	_world = world
 	global_position = start
 	_model = ItemMeshBuilder.build_item_visual(item_id)
@@ -90,11 +94,16 @@ func launch_visual(item_id: String, start: Vector3, velocity: Vector3, world: Wo
 func _physics_process(delta: float) -> void:
 	if not _visual_only and _item == null:
 		return
-	if not _visual_only and _gravity_strength > 0.01 and is_inside_tree():
-		ALCHEMICAL_FORCES.pull_nearby(get_tree(), global_position, maxf(_radius * 1.4, 3.6), 1.2 * _gravity_strength, delta, null, false)
+	if _gravity_strength > 0.01 and is_inside_tree():
+		ALCHEMICAL_FORCES.pull_nearby(get_tree(), global_position, maxf(_radius * 1.4, 3.6), 1.2 * _gravity_strength, delta, self, false, self)
 	var end_time := minf(_time + delta, MAX_FLIGHT_TIME)
 	var space := get_world_3d().direct_space_state
 	var use_homing := not _visual_only and _homing_strength > 0.01
+	var dv := gravity_motion.take()
+	_cur_velocity += dv
+	# Rebase the analytic arc at its current point; don't replay dv from launch.
+	_velocity += dv
+	_start -= dv * _time
 	while _time < end_time:
 		var dt := minf(STEP, end_time - _time)
 		_time += dt
@@ -152,6 +161,7 @@ func _shatter(at: Vector3) -> void:
 	if units > 0.0 or not actor_eff.is_empty():
 		var area := Combustion.profile(sample, _radius, effects)
 		Combustion.burst(self, at, actor_eff, area)
+	var event := {"at": at, "tint": tint, "units": units}
 	if is_inside_tree():
 		var max_scale := max_dose_scale_for_capacity(vessel.get_channel_capacity())
 		var raw_gust := float(effects.get(InteractionResolver.GUST, 0.0))
@@ -159,16 +169,25 @@ func _shatter(at: Vector3) -> void:
 		if gust_strength > 0.01:
 			ALCHEMICAL_FORCES.apply_gust_burst(get_tree(), at, maxf(_radius * 1.6, 3.6), gust_strength, null, true)
 		var raw_gravity := float(effects.get("gravity", 0.0))
-		var gravity_scale := ALCHEMICAL_FORCES.vial_dose_scale(raw_gravity, 1.5, max_scale)
-		if gravity_scale > 0.01 and get_parent() != null:
-			var dose_ratio := clampf(raw_gravity / 3.0, 0.0, max_scale / 2.0)
-			var well_radius := maxf(_radius * 1.8, 4.5) * lerpf(0.75, 1.25, minf(dose_ratio, 1.0)) * (1.0 + maxf(0.0, dose_ratio - 1.0) * 0.22)
-			var well_strength := clampf(1.8 * gravity_scale, 0.3, 1.8 * max_scale)
-			var well_duration := lerpf(1.2, 2.6, minf(dose_ratio, 1.0)) + maxf(0.0, dose_ratio - 1.0) * 0.75
-			ALCHEMICAL_FORCES.spawn_gravity_well(get_parent(), at, well_radius, well_strength, well_duration)
-	var event := {"at": at, "tint": tint, "units": units}
+		if raw_gravity > 0.0001:
+			event.item_id = vessel.item_id
+			event.gravity = raw_gravity
+			event.splash_radius = _radius
+			spawn_impact_well(get_parent(), event)
 	if wet_radius > 0.0:
 		event["wet_radius"] = wet_radius
 	Combustion.play_vial_fx(get_tree(), event)
 	get_tree().call_group("shared_enemy_network", "publish_vial_fx", event)
 	queue_free()
+
+# The throwing peer reports actual contact. A replica's predicted flight never
+# spawns a second well or applies the splash dose again.
+static func spawn_impact_well(parent: Node, event: Dictionary) -> void:
+	var def := ItemDatabase.get_item(event.item_id)
+	var max_scale := max_dose_scale_for_capacity(def.container_capacity)
+	var gravity_scale := ALCHEMICAL_FORCES.vial_dose_scale(event.gravity, 1.5, max_scale)
+	var dose_ratio := clampf(event.gravity / 3.0, 0.0, max_scale / 2.0)
+	var well_radius := maxf(event.splash_radius * 1.8, 4.5) * lerpf(0.75, 1.25, minf(dose_ratio, 1.0)) * (1.0 + maxf(0.0, dose_ratio - 1.0) * 0.22)
+	var well_strength := clampf(1.8 * gravity_scale, 0.3, 1.8 * max_scale)
+	var well_duration := lerpf(1.2, 2.6, minf(dose_ratio, 1.0)) + maxf(0.0, dose_ratio - 1.0) * 0.75
+	ALCHEMICAL_FORCES.spawn_gravity_well(parent, event.at, well_radius, well_strength, well_duration)

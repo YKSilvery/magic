@@ -78,10 +78,12 @@ func _run() -> void:
 	_test_hv_electrode_resolver_non_mutation()
 	_test_hv_electrode_all_six_forms()
 	_test_coupler_drip_bolt_lob_orb()
+	_test_drip_lob_heading()
 	_test_effect_ops_and_dose_compensation()
 	_test_nova_has_hostile_post_effect_ops()
 	_test_speed_and_range_combos()
 	_test_builtin_effects_empty_sample_all_forms()
+	_test_aftershock_chase()
 
 	print("test_wand_forms_combo_audit: %d passed, %d failed" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -301,6 +303,32 @@ func _test_coupler_drip_bolt_lob_orb() -> void:
 	orb.free()
 
 	world.free()
+
+
+func _test_drip_lob_heading() -> void:
+	for form: String in ["bolt", "lob", "orb"]:
+		var world := Node3D.new()
+		root.add_child(world)
+		var start := Vector3.UP * 6.0
+		var aim := Vector3.RIGHT if form == "bolt" else Vector3(-1, 0, 1).normalized()
+		var stream := {"form": form, "angle_offset_deg": 18.0, "triggers": {"on_drip": [
+			{"form": "lob", "angle_offset_deg": -7.0, "delay_s": 0.05}, {"form": "bolt"},
+		]}}
+		var carrier := WandDeliveryRunner.execute(world, null, {"deliveries": [stream]},
+			{"total_sample": {"bubble_water": 0.2}}, {"start": start, "direction": aim, "aim_point": start + aim * 8.0})[0]
+		carrier._physics_process(0.26)
+		var drip_pos: Vector3 = carrier.global_position
+		var delayed := world.get_child(1)
+		var drop := world.get_child(2) as WandBolt
+		_check(drop != null and drop._direction.is_equal_approx(Vector3.DOWN), "%s: ordinary drip still falls straight down" % form)
+		delayed._process(0.06)
+		var lob := world.get_child(-1) as WandLob
+		_check(lob != null and lob.global_position.is_equal_approx(drip_pos), "%s: delayed lob starts at the drip point" % form)
+		lob._physics_process(0.05)
+		var travel := (lob.global_position - drip_pos).slide(Vector3.UP).normalized()
+		_check(travel.dot(aim.rotated(Vector3.UP, deg_to_rad(11.0))) > 0.9999,
+			"%s: lob travels along launch bearing with both stream and child spread" % form)
+		world.free()
 
 
 func _test_effect_ops_and_dose_compensation() -> void:
@@ -605,3 +633,54 @@ func _test_builtin_effects_empty_sample_all_forms() -> void:
 	h_orb.free()
 
 	world.free()
+
+# Run the actual delayed delivery and expanding ring in fixed steps. The beetle is
+# approaching the shooter, so its front surface is closer to the shooter at impact.
+func _test_aftershock_chase() -> void:
+	const Beetle := preload("res://scripts/world/giant_beetle.gd")
+	var wand := ItemInstance.new("simple_wand")
+	var asm := WandAssembly.ensure_assembly(wand)
+	asm.modules = []
+	for col in asm.grid_w:
+		WandAssembly.place_module(wand, "mod_aftershock" if col == 0 else "pipe_straight", col, 1, 0)
+	WandAssembly.set_inlet_bottle(wand, ItemInstance.new("glass_vial", 1, 100.0, {"bubble_water": 2.0}), 0)
+	var plan: Dictionary = WandAssembly.evaluate_circuit(wand).cast_plan
+	var bundle := WandAssembly.consume_plan_from_bottles(wand, plan)
+	var arena := Node3D.new()
+	root.add_child(arena)
+	var bolts := WandDeliveryRunner.execute(arena, null, plan, bundle, {"start": Vector3.LEFT * 4.0, "direction": Vector3.RIGHT})
+	_check(bolts.size() == 1, "aftershock launches only one main shot")
+	if bolts.size() != 1:
+		arena.free()
+		return
+	var targets := []
+	var speeds := [0.0, Beetle.CHASE_SPEED * 0.7, Beetle.CHASE_SPEED]
+	for i in speeds.size():
+		var actor := _MockActor.new(Vector3.RIGHT * Beetle.BODY_HALF_Z)
+		actor.get_child(0).shape.radius = Beetle.BODY_HALF_Z
+		arena.add_child(actor)
+		actor.add_to_group("enemies")
+		targets.append(actor)
+	bolts[0]._fire_trigger("on_hit", Vector3.ZERO, Vector3.RIGHT, targets[2])
+	var timer := arena.get_child(-1)
+	_check(timer is WandDeliveryRunner._DelayedDelivery, "aftershock arms a delay")
+	if not timer is WandDeliveryRunner._DelayedDelivery:
+		arena.free()
+		return
+	_check(_approx(timer.remaining, 1.15) and timer.get_child_count() == 1, "ring warns before the delayed hit")
+	var dt := 1.0 / 60.0
+	for tick in 92:
+		for i in targets.size():
+			targets[i].position.x -= speeds[i] * dt
+		if not timer.is_queued_for_deletion():
+			timer._process(dt)
+		else:
+			for child in arena.get_children():
+				if child is WandNova:
+					child._physics_process(dt)
+	_check(targets[0].hits.size() == 1, "stationary target takes one aftershock at the original position")
+	if not targets[0].hits.is_empty():
+		_check(_approx(targets[0].hits[0].effects.damage_strength, 0.105 * 0.35, 0.0001), "aftershock copies 35% of direct damage")
+	_check(targets[1].hits.size() == 1, "30% slower beetle stays within the ring")
+	_check(targets[2].hits.is_empty(), "full chase speed escapes the ring")
+	arena.free()

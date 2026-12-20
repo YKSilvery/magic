@@ -8,13 +8,15 @@ const FIRST_WINS := {
 	"giant_flame_flower": {"enemy": "巨型火焰花", "tech": "花芯加工",
 		"recipes": ["craft_mod_flame_burst"]},
 	"rhino_beetle": {"enemy": "重型独角仙", "tech": "重角加工",
-		"recipes": ["craft_mod_rhino_pressure"]},
+		"recipes": ["craft_mod_rhino_pressure", "craft_advanced_tool_belt"]},
 	"tiger_beetle": {"enemy": "巨型虎甲虫", "tech": "鞘翅加工",
 		"recipes": ["craft_mod_tiger_accel"]},
 	"giant_spore_flower": {"enemy": "巨型孢子花", "tech": "生物加工",
 		"recipes": ["mortar_spore_toxin", "craft_mod_spore_scatter"]},
 	"crystal_floatstone": {"enemy": "晶能浮石", "tech": "古代精馏技术",
 		"recipes": ["craft_distiller"]},
+	"archipelago_floatstone": {"enemy": "群岛的晶能浮石", "tech": "礁甲加工",
+		"recipes": ["craft_reef_flask"]},
 	"ancient_patroller": {"enemy": "古代巡逻者", "tech": "机械加工",
 		"recipes": ["craft_refined_pick", "craft_refined_axe"]},
 }
@@ -46,10 +48,10 @@ static func ensure_init() -> void:
 		"placed_scene": preload("res://scenes/world/thorn_sapling.tscn"),
 		"description": "种在附近的草地或泥土中，5–10 分钟后长成可采集的魔法荆棘。获取：用完美的种子与魔法棘藤直接制作获得。"})
 	_register({"id": "perfect_branch", "display_name": "完美的树枝", "mass_kg": 0.25, "color": Color("#ad8558"),
-		"description": "木纹笔直，枝梢从一处分叉，可用魔法棘藤缠成法杖。获取：砍伐森林树木时有几率掉落（砍倒由完美的种子长成的树必得）。"})
+		"description": "木纹笔直，枝梢从一处分叉。获取：砍伐森林树木时有几率掉落（砍倒由完美的种子长成的树必得）。"})
 	_register({"id": "simple_wand", "display_name": "基础引液杖", "category": "weapon", "weapon_type": "wand", "mass_kg": 0.40,
 		"max_stack": 1, "color": Color("#ac94ba"), "wear_per_charge_unit": 12.0,
-		"description": "用魔法棘藤缠紧枝梢的轻巧引液杖（3×3 回路盘）。装配导液管并在弹匣装入药瓶后，手持并右键向光标发射。"})
+		"description": "用魔法棘藤捆扎朽木制成的轻巧引液杖（3×3 回路盘）。装配导液管并在弹匣装入药瓶后，手持并右键向光标发射。"})
 	_register({"id": "ancient_wand", "display_name": "古代引液杖", "category": "weapon", "weapon_type": "wand", "mass_kg": 0.75,
 		"max_stack": 1, "color": Color("#74dcd0"), "wear_per_charge_unit": 5.0,
 		"description": "青铜箍保护着古杖的发光尖端（4×3 回路盘，内置固定三通管）。装配导液管并在弹匣装入药瓶后，手持并右键向光标发射。"})
@@ -90,14 +92,20 @@ static func ensure_init() -> void:
 		"description": "以石尖打造的粗制镐子，可开采岩石、金属矿脉与辉能晶簇，也可拆解机械残骸与石碑、安全采集荆棘；紧急时可近战横扫防身。"})
 	_register({"id": "cognition_crystal", "display_name": "认知水晶", "category": "material",
 		"mass_kg": 0.4, "color": Color("#a4dcd7"), "shape_type": "crystal",
-		"description": "在认知祭坛消耗一枚水晶：投入一个法杖构件，可从另三个同等级构件中选一个；投入一份材料，可研究本层或更早层中使用该材料的未知高级配方。获取：用魔法棘藤与辉能晶直接制作获得。"})
+		"description": "在认知祭坛投入一枚水晶和一个普通、罕见或稀有法杖构件，可从另外三个同级构件中选一个。获取：用魔法棘藤与辉能晶直接制作获得。"})
 	_register({"id": "advanced_platform", "display_name": "高级合成平台", "category": "station",
 		"mass_kg": 30.0, "displacement_liters": 6.0, "max_stack": 1, "can_pick_up": false, "station_tier": 2,
 		"color": Color("#8c9d94"), "shape_type": "workbench",
 		"description": "回收机械构成的二阶制作平台，可承担普通工作台的全部制作。"})
 	_register({"id": "recipe_scroll", "display_name": "配方卷轴", "category": "knowledge",
 		"mass_kg": 0.1, "color": Color("#d9c18c"),
-		"description": "旧版卷轴。阅读可学会一项当前可研究的配方，没有可学配方时保留。"})
+		"description": "旧版卷轴。阅读可随机补学一项之前层级的未知高级配方，没有可学配方时保留。"})
+	_register({"id": "old_electronic_record", "display_name": "旧电子记录", "category": "knowledge", "rarity": "rare",
+		"mass_kg": 0.18, "max_stack": 1, "color": Color("#78d9cd"),
+		"description": "野外调查队留下的记录终端。阅读日志可在本层地图上标出一顶旧帐篷。可重复阅读，跨层后仍能查看原文。偶尔能在宝箱和旧背包里找到。"})
+	_register({"id": "old_backpack", "display_name": "旧背包", "category": "container",
+		"mass_kg": 1.6, "displacement_liters": 3.0, "max_stack": 1, "can_pick_up": false, "color": Color("#d8bd85"),
+		"description": "挂在树枝上的旧帆布单肩包。树倒后会掉下来，打开可获得少量物资或装备，比宝箱更容易找到旧电子记录。"})
 	# --- 1. Raw Harvestable Materials (durability bar represents Material Quality / 质量) ---
 	_register({
 		"id": "mat_gel",
@@ -193,6 +201,14 @@ static func ensure_init() -> void:
 	_register({"id": "mat_night_frost_fruit", "display_name": "夜霜果", "category": "material", "layer": 1,
 		"mass_kg": 0.28, "volume_units": 0.4, "max_stack": 20, "color": Color("#7ce2ff"), "shape_type": "sphere",
 		"description": "仅在夜间凝霜绽放的寒晶果实，可在木碗、研钵或炼药台中捣成夜霜汁。获取：夜间采摘绽放的夜霜果，或击败寒霜蝙蝠。"})
+	_register({"id": "mat_gravity_stone", "display_name": "重力石", "category": "material", "layer": 1,
+		"mass_kg": 0.85, "volume_units": 0.4, "max_stack": 20, "color": Color("#9184ad"), "shape_type": "crystal",
+		"effects": {"gravity": 0.25},
+		"description": "离开矿床后仍有微弱引力，散落的石块会聚拢。用精制镐子开采外圈的重力矿石获得，每块可捣出一份重力液。"})
+	_register({"id": "mat_purification_leaf", "display_name": "净化叶", "category": "material", "layer": 1,
+		"mass_kg": 0.18, "volume_units": 0.3, "max_stack": 20, "color": Color("#80bfa4"), "shape_type": "leaf",
+		"is_consumable": true, "effects": {"purify": 0.75},
+		"description": "用精制斧头采集外圈的净化草获得。直接食用使所有当前状态（含增益、负面状态和待恢复量）减弱 75%，不可捣药。"})
 	_register({"id": "mat_ink_sac", "display_name": "幽墨囊", "category": "material", "layer": 2,
 		"mass_kg": 0.30, "volume_units": 0.4, "displacement_liters": 0.34, "max_stack": 20, "color": Color("#4a2d6b"), "shape_type": "sphere",
 		"description": "蓄满浓黑幽紫墨液的暗影囊泡，可在木碗、研钵或炼药台中捣成暗影墨汁。获取：在群岛浅海区采集幽墨囊簇，或击败夜间出没的暗夜蝙蝠有几率掉落。"})
@@ -219,6 +235,10 @@ static func ensure_init() -> void:
 		"description": "巨型孢子花成熟的孢囊，富含粘稠致盲孢粉。可捣制孢子毒浆、精炼浓孢蚀液，或在工作台制作法杖构件「孢囊散射腔」。"})
 
 	# --- 2. Ground / Brewed Products ---
+	_register({"id": "gravity_juice", "display_name": "重力液", "category": "consumable", "layer": 1,
+		"mass_kg": 0.38, "volume_units": 0.35, "color": Color("#9889b4"), "shape_type": "bottle",
+		"is_consumable": true, "is_liquid": true, "effects": {"gravity": 1.0},
+		"description": "由重力石研磨而成，每份提供 100% 重力。使目标行动沉重，并吸引附近的生物、物品和弹幕。"})
 	_register({"id": "adhesion_juice", "display_name": "魔黏液", "category": "consumable",
 		"mass_kg": 0.32, "volume_units": 0.4, "color": Color("#c4cb55"), "shape_type": "bottle",
 		"is_consumable": true, "is_liquid": true, "effects": {"adhesion": 1.0},
@@ -661,6 +681,12 @@ static func ensure_init() -> void:
 
 	# --- Mortar (捣药) Recipes ---
 	_register_recipe(_mortar_recipes, "mortar", {
+		"id": "mortar_gravity_juice", "name": "重力液（捣药）", "grade": "normal", "layer": 1,
+		"inputs": [{"item_id": "mat_gravity_stone", "count": 1}],
+		"output_id": "gravity_juice", "output_units": 1.0, "work_required": 95.0, "bowl_wear": 8.0,
+		"description": "重力石×1 → 1 份重力液（100% 重力）",
+	})
+	_register_recipe(_mortar_recipes, "mortar", {
 		"id": "mortar_fuel",
 		"name": "跃迁燃料（捣药）",
 		"inputs": [
@@ -1101,13 +1127,13 @@ static func ensure_init() -> void:
 
 
 	_register_forest_recipe("thorn_seed", {"perfect_seed": 1, "mat_fiber": 1}, 0)
-	_register_forest_recipe("simple_wand", {"perfect_branch": 1, "mat_fiber": 1}, 0)
+	_register_forest_recipe("simple_wand", {"mat_wood": 3, "mat_fiber": 1}, 0)
 	_register_forest_recipe("crude_pick", {"mat_wood": 2, "mat_pebble": 2}, 1)
 	_register_forest_recipe("cognition_crystal", {"mat_fiber": 1, "mat_crystal": 1}, 0)
-	_register_forest_recipe("advanced_platform", {"mat_metal": 3, "mat_parts": 2, "mat_fiber": 2, "mat_resin": 2}, 1, -1)
+	_register_forest_recipe("advanced_platform", {"mat_metal": 3, "mat_parts": 2, "mat_fiber": 2, "mat_resin": 2}, 1)
 
 	for id in ["refined_axe", "refined_pick"]:
-		_register_forest_recipe(id, {"mat_wood": 2, "mat_metal": 3, "mat_crystal": 2, "mat_fiber": 1}, 2, 0, "advanced")
+		_register_forest_recipe(id, {"mat_wood": 2, "mat_metal": 3, "mat_crystal": 2, "mat_fiber": 1}, 2, "advanced")
 
 	# --- Alchemy Station Advanced Refinement (炼药台进阶制备) ---
 	_register_recipe(_alchemy_recipes, "alchemy", {
@@ -1189,6 +1215,8 @@ static func ensure_init() -> void:
 static func _register_recipe(collection: Array[Dictionary], kind: String, recipe: Dictionary) -> void:
 	recipe.merge({"grade": "normal", "layer": 1}, false)
 	recipe["kind"] = kind
+	if kind == "craft":
+		_items[recipe.output_id].is_craft_output = true
 	recipe["requires_container"] = _items[recipe.output_id].is_liquid
 	collection.append(recipe)
 
@@ -1199,21 +1227,21 @@ static func _register_refined_tool(id: String, label: String, mass: float, actio
 		"tool_wear_scale": wear_scale,
 		"description": "以朽木、金属矿物与辉能晶在高级合成平台制作。相比粗制工具拥有更高的采集效率与耐久，紧急时可近战横扫防身。"})
 
-static func _register_forest_recipe(output: String, materials: Dictionary, tier: int, research_priority: int = 0, grade := "normal") -> void:
+static func _register_forest_recipe(output: String, materials: Dictionary, tier: int, grade := "normal") -> void:
 	var inputs := []
 	for id in materials:
 		inputs.append({"item_id": id, "count": materials[id]})
 	var def: ItemDefinition = _items[output]
 	_register_recipe(_craft_recipes, "craft", {"id": "craft_" + output, "name": def.display_name, "inputs": inputs,
 		"output_id": output, "output_count": 1, "requires_workbench": tier > 0,
-		"station_tier": tier, "grade": grade,
-		"research_priority": research_priority, "description": def.description})
+		"station_tier": tier, "grade": grade, "description": def.description})
 
 static func _register(cfg: Dictionary) -> void:
 	var def := ItemDefinition.new()
 	def.layer = int(cfg.get("layer", 1))
 	def.id = String(cfg["id"])
 	def.display_name = String(cfg["display_name"])
+	def.rarity = String(cfg.get("rarity", ""))
 	def.category = String(cfg.get("category", "material"))
 	def.weapon_type = String(cfg.get("weapon_type", ""))
 	def.wear_per_charge_unit = float(cfg.get("wear_per_charge_unit", 0.0))

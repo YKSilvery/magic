@@ -57,10 +57,13 @@ class _BeamFadeNode extends Node3D:
 	func _process(delta: float) -> void:
 		_elapsed += delta
 		var t := clampf(_elapsed / _fade_duration, 0.0, 1.0)
-		var width_scale := lerpf(1.0, 0.12, t * t)
 		for m in _meshes:
 			if is_instance_valid(m):
-				m.scale = Vector3(width_scale, 1.0, width_scale)
+				# Only a straight cylinder has a local length axis. Scaling a swept
+				# tube would pull its entire path back toward the muzzle.
+				if m.mesh is CylinderMesh:
+					var width_scale := lerpf(1.0, 0.12, t * t)
+					m.scale = Vector3(width_scale, 1.0, width_scale)
 				m.visible = t < 1.0
 		for i in range(_materials.size()):
 			var mat := _materials[i]

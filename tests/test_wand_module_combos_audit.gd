@@ -157,7 +157,7 @@ func _test_area1_heterogeneous_branch_merging() -> void:
 		_check(int(prof3["pierce_count"]) == 2, "1C: merged HV electrode grants pierce_bonus when merged shock >= 0.5 (got %d)" % int(prof3["pierce_count"]))
 		_check(_approx(float(prof3["hv_wet_max_mult"]), 1.6, 0.01), "1C: merged HV electrode preserves hv_wet_max_mult=1.6")
 
-	# 1D: mod_scatter (branch A) + mod_pulse_burst (branch B) merging at pipe_tee -> 6 deliveries
+	# 1D: mod_scatter (branch A) + mod_pulse_burst (branch B) merging at pipe_tee -> 9 deliveries
 	var w4 := _make_custom_wand(3, 2, [
 		{"id": "inlet_0", "row": 0, "col": 0, "side": "left", "bottle": null},
 		{"id": "inlet_1", "row": 1, "col": 0, "side": "left", "bottle": null},
@@ -170,7 +170,7 @@ func _test_area1_heterogeneous_branch_merging() -> void:
 	WandAssembly.set_inlet_bottle(w4, ItemInstance.new("glass_vial", 1, 100.0, {"bubble_water": 2.0}), 0)
 	WandAssembly.set_inlet_bottle(w4, ItemInstance.new("glass_vial", 1, 100.0, {"bubble_water": 2.0}), 1)
 	var ev4 := WandAssembly.evaluate_circuit(w4)
-	_check((ev4["streams"] as Array).size() == 6, "1D: scatter + pulse_burst across merged branches produces 6 deliveries (got %d)" % (ev4["streams"] as Array).size())
+	_check((ev4["streams"] as Array).size() == 9, "1D: scatter + pulse_burst across merged branches produces 9 deliveries (got %d)" % (ev4["streams"] as Array).size())
 
 	# 1E: Distinct branches with mod_blood_amp (0.08) + mod_blood_overdrive (0.16) merge -> self_damage sums to 0.24 (Bug #2)
 	var w5 := _make_custom_wand(3, 2, [
@@ -293,8 +293,8 @@ func _test_area2_stacked_multipliers_and_partial_draw() -> void:
 	WandAssembly.set_inlet_bottle(w4, ItemInstance.new("glass_vial", 1, 100.0, {"bubble_water": 2.0}), 0)
 	var ev4 := WandAssembly.evaluate_circuit(w4)
 	var d4: Array = ev4["cast_plan"]["deliveries"]
-	_check(d4.size() == 6, "2D: scatter + pulse_burst yields 6 deliveries (got %d)" % d4.size())
-	if d4.size() == 6:
+	_check(d4.size() == 9, "2D: scatter + pulse_burst yields 9 deliveries (got %d)" % d4.size())
+	if d4.size() == 9:
 		_check(_approx(float(d4[0]["delay_s"]), 1.05, 0.005), "2D: delay[0] == 1.05 (0.25 + 0.80)")
 		_check(_approx(float(d4[1]["delay_s"]), 1.17, 0.005), "2D: delay[1] == 1.17")
 		_check(_approx(float(d4[2]["delay_s"]), 1.29, 0.005), "2D: delay[2] == 1.29")
@@ -480,7 +480,7 @@ func _test_area4_coupler_combos_and_nesting() -> void:
 	WandAssembly.set_inlet_bottle(w3b, ItemInstance.new("glass_vial", 1, 100.0, {"bubble_water": 2.0}), 1)
 	var ev3 := WandAssembly.evaluate_circuit(w3b)
 	var inner3: Array = ev3["streams"][0]["triggers"]["on_hit"]
-	_check(inner3.size() == 6, "4C: inner coupler scatter + pulse_burst expands to 6 child deliveries (got %d)" % inner3.size())
+	_check(inner3.size() == 9, "4C: inner coupler scatter + pulse_burst expands to 9 child deliveries (got %d)" % inner3.size())
 	_check(_approx(float(ev3["cast_plan"]["self_damage"]), 0.008, 0.001),
 		"4C: inner coupler blood_brew self_damage charged once (0.008), got %.3f" % float(ev3["cast_plan"]["self_damage"]))
 

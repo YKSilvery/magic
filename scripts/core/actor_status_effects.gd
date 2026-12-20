@@ -48,7 +48,7 @@ const DISPLAY := {
 	BRITTLE: ["脆蚀", "受到的所有伤害按浓度提高，满浓度时最高提升至 1.5 倍。", "buff_brittle"],
 	ARMOR: ["护甲", "受到的所有伤害按浓度降低，满浓度时最低降至 0.6 倍。", "buff_armor"],
 	BLIND: ["失明", "大幅遮蔽视野并缩小感知范围。", "buff_blind"],
-	GRAVITY: ["重力", "增加沉重负重（降低移速与跳跃）并吸引周围可移动生物与物品。", "buff_gravity"],
+	GRAVITY: ["重力", "降低移速与跳跃，吸引附近的生物、物品和弹幕。逆着引力仍可移动。", "buff_gravity"],
 	PARALYZE: ["麻痹", "受电击麻痹，暂时完全无法移动或行动。", "buff_paralyze"],
 }
 const MOVEMENT := "movement"
@@ -57,7 +57,7 @@ const JUMP_VERTICAL := "jump_vertical"
 const DAMAGE_TAKEN := "damage_taken"
 const SIGHT_RANGE := "sight_range"
 const DEFAULT_MAXIMUM := 1.0
-const RESERVED_CHANNELS := [RECOVERY, "heal", "heal_fraction", "impact", "damage_strength", "pick", "cut", "gust"]
+const RESERVED_CHANNELS := [RECOVERY, "heal", "heal_fraction", "impact", "damage_strength", "pick", "cut", "gust", "purify"]
 
 var _profiles := {
 	AGILITY: {
@@ -118,7 +118,7 @@ func define_state(id: String, decay_seconds: float, maximum: float = DEFAULT_MAX
 	return true
 
 func get_responses() -> Dictionary:
-	var responses := {}
+	var responses := {"purify": 1.0}
 	for id in _profiles:
 		responses[id] = 1.0
 	for alias in PROPERTY_ALIASES:
@@ -128,6 +128,18 @@ func get_responses() -> Dictionary:
 
 func apply_properties(properties: Dictionary) -> Dictionary:
 	var applied := {}
+	# Only attenuate the state present before this contact, including queued healing.
+	var purify := float(properties.get("purify", 0.0))
+	if is_finite(purify) and purify > 0.0:
+		var keep := maxf(0.0, 1.0 - purify)
+		applied["purify"] = 1.0 - keep
+		if not is_inactive():
+			_recovery *= keep
+			for id in _strengths:
+				_strengths[id] *= keep
+			if keep == 0.0:
+				_strengths.clear()
+			changed.emit()
 	for id in properties:
 		var state_id: String = String(PROPERTY_ALIASES.get(id, id))
 		if _profiles.has(state_id):

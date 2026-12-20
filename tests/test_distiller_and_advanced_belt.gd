@@ -38,7 +38,7 @@ func _run() -> void:
 	check(adv_belt_recipe != null and adv_belt_recipe.grade == "advanced" and adv_belt_recipe.layer == 1 and adv_belt_recipe.station_tier == 2,
 		"craft_advanced_tool_belt is Layer 1 advanced recipe at station_tier 2")
 	check(not RecipeUnlockManager.is_unlocked("craft_distiller") and not RecipeUnlockManager.is_unlocked("craft_advanced_tool_belt"),
-		"Both advanced recipes start locked before research")
+		"Both advanced recipes start locked")
 	check(RecipeUnlockManager.unlock_recipe("craft_distiller") and RecipeUnlockManager.unlock_recipe("craft_advanced_tool_belt"),
 		"Both advanced recipes unlock via RecipeUnlockManager")
 

@@ -53,6 +53,30 @@ func run() -> void:
 	game.player.reset_position(target_pos)
 	game.slime_stats.set_mass_direct(72.5)
 	game.slime_stats.effects.stack("agility", 0.4)
+	var outer := get_nodes_in_group("outer_resources")
+	var outside := 0
+	var ore: ResourceNode
+	var herb: ResourceNode
+	for site: ResourceNode in outer:
+		if site.position.length() > game.world_controller._generator.turf_map.rim.inner_radius * 0.65:
+			outside += 1
+		if site.item_id == ResourceNode.GRAVITY_STONE:
+			ore = site
+		else:
+			herb = site
+	check(ore != null and herb != null and outside >= outer.size() * 0.75, "Both advanced resources generate mostly on the outer rim (%d/%d)" % [outside, outer.size()])
+	var ore_name := String(ore.name)
+	var herb_name := String(herb.name)
+	var chart := game.exploration_map
+	check(not chart._charted_resources().has(ore), "Fog hides distant gravity ore")
+	chart.reveal_around_world_pos(ore.global_position, 8.0)
+	await frames(3)
+	check(chart._charted_resources().has(ore), "Exploring reveals the ore on the map")
+	for i in 4:
+		InteractionResolver.strike(ore, ItemInstance.new("refined_pick"), ore.global_position)
+	check(not chart._charted_resources().has(ore), "Depletion removes the ore marker")
+	InteractionResolver.strike(herb, ItemInstance.new("refined_axe"), herb.global_position)
+	var herb_hp := herb.current_hp
 
 	# 2. Modify inventory: mixed liquid bottle with durability in main hand + material stack
 	var vial := ItemInstance.new("glass_vial", 1, 63.5, {"bubble_water": 0.4, "fuel": 0.3})
@@ -62,11 +86,8 @@ func run() -> void:
 	game.inventory.add_instance(ItemInstance.new("mat_metal", 5, 88.0))
 
 	# 3. Unlock an advanced recipe
-	var choices := RecipeUnlockManager.research_choices()
-	check(not choices.is_empty(), "At least one researchable recipe exists")
-	var unlocked_rid := choices[0] if not choices.is_empty() else ""
-	if not unlocked_rid.is_empty():
-		check(RecipeUnlockManager.unlock_recipe(unlocked_rid), "Unlocked recipe %s" % unlocked_rid)
+	var unlocked_rid := "craft_advanced_tool_belt"
+	check(RecipeUnlockManager.unlock_recipe(unlocked_rid), "Unlocked recipe %s" % unlocked_rid)
 
 	# 4. Open a chest in the world
 	RecipeUnlockManager.claim_first_win("ancient_patroller")
@@ -143,6 +164,8 @@ func run() -> void:
 	game.clock.is_running = false
 	await frames(2)
 	check(load_ok, "load_saved_game_async() succeeded")
+	var restored_sites := game.world_controller.outer_resource_delta()
+	check(restored_sites.get(ore_name, -1.0) == 0.0 and restored_sites.get(herb_name) == herb_hp, "Depleted ore and partial herb damage survive reload")
 
 	# 12. Verify all restored fields
 	check(game.player.global_position.distance_to(saved_pos) < 0.2, "Player position restored (got %s vs %s)" % [game.player.global_position, saved_pos])
@@ -156,8 +179,7 @@ func run() -> void:
 		check(is_equal_approx(restored_hand.get_contents_total_units(), 0.7) and ItemInstance.Mixture.same_properties(restored_hand.get_contents_unit_effects(), vial.get_contents_unit_effects()), "Mixed liquid properties and volume restored")
 	check(game.inventory.get_item_count("mat_metal") == 5, "Inventory stack mat_metal count restored")
 
-	if not unlocked_rid.is_empty():
-		check(RecipeUnlockManager.is_unlocked(unlocked_rid), "Unlocked recipe %s restored" % unlocked_rid)
+	check(RecipeUnlockManager.is_unlocked(unlocked_rid), "Unlocked recipe %s restored" % unlocked_rid)
 
 	var chest_restored_open := false
 	check(not RecipeUnlockManager.claim_first_win("ancient_patroller"), "First victory survives reload")

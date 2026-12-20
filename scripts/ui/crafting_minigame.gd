@@ -38,7 +38,8 @@ var _blueprint_icon: TextureRect
 var _stage_camera: Camera3D
 var _ingredient_frame: StyleBox
 var _timing_frame: StyleBox
-var _ingredient_list: VBoxContainer
+var _recipe_scroll: ScrollContainer
+var _ingredient_list: HFlowContainer
 var _chain_note_lbl: Label
 var _mass_icon: TextureRect
 var _output_count_icon: TextureRect
@@ -253,6 +254,7 @@ func select_recipe_by_id(recipe_id: String) -> bool:
 	if recipe.get("kind") != "craft" or RecipeUnlockManager.recipe_state(recipe) == RecipeUnlockManager.RecipeState.HIDDEN:
 		return false
 	_selected_recipe = recipe
+	_recipe_scroll.scroll_vertical = 0
 	_last_cursor = -1.0
 	_last_result_text = ""
 	if RecipeUnlockManager.is_unlocked(recipe_id):
@@ -444,14 +446,21 @@ func _build_ui() -> void:
 	overview.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	overview.add_theme_constant_override("separation", 12)
 	right_v.add_child(overview)
+	# Let long recipes scroll independently of the forge controls below.
+	_recipe_scroll = ScrollContainer.new()
+	_recipe_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_recipe_scroll.custom_minimum_size.x = 120
+	_recipe_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_recipe_scroll.size_flags_stretch_ratio = 0.95
+	overview.add_child(_recipe_scroll)
 	var info := VBoxContainer.new()
-	info.custom_minimum_size.x = 120
 	info.alignment = BoxContainer.ALIGNMENT_CENTER
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	info.size_flags_stretch_ratio = 0.80
+	info.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	info.add_theme_constant_override("separation", 8)
-	overview.add_child(info)
+	_recipe_scroll.add_child(info)
 	_recipe_title_lbl = Workshop.label(info, "", 28, _UIPanelStyle.CREAM)
+	_recipe_title_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_recipe_title_lbl.mouse_filter = Control.MOUSE_FILTER_STOP
 	_recipe_title_lbl.mouse_entered.connect(func():
 		if not _selected_recipe.is_empty():
@@ -459,8 +468,9 @@ func _build_ui() -> void:
 	)
 	_recipe_title_lbl.mouse_exited.connect(func(): _on_item_hover_exited(_recipe_title_lbl))
 	_ingredient_frame = _UIPanelStyle.well_box(4, 4)
-	_ingredient_list = VBoxContainer.new()
-	_ingredient_list.add_theme_constant_override("separation", 6)
+	_ingredient_list = HFlowContainer.new()
+	_ingredient_list.add_theme_constant_override("h_separation", 10)
+	_ingredient_list.add_theme_constant_override("v_separation", 6)
 	info.add_child(_ingredient_list)
 	_chain_note_lbl = Workshop.label(info, "", 12, _UIPanelStyle.MINT)
 	_chain_note_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -919,12 +929,12 @@ func _refresh_ui() -> void:
 		var total_owned := inventory.get_item_count(id)
 		var chain_covered := has_mat and have < need and expanded_by_item.has(id)
 		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 8)
+		row.add_theme_constant_override("separation", 6)
 		_ingredient_list.add_child(row)
 		var slot := PanelContainer.new()
 		slot.add_theme_stylebox_override("panel", _ingredient_frame)
 		row.add_child(slot)
-		Workshop.icon(slot, Icons.get_icon(id), 40)
+		Workshop.icon(slot, Icons.get_icon(id), 32)
 		row.tooltip_text = ""
 		row.mouse_filter = Control.MOUSE_FILTER_STOP
 		slot.mouse_filter = Control.MOUSE_FILTER_IGNORE

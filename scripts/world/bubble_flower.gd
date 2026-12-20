@@ -198,10 +198,17 @@ class BubbleBomb extends "res://scripts/world/enemy_projectile.gd":
 	func _physics_process(delta: float) -> void:
 		var world_3d := get_world_3d()
 		var space := world_3d.direct_space_state if world_3d != null else null
+		var dv := gravity_motion.take()
 		if _in_water:
+			_cur_vel += dv
 			if _step_water(space, delta):
 				return
 		else:
+			_velocity += dv
+			_start -= dv * _time
+			if not dv.is_zero_approx() and _marker != null:
+				var speed := _velocity + Vector3.DOWN * (GameConfig.GRAVITY * _time)
+				_flight_time = maxf(0.15, _time + update_arc_warning(_marker, _world, speed, GameConfig.GRAVITY))
 			var end_time := minf(_time + delta, MAX_FLIGHT_TIME)
 			while _time < end_time:
 				var prev_time := _time
@@ -996,6 +1003,8 @@ func _physics_process(delta: float) -> void:
 	_idle_elapsed = 0.0
 	_update_hit_flash(delta)
 	_update_frost_visual(delta)
+	if hp > 0.0 and mode != Mode.STONE:
+		ALCHEMICAL_FORCES.emit_actor_gravity(self, effects.get_strength("gravity"), delta)
 	var network := _enemy_network()
 	if network != null and network.is_replica():
 		if _replica_position.is_finite():
@@ -1012,10 +1021,6 @@ func _physics_process(delta: float) -> void:
 		return
 
 	_update_wetness(delta)
-	if hp > 0.0 and is_inside_tree():
-		var grav_strength := effects.get_strength("gravity")
-		if grav_strength > 0.01:
-			ALCHEMICAL_FORCES.pull_nearby(get_tree(), global_position + Vector3.UP * 0.5, 4.8, 0.9 * grav_strength, delta, self, true)
 	if effects.is_paralyzed():
 		return
 	var rate := maxf(0.05, 1.0 - decay)

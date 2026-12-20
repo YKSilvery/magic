@@ -206,7 +206,7 @@ func _test_mod_pulse_burst() -> void:
 		_check(_approx(float(streams[1].get("self_damage", -1.0)), 0.0), "pulse_burst: stream 1 self_damage should be 0")
 		_check(_approx(float(streams[2].get("self_damage", -1.0)), 0.0), "pulse_burst: stream 2 self_damage should be 0")
 
-	# Test compatibility with mod_scatter (2 fan x 3 burst = 6 streams)
+	# Test compatibility with mod_scatter (3 bolts x 3 burst = 9 streams)
 	var wand2 := _make_custom_wand(3, 3, [
 		{"id": "inlet_0", "row": 1, "col": 0, "side": "left", "bottle": null},
 	], [0, 1, 2])
@@ -216,12 +216,12 @@ func _test_mod_pulse_burst() -> void:
 	WandAssembly.set_inlet_bottle(wand2, ItemInstance.new("glass_vial", 1, 100.0, {"bubble_water": 2.0}), 0)
 	var eval2 := WandAssembly.evaluate_circuit(wand2)
 	var streams2: Array = eval2.get("streams", [])
-	_check(streams2.size() == 6, "pulse_burst + split_fan: expected 6 streams, got %d" % streams2.size())
+	_check(streams2.size() == 9, "pulse_burst + companions: expected 9 streams, got %d" % streams2.size())
 	var self_dmg_nonzero := 0
 	for s in streams2:
 		if float(s.get("self_damage", 0.0)) > 0.001:
 			self_dmg_nonzero += 1
-	_check(self_dmg_nonzero == 1, "pulse_burst + split_fan: self_damage should only be on 1 stream, got %d" % self_dmg_nonzero)
+	_check(self_dmg_nonzero == 1, "pulse_burst + companions: self_damage should only be on 1 stream, got %d" % self_dmg_nonzero)
 
 
 func _test_coupler_triple() -> void:

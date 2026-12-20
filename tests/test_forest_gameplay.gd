@@ -33,13 +33,12 @@ func run() -> void:
 		return
 	await frames(2)
 	var atlas := Image.load_from_file(ProjectSettings.globalize_path(Icons.ATLAS_PATH))
-	var gear_ok := true
-	for id in ["mat_metal", "mat_parts", "mat_fiber", "crude_pick", "crude_hammer", "recipe_scroll", "advanced_platform", "cognition_crystal"]:
+	for id in ["mat_metal", "mat_parts", "mat_fiber", "crude_pick", "recipe_scroll", "advanced_platform", "cognition_crystal"]:
 		var icon := Icons.get_icon(id) as AtlasTexture
 		var visual := ItemMeshBuilder.build_item_visual(id)
-		gear_ok = gear_ok and atlas.get_region(icon.region).get_used_rect().get_area() > 100 and visual.get_child_count() > 1
+		check(icon != null and atlas.get_region(icon.region).get_used_rect().get_area() > 100 and visual.get_child_count() > 1,
+				id + " has a painted inventory sprite and multipart drop model")
 		visual.free()
-	check(gear_ok, "All eight new items have painted inventory sprites and multipart drop models")
 	var spot := Vector3(3.1, 0, 8.0)
 	spot.y = world.get_ground_height_at(spot) + 0.06
 	player.reset_position(spot)
@@ -69,13 +68,12 @@ func run() -> void:
 	await frames(3)
 	check(game.research_ui.visible and player.input_locked_by_ui and game.inventory_ui.get_right_mode() == "research", "Selecting the real altar opens the backpack workspace")
 	if game.research_ui.visible:
-		game.research_ui._tabs[1].pressed.emit()
 		for stack in inv.stacks:
 			if stack.item_id in ["mat_metal", "cognition_crystal"]:
 				game.inventory_ui._grid_widget.item_clicked.emit({"inst": stack})
 		check(game.research_ui._submit.disabled and RecipeUnlockManager.is_unlocked("craft_advanced_platform")
 				and inv.get_item_count("mat_metal") == 1 and inv.get_item_count("cognition_crystal") == 1,
-				"The first-layer altar keeps both offerings when every available blueprint is already known")
+				"The courtyard altar rejects materials and keeps the crystal")
 		var escape := InputEventKey.new()
 		escape.keycode = KEY_ESCAPE
 		escape.pressed = true

@@ -40,6 +40,7 @@ func frames(n: int) -> void:
 
 func run() -> void:
 	_test_normal_rewards()
+	_test_bottle_profiles()
 	_test_cracked_vials()
 	_test_golden_rewards()
 	_test_starter_rewards()
@@ -97,6 +98,43 @@ func _test_normal_rewards() -> void:
 		check(multi_module == 0, "layer %d normal chest never drops a second module (got %d)" % [layer, multi_module])
 		check(usable, "layer %d every normal chest has a usable filled bottle and materials" % layer)
 		check(min_items, "layer %d every normal chest has at least %d items" % [layer, TreasureChestScript.MIN_NORMAL_REWARDS])
+
+func _test_bottle_profiles() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 61194
+	var trials := 2000
+	for layer in [1, 2]:
+		for starter in [true, false]:
+			var counts := [0, 0, 0, 0]
+			var specials := 0
+			var valid := true
+			for i in trials:
+				var bottle: ItemInstance = TreasureChestScript.roll_starter_rewards(layer, rng)[2] if starter else TreasureChestScript.roll_normal_bottle(layer, rng)
+				var e := bottle.get_contents_unit_effects()
+				if e.is_empty() or e.size() > 3:
+					valid = false
+					break
+				counts[e.size()] += 1
+				var special := e.has("shock") or e.has("homing") or e.has("gust") or e.has("brittle")
+				if special:
+					specials += 1
+					valid = valid and e.has("damage_strength") and e.values().max() >= 0.50
+				if starter:
+					var fill := bottle.get_contents_total_units() / bottle.get_container_capacity()
+					valid = valid and fill >= 0.54999 and fill <= 0.95001 and e.values().max() >= 0.39999
+					valid = valid and (e.has("damage_strength") or e.has("burning") or e.has("frost"))
+				if e.has("burning"):
+					valid = valid and e.burning > 0.50 and not e.has("wet") and not e.has("frost")
+				var buffs := int(e.has("agility")) + int(e.has("armor")) + int(e.has("heal_fraction"))
+				valid = valid and (buffs == 0 or buffs == e.size())
+			var label := "layer %d %s" % [layer, "starter" if starter else "wild"]
+			check(valid, label + " bottles keep usable concentrations and compatible effects")
+			if starter:
+				check(counts[1] == 0 and counts[2] in range(1500, 1701) and specials == 0, label + " has 80% dual effects and no exotic dependencies")
+			else:
+				check(counts[1] in range(500, 701) and counts[3] in range(140, 261), label + " keeps pure and triple rolls near 30% and 10%")
+				var rate := float(specials) / trials
+				check(absf(rate - (0.084 if layer == 1 else 0.126)) < 0.03, label + " special rolls scale with depth")
 
 func _test_cracked_vials() -> void:
 	var registered := ItemDatabase.get_item(TreasureChestScript.CRACKED_LOOT_BOTTLE) != null

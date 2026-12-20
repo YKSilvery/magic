@@ -40,6 +40,7 @@ var _flight_time := 0.0
 var _homing_strength := 0.0
 var _homing_range := ALCHEMICAL_FORCES.BASE_HOMING_RANGE
 var _gravity_strength := 0.0
+var gravity_motion := AlchemicalForces.GravityMotion.new()
 var _gust_strength := 0.0
 var _hit_targets: Dictionary = {}
 var _free_pierce_actor: Object = null
@@ -62,6 +63,7 @@ func launch(
 	stream_meta: Dictionary = {}
 ) -> void:
 	var profile := WAND_BOLT.cast_profile(sample, ancient, effect_context, stream_meta)
+	add_to_group("gravity_projectiles")
 	_vfx = WAND_VFX.analyze(sample, profile)
 	_caster = caster
 	_effects = InteractionResolver.actor_effects(profile.effects)
@@ -175,7 +177,8 @@ func _physics_process(delta: float) -> void:
 				_velocity.x = steered_xz.x
 				_velocity.z = steered_xz.z
 	if _gravity_strength > 0.01:
-		ALCHEMICAL_FORCES.pull_nearby(get_tree(), global_position, 3.6 * _visual_scale, 1.2 * _gravity_strength, delta, live_caster, false)
+		ALCHEMICAL_FORCES.pull_nearby(get_tree(), global_position, 3.6 * _visual_scale, 1.2 * _gravity_strength, delta, live_caster, true, self)
+	_velocity += gravity_motion.take()
 	_velocity.y -= BASE_GRAVITY * _gravity_mult * delta
 
 	var start_pos := global_position

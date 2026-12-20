@@ -5,6 +5,7 @@ signal depleted(prop: HarvestableProp)
 signal tree_felled(prop: HarvestableProp, fall_dir: Vector3, fallen_log: FallenTreeLog)
 
 const ShakeFXScript := preload("res://scripts/visual/shake_fx.gd")
+const HangingPackFX := preload("res://scripts/visual/hanging_pack_fx.gd")
 const WorldHPBar := preload("res://scripts/visual/world_hp_bar.gd")
 const WorldStimulus := preload("res://scripts/core/world_stimulus.gd")
 
@@ -14,6 +15,8 @@ const WorldStimulus := preload("res://scripts/core/world_stimulus.gd")
 @export var leaf_tip_color: Color = Color(0.68, 0.88, 0.44)
 
 var guaranteed_branch := false
+var hanging_backpack: Node3D
+var _backpack_shape: CollisionShape3D
 var unstable := false
 var max_hp: float = 80.0
 var current_hp: float = 80.0
@@ -122,6 +125,52 @@ func setup_prop(
 	_ensure_mesh_root()
 	_build_hp_bar()
 
+func hang_backpack(yaw: float) -> void:
+	if prop_kind != "tree" or hanging_backpack != null or is_in_group("backpack_trees"):
+		return
+	add_to_group("backpack_trees")
+	var branch := Node3D.new()
+	branch.rotation.y = yaw
+	branch.position.y = clampf(prop_height * 0.38, 1.9, 2.6)
+	_ensure_mesh_root().add_child(branch)
+	var bark := ItemMeshBuilder.make_toon_material(Color("#805c40"))
+	ItemMeshBuilder._rod(branch, Vector3(0, -0.31, 0), Vector3(0, 0.02, 0.83), 0.105, 0.048, bark)
+	ItemMeshBuilder._rod(branch, Vector3(0, 0.02, 0.83), Vector3(0.03, 0.18, 0.91), 0.05, 0.021, bark)
+	hanging_backpack = ItemMeshBuilder.build_world_visual("old_backpack")
+	branch.add_child(hanging_backpack)
+	# Top of the branch passes through the inside of the strap, 0.832 m above the base.
+	hanging_backpack.position = Vector3(0, 0.04 - 0.832, 0.74)
+	HangingPackFX.attach(hanging_backpack)
+	# The pouch protrudes past the trunk. Clicking it still targets the supporting tree.
+	var box := BoxShape3D.new()
+	box.size = Vector3(0.54, 0.46, 0.315)
+	_backpack_shape = CollisionShape3D.new()
+	_backpack_shape.shape = box
+	_backpack_shape.transform = _mesh_root.transform * branch.transform * hanging_backpack.transform.translated_local(Vector3.UP * 0.23)
+	add_child(_backpack_shape)
+
+func release_backpack(spawn: bool) -> void:
+	if hanging_backpack == null:
+		return
+	var pose := hanging_backpack.global_transform
+	hanging_backpack.hide()
+	hanging_backpack.queue_free()
+	hanging_backpack = null
+	_backpack_shape.disabled = true
+	_backpack_shape.queue_free()
+	_backpack_shape = null
+	# The host replicates the loose body. Replaying a cut only removes the hanging model.
+	if not spawn or not is_inside_tree() or not multiplayer.is_server():
+		return
+	var world := get_tree().get_first_node_in_group("world_controller") as WorldController
+	if world == null:
+		return
+	var body := PhysicalItem.new()
+	world.get_world_items_parent().add_child(body)
+	body.setup_raw("old_backpack", 1)
+	body.place_at_visual_transform(pose)
+	get_tree().call_group("shared_items", "notify_spawn_burst")
+
 func make_unstable() -> void:
 	if prop_kind != "tree" or unstable:
 		return
@@ -172,6 +221,8 @@ func get_hover_info(detailed: bool) -> Dictionary:
 		}
 	if prop_kind == "tree":
 		var body := "主手装备能劈砍的工具即可砍伐。"
+		if hanging_backpack != null:
+			body += "\n树枝上挂着一只旧背包。"
 		if detailed:
 			body += "\n纹理疏松的林地乔木，枝冠间蕴含着蓬勃生机与古老枝脉。"
 			if guaranteed_branch:
@@ -445,6 +496,7 @@ func _fell_tree(my_pos: Vector3, hit_from: Vector3, cut: bool) -> Dictionary:
 	var upper_length_world: float = float(parts["upper_length_world"])
 	var cut_radius_world: float = float(parts["cut_radius_world"])
 
+	release_backpack(true)
 	for child in root.get_children():
 		child.queue_free()
 

@@ -33,6 +33,7 @@ var _homing_strength := 0.0
 var _homing_range := ALCHEMICAL_FORCES.BASE_HOMING_RANGE
 var _gust_per_tick := 0.0
 var _gravity_strength := 0.0
+var gravity_motion := AlchemicalForces.GravityMotion.new()
 var _vfx: Dictionary = {}
 var _tick_effects: Dictionary = {}
 var _triggers: Dictionary = {}
@@ -95,6 +96,7 @@ func launch(
 	var gust_dose := ALCHEMICAL_FORCES.wand_dose_scale(float(profile.effects.get(InteractionResolver.GUST, 0.0)), 0.10, 2.5)
 	_gust_per_tick = clampf(0.32 * gust_dose, 0.0, 0.85)
 	_gravity_strength = ALCHEMICAL_FORCES.wand_dose_scale(float(profile.effects.get("gravity", 0.0)), 0.10, 2.5)
+	add_to_group("gravity_projectiles")
 
 	_triggers = stream_meta.get("triggers", {}) if stream_meta.get("triggers") is Dictionary else {}
 	var cb: Variant = stream_meta.get("_trigger_callback", Callable())
@@ -150,7 +152,7 @@ func _physics_process(delta: float) -> void:
 		_step_movement(delta)
 
 		if _gravity_strength > 0.01 and is_inside_tree():
-			ALCHEMICAL_FORCES.pull_nearby(get_tree(), global_position, _radius * 2.2, 1.5 * _gravity_strength, delta, null, true)
+			ALCHEMICAL_FORCES.pull_nearby(get_tree(), global_position, _radius * 2.2, 1.5 * _gravity_strength, delta, self, true, self)
 
 		_tick_accum += delta
 		while _tick_accum >= TICK_INTERVAL:
@@ -159,6 +161,7 @@ func _physics_process(delta: float) -> void:
 
 		if _elapsed >= _lifetime:
 			_expired = true
+			remove_from_group("gravity_projectiles")
 			_fire_trigger("on_expire", global_position, _dir, null, 1.0)
 		elif _drip_interval_s > 0.001 and _trigger_callback.is_valid() and _DeliveryCommon.has_triggers_for(_triggers, "on_drip"):
 			var drip_specs: Array = _triggers.get("on_drip", [])
@@ -172,6 +175,7 @@ func _physics_process(delta: float) -> void:
 
 
 func _step_movement(delta: float) -> void:
+	_velocity += gravity_motion.take()
 	var step_vec := Vector3.ZERO
 	if _velocity.length_squared() > 0.0025:
 		step_vec += _velocity * delta

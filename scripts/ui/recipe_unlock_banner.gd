@@ -2,6 +2,7 @@ class_name RecipeUnlockBanner
 extends Control
 
 signal jump_requested(recipe_id: String, kind: String)
+signal map_requested
 
 const _UIPanelStyle = preload("res://scripts/ui/ui_panel_style.gd")
 const Icons = preload("res://scripts/ui/pixel_icons.gd")
@@ -115,6 +116,17 @@ func show_unlock(recipe_id: String, kind: String = "") -> void:
 	_icon.texture = Icons.get_icon(out_id) if not out_id.is_empty() else Icons.get_symbol("mystery")
 	_title_lbl.text = "解锁新的合成表 —— %s" % rname
 	_btn.tooltip_text = "点击此框跳转至「%s」查看" % ("捣药" if _kind in ["mortar", "alchemy"] else "制作")
+	_show_banner()
+
+func show_tent_marked() -> void:
+	_recipe_id = ""
+	_kind = "map"
+	_icon.texture = Icons.get_icon("old_electronic_record")
+	_title_lbl.text = "已在地图上标出旧帐篷\n点击此处或按 M 查看地图"
+	_btn.tooltip_text = "查看地图上的青色帐篷标记"
+	_show_banner()
+
+func _show_banner() -> void:
 	_timer = DISPLAY_DURATION
 	_pulse = 0.0
 	modulate = Color(1.0, 1.0, 1.0, 1.0)
@@ -125,6 +137,13 @@ func hide_banner() -> void:
 	visible = false
 	_timer = 0.0
 	_recipe_id = ""
+
+func dismiss_map_notice() -> void:
+	if showing_map_notice():
+		hide_banner()
+
+func showing_map_notice() -> bool:
+	return visible and _kind == "map"
 
 
 func _process(delta: float) -> void:
@@ -145,6 +164,10 @@ func _process(delta: float) -> void:
 
 
 func _on_banner_clicked() -> void:
+	if showing_map_notice():
+		hide_banner()
+		map_requested.emit()
+		return
 	if _recipe_id.is_empty():
 		return
 	var rid := _recipe_id

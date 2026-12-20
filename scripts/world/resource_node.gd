@@ -17,12 +17,24 @@ const ADHESIVE_FRUIT := "mat_adhesive_fruit"
 const EXTENSION_LEAF := "mat_extension_leaf"
 const FLAME_PETAL := "mat_flame_petal"
 const NIGHT_FROST_FRUIT := "mat_night_frost_fruit"
+const GRAVITY_STONE := "mat_gravity_stone"
+const PURIFICATION_LEAF := "mat_purification_leaf"
 const INK_SAC := "mat_ink_sac"
 const REEF_SHELL := "mat_reef_shell"
 const DAYLIGHT_OPEN_THRESHOLD := 0.38
 const PLANT_DROP_MAX := 3
 const RAM_IMPACT := 160.0
 const DEPOSITS := {
+	GRAVITY_STONE: {
+		"name": "重力矿石", "hint": "使用精制镐子开采",
+		"detail": "悬浮的矿核会吸引附近的生物和物品。逆着引力仍可爬走，采下的重力石保留了较弱的引力。",
+		"responses": {"pick": {"minimum": 36.0}}, "minimum_hits": 4,
+	},
+	PURIFICATION_LEAF: {
+		"name": "净化草", "hint": "使用精制斧头采集",
+		"detail": "生长在外圈的白花草本，叶脉坚韧。直接食用净化叶会同时削弱有益和有害状态。",
+		"responses": {"cut": {"minimum": 32.0}}, "minimum_hits": 3,
+	},
 	FLAME_PETAL: {
 		"name": "火焰花",
 		"hint": "白昼绽放时，赤手或使用工具均可采集",
@@ -141,6 +153,10 @@ func _ready() -> void:
 	_build_hp_bar()
 	_update_hp_bar()
 
+func _physics_process(delta: float) -> void:
+	if item_id == GRAVITY_STONE and is_harvestable() and is_visible_in_tree():
+		AlchemicalForces.pull_nearby(get_tree(), global_position + Vector3.UP * 0.52, 5.2, 1.0, delta, self, true, self)
+
 func _process(delta: float) -> void:
 	_sync_day_night_state()
 	if _flame_light != null and is_instance_valid(_flame_light) and _flame_light.visible:
@@ -243,7 +259,7 @@ func harvest_hint() -> String:
 func get_interaction_responses(context: Dictionary) -> Dictionary:
 	if not is_harvestable():
 		return {}
-	if context.get("ram", false) and item_id not in ["mat_crystal", "mat_metal", ADHESIVE_FRUIT]:
+	if context.get("ram", false) and item_id not in ["mat_crystal", "mat_metal", ADHESIVE_FRUIT, GRAVITY_STONE, PURIFICATION_LEAF]:
 		return {"impact": 1.0}
 	return DEPOSITS.get(item_id, {}).get("responses", {"impact": 1.0})
 
@@ -336,6 +352,15 @@ func apply_interaction(result: Dictionary, context: Dictionary) -> Dictionary:
 		"depleted": is_now_depleted,
 	}
 
+func restore_health(hp: float) -> void:
+	if hp <= 0.001:
+		if remaining_yield > 0:
+			consume_yield(remaining_yield)
+		return
+	current_hp = minf(hp, max_hp)
+	_has_interacted = current_hp < max_hp
+	_update_hp_bar()
+
 func consume_yield(amount: int) -> int:
 	var taken := mini(amount, remaining_yield)
 	if taken > 0:
@@ -395,7 +420,7 @@ func get_hover_info(detailed: bool) -> Dictionary:
 	return {"title": nm, "body": "\n".join(lines), "accent": accent}
 
 func _build_hp_bar() -> void:
-	var bar := WorldHPBar.attach(self, Vector3(0.0, 1.92 if item_id == EXTENSION_LEAF else 1.48, 0.0))
+	var bar := WorldHPBar.attach(self, Vector3(0.0, 1.92 if item_id in [EXTENSION_LEAF, GRAVITY_STONE, PURIFICATION_LEAF] else 1.48, 0.0))
 	_hp_bar_mesh = bar.mesh
 	_hp_bar_mat = bar.material
 
@@ -411,12 +436,17 @@ func _update_hp_bar() -> void:
 		_hp_bar_mat.set_shader_parameter("fill_color", HP_BAR_FILL_COLOR)
 
 func _bind_or_build_visuals() -> void:
+	if item_id in MagicResourceArt.OUTER_MODELS:
+		add_to_group("outer_resources")
+	elif is_in_group("outer_resources"):
+		remove_from_group("outer_resources")
+	set_physics_process(item_id == GRAVITY_STONE)
 	var existing_col := get_node_or_null("CollisionShape3D")
 	if existing_col == null:
 		var col := CollisionShape3D.new()
 		col.name = "CollisionShape3D"
 		var cyl := CylinderShape3D.new()
-		if item_id == EXTENSION_LEAF:
+		if item_id in [EXTENSION_LEAF, GRAVITY_STONE, PURIFICATION_LEAF]:
 			cyl.radius = 0.78
 			cyl.height = 1.55
 			col.position = Vector3(0, 0.775, 0)
@@ -457,6 +487,11 @@ func _bind_or_build_visuals() -> void:
 
 func build_meshes_into(target_root: Node3D, p_item_id: String, owner_node: Node) -> void:
 	target_root.set_meta("resource_visual_id", p_item_id)
+	if p_item_id in MagicResourceArt.OUTER_MODELS:
+		var model := MagicResourceArt.build_outer(target_root, p_item_id)
+		if owner_node != null:
+			model.owner = owner_node
+		return
 	if p_item_id == FLAME_PETAL or p_item_id == NIGHT_FROST_FRUIT:
 		var open_vis := MagicResourceArt.build(target_root, p_item_id, false, "open")
 		open_vis.name = "OpenVisual"

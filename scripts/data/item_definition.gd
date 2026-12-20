@@ -7,7 +7,9 @@ const OPERATION_HINTS := {"extension": "扩大武器或溅射范围", "contracti
 @export var layer := 1 # Earliest layer where this item enters random loot pools.
 @export var id: String = ""
 @export var display_name: String = ""
+@export var rarity := ""
 @export var category: String = "material" # "material", "consumable", "tool", "weapon", "wand_module", "container", "station", "fuel"
+var is_craft_output := false
 @export var weapon_type := ""
 @export var wear_per_charge_unit := 0.0
 @export var tool_wear_scale := 1.0
@@ -62,6 +64,8 @@ func get_durability_label() -> String:
 
 func get_inspection_properties() -> PackedStringArray:
 	var result := PackedStringArray()
+	if rarity == "rare":
+		result.append("稀有物品")
 	for action in ACTION_NAMES:
 		var strength := float(actions.get(action, 0.0))
 		if strength > 0.0:

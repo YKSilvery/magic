@@ -157,9 +157,9 @@ func _test_nozzle_defs_recipes_and_parallel_layout() -> void:
 		_check(String(spec.get("form", "")) == nozzles[nid], "%s maps to form %s" % [nid, nozzles[nid]])
 		_check((spec.get("ports", []) as Array) == [WandAssembly.DIR_LEFT, WandAssembly.DIR_RIGHT], "%s is 1-in 1-out" % nid)
 
-	# Verify parallel vs fan outlet_layout on a 3-outlet split
+	# Parallel outlets shift the launch point; a scatter module changes aim.
 	var wand := ItemInstance.new("simple_wand", 1, 100.0)
-	var asm := WandAssembly.ensure_assembly(wand)
+	WandAssembly.ensure_assembly(wand)
 	var vial := ItemInstance.new("glass_vial", 1, 100.0)
 	vial.add_mixture({"bubble_water": 2.0})
 	WandAssembly.set_inlet_bottle(wand, vial, 0)
@@ -176,20 +176,23 @@ func _test_nozzle_defs_recipes_and_parallel_layout() -> void:
 	WandAssembly.place_module(wand, "pipe_elbow", 1, 2, 1)
 	WandAssembly.place_module(wand, "pipe_straight", 2, 2, 0)
 
-	var eval_fan := WandAssembly.evaluate_circuit(wand)
-	var s_fan: Array = eval_fan.get("streams", [])
-	_check(s_fan.size() == 3, "3-way fan circuit has 3 streams")
-	if s_fan.size() == 3:
-		_check(float(s_fan[0]["angle_offset_deg"]) < -10.0 and float(s_fan[2]["angle_offset_deg"]) > 10.0, "default fan spreads angles")
-		_check(absf(float(s_fan[0].get("lateral_offset", 99.0))) < 0.001, "default fan has 0 lateral_offset")
-
-	asm["outlet_layout"] = "parallel"
 	var eval_par := WandAssembly.evaluate_circuit(wand)
 	var s_par: Array = eval_par.get("streams", [])
 	_check(s_par.size() == 3, "3-way parallel circuit has 3 streams")
 	if s_par.size() == 3:
 		_check(absf(float(s_par[0]["angle_offset_deg"])) < 0.001 and absf(float(s_par[2]["angle_offset_deg"])) < 0.001, "parallel layout keeps angle_offset_deg == 0")
 		_check(float(s_par[0].get("lateral_offset", 0.0)) < -0.1 and float(s_par[2].get("lateral_offset", 0.0)) > 0.1, "parallel layout assigns distinct lateral_offset")
+
+	var fan := ItemInstance.new("simple_wand", 1, 100.0)
+	WandAssembly.set_inlet_bottle(fan, vial, 0)
+	WandAssembly.place_module(fan, "mod_spore_scatter", 0, 1, 0)
+	WandAssembly.place_module(fan, "pipe_straight", 1, 1, 0)
+	WandAssembly.place_module(fan, "pipe_straight", 2, 1, 0)
+	var s_fan: Array = WandAssembly.evaluate_circuit(fan).get("streams", [])
+	_check(s_fan.size() == 3, "spore scatter splits one outlet into 3 streams")
+	if s_fan.size() == 3:
+		_check(is_equal_approx(s_fan[0].angle_offset_deg, -16.0) and is_equal_approx(s_fan[2].angle_offset_deg, 16.0), "spore scatter spreads angles")
+		_check(is_zero_approx(s_fan[0].lateral_offset) and is_zero_approx(s_fan[2].lateral_offset), "scatter shares one launch point")
 
 
 func _test_liquid_vfx_analysis() -> void:

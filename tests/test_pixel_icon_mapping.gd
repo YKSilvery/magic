@@ -10,9 +10,11 @@ func _initialize() -> void:
 	for group in groups:
 		var id := group.get_string(1)
 		var texture := Icons.get_icon(id)
-		# Hand-drawn tiles in HUMAN_DIR override the SVG bake when the atlas is packed.
+		# Compare with the actual inputs to the atlas packer. Re-rasterizing the
+		# SVG can move single edge pixels between Godot versions.
 		var human_path := ProjectSettings.globalize_path(Builder.HUMAN_DIR).path_join(id + ".png")
-		var expected := Builder._load_tile_32(human_path) if FileAccess.file_exists(human_path) else Builder.render_tile(group.get_string(2))
+		var baked_path := ProjectSettings.globalize_path(Builder.AI_DIR).path_join(id + ".png")
+		var expected := Builder._load_tile_32(human_path if FileAccess.file_exists(human_path) else baked_path)
 		if texture == null or not matches(texture.get_image(), expected):
 			missing.append(id)
 	for id in ItemDatabase.get_all_item_ids():
@@ -22,7 +24,7 @@ func _initialize() -> void:
 	quit(int(not missing.is_empty()))
 
 func matches(actual: Image, expected: Image) -> bool:
-	if actual == null or actual.get_size() != expected.get_size():
+	if actual == null or expected == null or actual.get_size() != expected.get_size():
 		return false
 	for y in expected.get_height():
 		for x in expected.get_width():

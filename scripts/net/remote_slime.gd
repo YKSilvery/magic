@@ -17,6 +17,7 @@ var first_pose := true
 var _burning := 0.0
 var _flame_cooldown := 0.0
 var _wet := 0.0
+var gravity_strength := 0.0
 var _wet_cooldown := 0.0
 var body_mass := 0.0
 var carried_mass := 0.0
@@ -155,6 +156,10 @@ func play_attack_anim(target_world_pos: Vector3 = Vector3.ZERO) -> void:
 			_movement_yaw = rotation.y
 	_animator.trigger_attack()
 	_cast_time = _animator.attack_time
+
+func _physics_process(delta: float) -> void:
+	if gravity_strength > 0.01 and not is_dead and is_visible_in_tree():
+		AlchemicalForces.pull_nearby(get_tree(), global_position + Vector3.UP * 0.45, 5.2, 0.85 * gravity_strength, delta, self, true, self)
 
 func _process(delta: float) -> void:
 	var previous := position

@@ -257,6 +257,15 @@ class SporePellet extends "res://scripts/world/enemy_projectile.gd":
 			return
 		var world_3d := get_world_3d()
 		var space := world_3d.direct_space_state if world_3d != null else null
+		var dv := gravity_motion.take()
+		if not dv.is_zero_approx():
+			_velocity += dv
+			_start -= dv * _time
+			# A deflected pellet must not detonate back at its old aim point.
+			_landing = Vector3.INF
+			if _marker != null:
+				var speed := _velocity + Vector3.DOWN * (PELLET_MORTAR_GRAVITY * _time)
+				_flight_time = maxf(0.15, _time + update_arc_warning(_marker, _world, speed, PELLET_MORTAR_GRAVITY))
 		var end_time := minf(_time + delta, MAX_FLIGHT_TIME)
 		while _time < end_time:
 			_time = minf(_time + STEP, end_time)
@@ -1218,6 +1227,8 @@ func _physics_process(delta: float) -> void:
 	_idle_elapsed = 0.0
 	_update_hit_flash(delta)
 	_update_frost_visual(delta)
+	if hp > 0.0 and mode != Mode.STONE:
+		ALCHEMICAL_FORCES.emit_actor_gravity(self, effects.get_strength("gravity"), delta, 5.2, 0.6)
 	var network := _enemy_network()
 	if network != null and network.is_replica():
 		if _replica_position.is_finite():
@@ -1235,10 +1246,6 @@ func _physics_process(delta: float) -> void:
 		return
 
 	_update_wetness(delta)
-	if hp > 0.0 and is_inside_tree():
-		var grav_strength := effects.get_strength("gravity")
-		if grav_strength > 0.01:
-			ALCHEMICAL_FORCES.pull_nearby(get_tree(), global_position + Vector3.UP * 0.6, 5.2, 0.9 * grav_strength, delta, self, true)
 	if effects.is_paralyzed():
 		_animate_flower(delta * 0.15)
 		return

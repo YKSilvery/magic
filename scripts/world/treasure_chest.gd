@@ -2,6 +2,7 @@ extends "res://scripts/world/world_fixture.gd"
 
 signal opened
 
+const ChestLiquid := preload("res://scripts/data/chest_liquid.gd")
 const LootFloat := preload("res://scripts/world/chest_loot_float.gd")
 const WandModuleCatalog := preload("res://scripts/systems/wand_module_catalog.gd")
 const GUARANTEED_REWARDS := ["mat_parts", "mat_metal"]
@@ -25,6 +26,8 @@ const CRACKING_LIFETIME := 300.0
 const NORMAL_MODULE_CHANCE := 0.30
 const NORMAL_BOTTLE_MIN_FILL := 0.40
 const MIN_NORMAL_REWARDS := 3
+const CHEST_RECORD_CHANCE := 0.06
+const BACKPACK_RECORD_CHANCE := 0.25
 # Golden chest table: one guaranteed uncommon-or-rare module (rare 35% at layer 1,
 # 40% from layer 2), 20% for a second distinct uncommon-or-rare module, parts 1-2,
 # metal 1-2, one bonus material x1-2, ancient wand 15%.
@@ -40,7 +43,8 @@ const OPEN_ANGLE := -108.0
 const SETTLE_TIME := 1.24
 # Dissolve starts once the lid spring has mostly settled.
 const DISSOLVE_DELAY := 0.72
-const DISSOLVE_TIME := 1.45
+const Dissolve := preload("res://scripts/visual/loot_dissolve.gd")
+const DISSOLVE_TIME := Dissolve.DURATION
 const PICK_LAYER := 1 << 4
 
 const GOLD := Color("#f2bf3a")
@@ -65,7 +69,7 @@ var is_open := false
 var ground_tint := Color("#7aa86e")
 var _elapsed := 0.0
 var _dissolve_elapsed := 0.0
-var _dissolve_dust_emitted := false
+var _dissolve: Dissolve
 # Surface overrides must outlive both child meshes during deferred teardown.
 var _surface_materials: Array = []
 var _gold_trim: Array[Node3D] = []
@@ -167,7 +171,7 @@ static func prewarm_loot_visuals(parent: Node3D) -> void:
 	preview.collision_layer = 0
 	preview.collision_mask = 0
 	parent.add_child(preview)
-	var prewarm_ids: Array = GUARANTEED_REWARDS + BONUS_MATERIALS + [SCROLL, ANCIENT_WAND, LOOT_BOTTLE, UPGRADED_LOOT_BOTTLE, PREWARM_WAND_MODULE]
+	var prewarm_ids: Array = GUARANTEED_REWARDS + BONUS_MATERIALS + [SCROLL, ANCIENT_WAND, LOOT_BOTTLE, UPGRADED_LOOT_BOTTLE, PREWARM_WAND_MODULE, "old_electronic_record", "old_backpack"]
 	if ItemDatabase.get_item(CRACKED_LOOT_BOTTLE) != null:
 		prewarm_ids.append(CRACKED_LOOT_BOTTLE)
 	for item_id: String in prewarm_ids:
@@ -214,7 +218,7 @@ func _apply_dissolved_state() -> void:
 	_disable_physical_presence()
 	_lid.rotation_degrees.x = OPEN_ANGLE
 	_lid_shape.transform = _lid.transform
-	_set_dissolve_progress(1.0)
+	_dissolve = null
 	_stop_sparkles()
 	$Model.visible = false
 
@@ -248,12 +252,51 @@ func _release_loot(owner_peer: int) -> void:
 		rewards = roll_golden_rewards(layer, rng)
 	else:
 		rewards = roll_rewards(layer, rng)
+	_scatter_loot(spawner, global_position, rewards, owner_peer, rng, CHEST_RECORD_CHANCE)
+
+static func roll_backpack_rewards(layer: int, rng: RandomNumberGenerator) -> Array[ItemInstance]:
+	var rewards: Array[ItemInstance] = []
+	var roll := rng.randf()
+	if roll < 0.05:
+		rewards.append(ItemInstance.new(ANCIENT_WAND))
+	elif roll < 0.30:
+		var module := roll_wand_module(layer, rng)
+		if module != null:
+			rewards.append(module)
+	elif roll < 0.55:
+		rewards.append(roll_normal_bottle(layer, rng))
+	if rewards.is_empty():
+		rewards.append(ItemInstance.new(BONUS_MATERIALS[rng.randi_range(0, BONUS_MATERIALS.size() - 1)]))
+	return rewards
+
+static func open_backpack(body: PhysicalItem, owner_peer := 0) -> bool:
+	if body.item_id != "old_backpack" or body.is_claimed or body.is_queued_for_deletion():
+		return false
+	var spawner = body.get_tree().get_first_node_in_group("world_loot_spawners")
+	if spawner == null or spawner.world_controller == null or not body.multiplayer.is_server():
+		return false
+	body.is_claimed = true
+	body.collision_layer = 0
+	body.collision_mask = 0
+	var rng := RandomNumberGenerator.new()
+	var rewards := roll_backpack_rewards(RecipeUnlockManager.current_layer, rng)
+	_scatter_loot(spawner, body.global_position, rewards, owner_peer, rng, BACKPACK_RECORD_CHANCE)
+	body.dissolve_backpack()
+	body.queue_free()
+	return true
+
+static func _scatter_loot(spawner, origin: Vector3, rewards: Array[ItemInstance], owner_peer: int,
+		rng: RandomNumberGenerator, record_chance: float) -> void:
+	if spawner.world_controller is WorldController and rng.randf() < record_chance:
+		var record: ItemInstance = spawner.world_controller.draw_tent_record(rng)
+		if record != null:
+			rewards.append(record)
 	var start_angle := randf() * TAU
 	for i in rewards.size():
 		var angle := start_angle + TAU * i / rewards.size()
 		var dir := Vector3(cos(angle), 0, sin(angle))
 		# Drops live under the world item parent, never under the chest.
-		var drop: PhysicalItem = spawner.spawn_physical_item(rewards[i], global_position + Vector3.UP * 0.42, dir)
+		var drop: PhysicalItem = spawner.spawn_physical_item(rewards[i], origin + Vector3.UP * 0.42, dir)
 		if drop != null:
 			drop.loot_owner_peer = owner_peer
 			drop.linear_velocity = dir * 1.6 + Vector3.UP * 3.4
@@ -294,29 +337,30 @@ static func roll_wand_module(layer: int, rng: RandomNumberGenerator, exclude_ids
 static func roll_enemy_wand_module(layer: int, rng: RandomNumberGenerator) -> ItemInstance:
 	return roll_wand_module(layer, rng, [], false)
 
+# Only the first departure chest promises an upgrade for the basic bubble-water bolt.
+const STARTER_MODULE_WEIGHTS := {
+	"mod_conv_wet_frost": 20,
+	"mod_flame_core": 18,
+	"mod_scatter": 18,
+	"mod_aftershock": 16,
+	"mod_ambush": 14,
+	"mod_concentrate": 8,
+	"mod_double_dmg": 6,
+}
+
+static func _roll_starter_module(rng: RandomNumberGenerator) -> ItemInstance:
+	var index := rng.rand_weighted(PackedFloat32Array(STARTER_MODULE_WEIGHTS.values()))
+	return ItemInstance.new(STARTER_MODULE_WEIGHTS.keys()[index], 1)
+
 static func roll_starter_rewards(layer: int, rng: RandomNumberGenerator) -> Array[ItemInstance]:
 	var rewards: Array[ItemInstance] = []
 	rewards.append(ItemInstance.new("mat_metal", rng.randi_range(1, 2)))
 	rewards.append(ItemInstance.new("mat_parts", 1))
 	var bottle := ItemInstance.new(LOOT_BOTTLE)
-	var liquids := ItemDatabase.get_liquid_ids_for_layer(maxi(1, layer))
-	var min_parts := mini(2, liquids.size())
-	var max_parts := mini(liquids.size(), 3)
-	var part_count := rng.randi_range(min_parts, max_parts) if max_parts > 0 else 0
-	var parts := {}
-	var total_weight := 0.0
-	for i in part_count:
-		var pick := rng.randi_range(0, liquids.size() - 1)
-		var weight := rng.randf_range(0.35, 1.0)
-		parts[liquids.pop_at(pick)] = weight
-		total_weight += weight
-	if total_weight > 0.0:
-		var units := bottle.get_container_capacity() * rng.randf_range(0.55, 0.95)
-		for id: String in parts:
-			parts[id] *= units / total_weight
-		bottle.add_mixture(parts)
+	var units := bottle.get_container_capacity() * rng.randf_range(0.55, 0.95)
+	ChestLiquid.fill(bottle, units, layer, true, rng)
 	rewards.append(bottle)
-	var wand_mod := roll_wand_module(layer, rng)
+	var wand_mod := _roll_starter_module(rng) if layer == 1 else roll_wand_module(layer, rng)
 	if wand_mod != null:
 		rewards.append(wand_mod)
 	if rng.randf() < 0.15:
@@ -346,27 +390,15 @@ static func roll_rewards(layer: int, rng: RandomNumberGenerator) -> Array[ItemIn
 	return rewards
 
 # Always at least 40% full, so the bottle holds a drinkable or throwable dose.
-static func roll_normal_bottle(layer: int, rng: RandomNumberGenerator) -> ItemInstance:
+static func roll_normal_bottle(layer: int, rng: RandomNumberGenerator, allow_cracked := true) -> ItemInstance:
 	var bottle_id := UPGRADED_LOOT_BOTTLE if layer >= 2 and rng.randf() < L2_UPGRADED_BOTTLE_CHANCE else LOOT_BOTTLE
 	var cracked := false
-	if bottle_id == LOOT_BOTTLE and rng.randf() < CRACKED_BOTTLE_CHANCE:
+	if allow_cracked and bottle_id == LOOT_BOTTLE and rng.randf() < CRACKED_BOTTLE_CHANCE:
 		# Guarded so loot still works before the cracked vial is registered.
 		cracked = ItemDatabase.get_item(CRACKED_LOOT_BOTTLE) != null
 	var bottle := ItemInstance.new(CRACKED_LOOT_BOTTLE if cracked else bottle_id)
-	var liquids := ItemDatabase.get_liquid_ids_for_layer(maxi(1, layer))
-	var part_count := rng.randi_range(1, mini(liquids.size(), 3)) if not liquids.is_empty() else 0
-	var parts := {}
-	var total_weight := 0.0
-	for i in part_count:
-		var pick := rng.randi_range(0, liquids.size() - 1)
-		var weight := rng.randf_range(0.2, 1.0)
-		parts[liquids.pop_at(pick)] = weight
-		total_weight += weight
-	if total_weight > 0.0:
-		var units := bottle.get_container_capacity() * rng.randf_range(NORMAL_BOTTLE_MIN_FILL, 1.0)
-		for id: String in parts:
-			parts[id] *= units / total_weight
-		bottle.add_mixture(parts)
+	var units := bottle.get_container_capacity() * rng.randf_range(NORMAL_BOTTLE_MIN_FILL, 1.0)
+	ChestLiquid.fill(bottle, units, layer, false, rng)
 	if cracked:
 		bottle.states["cracking"] = {"remaining": CRACKING_LIFETIME, "lifetime": CRACKING_LIFETIME}
 	return bottle
@@ -433,56 +465,31 @@ func _begin_dissolve() -> void:
 	if not is_node_ready():
 		return
 	_dissolve_elapsed = 0.0
-	_dissolve_dust_emitted = false
 	_stop_sparkles()
 	var at := global_position if is_inside_tree() else position
 	var yaw := global_rotation.y if is_inside_tree() else rotation.y
-	var rim := GOLD_BRIGHT if is_golden() else (Color("#c4f2ee") if world_theme == "archipelago" else Color(1.0, 0.86, 0.52))
-	for mesh in _dissolve_meshes():
+	var rim := GOLD_BRIGHT if is_golden() else (Color("#c4f2ee") if world_theme == "archipelago" else Dissolve.WARM_RIM)
+	var meshes := _dissolve_meshes()
+	_dissolve = Dissolve.new(meshes, at + Vector3.UP * 0.3, GOLD if is_golden() else Color("#8a6040"))
+	for mesh in meshes:
 		mesh.set_instance_shader_parameter("dissolve_frame", Vector4(at.x, at.y, at.z, yaw))
 		mesh.set_instance_shader_parameter("dissolve_rim_color", rim)
 	set_process(true)
-
-func _set_dissolve_progress(progress: float) -> void:
-	for mesh in _dissolve_meshes():
-		mesh.set_instance_shader_parameter("dissolve_progress", progress)
-		# Camera occlusion fade adds a shadow-only twin; erode its shadow too.
-		if not mesh.has_meta("_shadow_proxy"):
-			continue
-		var proxy: Variant = mesh.get_meta("_shadow_proxy")
-		if proxy is MeshInstance3D and is_instance_valid(proxy):
-			for param in ["dissolve_frame", "dissolve_rim_color"]:
-				(proxy as MeshInstance3D).set_instance_shader_parameter(param, mesh.get_instance_shader_parameter(param))
-			(proxy as MeshInstance3D).set_instance_shader_parameter("dissolve_progress", progress)
 
 func get_dissolve_progress() -> float:
 	if not is_open:
 		return 0.0
 	if not $Model.visible:
 		return 1.0
-	return clampf((_dissolve_elapsed - DISSOLVE_DELAY) / DISSOLVE_TIME, 0.0, 1.0)
+	return _dissolve.progress if _dissolve != null else 0.0
 
 func _process(delta: float) -> void:
 	_dissolve_elapsed += delta
-	var progress := clampf((_dissolve_elapsed - DISSOLVE_DELAY) / DISSOLVE_TIME, 0.0, 1.0)
-	_set_dissolve_progress(progress)
-	if progress >= 0.55 and not _dissolve_dust_emitted:
-		_dissolve_dust_emitted = true
-		_emit_dissolve_debris(0.4, 0)
-	if progress >= 1.0:
-		_emit_dissolve_debris(0.8, 2)
+	_dissolve.advance((_dissolve_elapsed - DISSOLVE_DELAY) / DISSOLVE_TIME)
+	if _dissolve.progress >= 1.0:
+		_dissolve = null
 		$Model.visible = false
 		set_process(false)
-
-func _emit_dissolve_debris(dust_strength: float, chips: int) -> void:
-	if not is_inside_tree():
-		return
-	var tree := get_tree()
-	tree.call_group(&"world_particles", &"dust", global_position + Vector3.UP * 0.3, dust_strength)
-	if chips > 0:
-		var chip_color := GOLD if is_golden() else Color("#8a6040")
-		# harvest_chips lifts its origin by 0.65 m; start the burst at chest height.
-		tree.call_group(&"world_particles", &"harvest_chips", global_position + Vector3.DOWN * 0.25, chip_color, chips)
 
 # --- Golden chest trim ------------------------------------------------------
 # Broad gold shapes on the case and lid (they open and dissolve with them) that

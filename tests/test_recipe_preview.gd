@@ -23,7 +23,7 @@ func recipe_row(list: Control, id: String) -> Control:
 
 func shows_effect(brew: BrewingMinigame, id: String, strength: float) -> bool:
 	var tip := brew._item_tooltip
-	if not tip.visible or not tip._properties_panel.visible:
+	if not tip.visible or not tip._properties_lbl.visible:
 		return false
 	for entry in tip._last_info.get("property_entries", []):
 		if entry.id == id and is_equal_approx(entry.ratio, strength):
@@ -65,6 +65,16 @@ func run() -> void:
 		row.pressed.emit()
 	check(craft._selected_recipe.id == "craft_distiller" and craft._ingredient_list.get_child_count() == 6
 			and "晶能浮石" in craft._chain_note_lbl.text and "高级合成平台" in craft._chain_note_lbl.text, "Ingredients, station and first win shown")
+	craft.set_embedded_mode(true)
+	craft.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	for bounds in [Vector2(680, 410), Vector2(480, 340)]:
+		craft.size = bounds
+		for i in 5: await process_frame
+		var area := craft.get_global_rect()
+		check(area.encloses(craft._start_btn.get_global_rect()) and area.encloses(craft._bar_canvas.get_global_rect()),
+			"Six-ingredient recipe keeps both forge controls inside %s" % bounds)
+		if bounds.x == 680:
+			check(not craft._recipe_scroll.get_v_scroll_bar().visible, "Distiller ingredients fit the standard workspace without scrolling")
 	craft._on_start_forging()
 	check(craft._start_btn.disabled and not craft._is_forging and inv.get_item_count("mat_ancient_core") == 1, "Preview cannot forge even with all inputs")
 	RecipeUnlockManager.claim_first_win("crystal_floatstone")
@@ -120,7 +130,7 @@ func run() -> void:
 	check(hidden != null and hidden.disabled and hidden.text == "???" and not hidden.accessibility_name.contains("孢子")
 			and not brew.select_recipe_by_id(toxin.id) and brew._selected_recipe.is_empty(), "Drawer masks later recipes and clears stale details")
 	hidden.mouse_entered.emit()
-	check(not brew._item_tooltip._properties_panel.visible and brew._item_tooltip._title_lbl.text == "???"
+	check(not brew._item_tooltip._properties_lbl.visible and brew._item_tooltip._title_lbl.text == "???"
 			and not brew._item_tooltip._last_info.has("property_entries"), "Future potion hover reveals no properties")
 	toxin.layer = original_layer
 	RecipeUnlockManager.lock_recipe("alchemy_magic_glycerin")

@@ -13,6 +13,7 @@ signal drop_requested(stack_index: int, count: int)
 signal main_hand_drop_requested()
 signal hotbar_drop_requested(slot_index: int)
 signal use_requested(stack_index: int)
+signal record_requested(item: ItemInstance)
 signal main_hand_use_requested(slot_index: int)
 signal mortar_requested(stack_index: int)
 signal empty_container_requested(stack_index: int)
@@ -43,8 +44,9 @@ const MODE_TITLES := {
 	"wand": "引液杖装配",
 	"research": "认知祭坛",
 	"distiller": "蒸馏器",
+	"record": "旧电子记录",
 }
-const WORKSPACES := ["brewing", "crafting", "wand", "research", "distiller"]
+const WORKSPACES := ["brewing", "crafting", "wand", "research", "distiller", "record"]
 
 var slime_stats: SlimeStats
 var inventory: Inventory
@@ -105,6 +107,7 @@ var _transfer_commit: Callable
 var _transfer_return_mode: String = "details"
 
 var _workspace_host: Control
+var _record_panel := preload("res://scripts/ui/electronic_record_panel.gd").new()
 var _brewing_ui: BrewingMinigame = null
 var _crafting_ui: CraftingMinigame = null
 var _wand_ui: WandAssemblyUI = null
@@ -458,6 +461,11 @@ func open_brewing_browse(target_recipe_id: String = "") -> void:
 	_brewing_ui.open_browse_panel(target_recipe_id)
 	refresh()
 
+func open_record(data: Dictionary, marked: bool) -> void:
+	_begin_open_mode("record")
+	_record_panel.display(data, marked)
+	refresh()
+
 func open_wand_assembly(wand: ItemInstance) -> void:
 	if wand == null:
 		return
@@ -568,6 +576,7 @@ func _sync_right_mode_views() -> void:
 		_transfer_view.visible = _right_mode == "transfer"
 	if _workspace_host != null:
 		_workspace_host.visible = _right_mode in WORKSPACES
+		_record_panel.visible = _right_mode == "record"
 
 func _build_ui() -> void:
 	_UIPanelStyle.apply_pixel_theme_overrides(self)
@@ -851,6 +860,7 @@ func _build_ui() -> void:
 	_workspace_host.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_workspace_host.visible = false
 	stack.add_child(_workspace_host)
+	_workspace_host.add_child(_record_panel)
 
 	# Hover Tooltip
 	_item_tooltip = HoverTooltip.new()
@@ -1018,6 +1028,8 @@ func _compute_right_panel_width() -> float:
 	var vp_w := get_viewport_rect().size.x if is_inside_tree() else size.x
 	if vp_w < 320.0:
 		vp_w = maxf(size.x, 1280.0)
+	if _right_mode == "record":
+		return maxf(300.0, vp_w - LEFT_PANEL_MARGIN - LEFT_PANEL_WIDTH - RIGHT_PANEL_MARGIN - 18.0)
 	if _right_mode in WORKSPACES:
 		return clampf(vp_w - 436.0, 480.0, 720.0)
 	return minf(332.0, maxf(260.0, vp_w - 420.0))
@@ -1244,7 +1256,9 @@ func _handle_right_click_item(inst: ItemInstance) -> void:
 	var def := inst.get_def()
 	if def == null:
 		return
-	if def.is_mortar_tool:
+	if inst.item_id == "old_electronic_record":
+		record_requested.emit(inst)
+	elif def.is_mortar_tool:
 		open_portable_mortar(inst)
 	elif def.is_wand():
 		open_wand_assembly(inst)
@@ -1650,6 +1664,10 @@ func _rebuild_action_buttons(info: Dictionary) -> void:
 		if mh == null:
 			return
 		var mh_def := mh.get_def()
+		if mh.item_id == "old_electronic_record":
+			var read_btn := _make_action_btn("use", "阅读记录")
+			read_btn.pressed.connect(record_requested.emit.bind(mh))
+			_actions_box.add_child(read_btn)
 		if mh_def != null and mh_def.is_wand() and _wand_assemble_btn != null:
 			_selected_wand = mh
 			_wand_assemble_btn.text = "拆取构件" if mh.is_broken() else "装配液路"
@@ -1719,6 +1737,8 @@ func _rebuild_action_buttons(info: Dictionary) -> void:
 			_actions_box.add_child(emp_btn)
 	elif def.placed_scene != null or def.is_consumable or def.category == "knowledge":
 		var use_label := "阅读卷轴" if def.category == "knowledge" else ("选择地面放置" if def.placed_scene != null else ("开启星图传送" if inst.item_id == "simple_teleport_device" else "食用/使用"))
+		if inst.item_id == "old_electronic_record":
+			use_label = "阅读记录"
 		var use_btn := _make_action_btn("use", use_label)
 		use_btn.pressed.connect(func(): use_requested.emit(idx))
 		_UIPanelStyle.accent_button(use_btn)
@@ -1826,6 +1846,8 @@ func _cancel_transfer_view() -> void:
 	return_to_details()
 
 func _throw_hint(def: ItemDefinition) -> String:
+	if def.id == "old_electronic_record":
+		return "右键阅读记录。"
 	if def.is_wand():
 		return "装配药瓶与导管后，右键向光标发射。"
 	if def.is_sling():

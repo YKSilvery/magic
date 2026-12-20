@@ -52,6 +52,7 @@ const DAMAGE_RESPONSES := {
 }
 
 var effects := StatusEffects.new()
+var gravity_motion := AlchemicalForces.GravityMotion.new()
 var mode := Mode.DORMANT
 var hp := MAX_HP
 var decay := 0.0
@@ -581,7 +582,7 @@ func _apply_hover_movement(delta: float, target_hover: float) -> void:
 	_knockback_velocity = _knockback_velocity.move_toward(Vector3.ZERO, 16.0 * delta)
 	var total_horiz := _move_vel + _recoil_vel + Vector3(_knockback_velocity.x, 0.0, _knockback_velocity.z)
 	velocity = Vector3(total_horiz.x, vert_vel + _knockback_velocity.y, total_horiz.z)
-	move_and_slide()
+	gravity_motion.slide(self)
 
 func _get_world_controller() -> Node:
 	if is_instance_valid(_wet_world):
@@ -613,6 +614,8 @@ func blocks_wet_drip(point: Vector3, clearance: float) -> bool:
 func _physics_process(delta: float) -> void:
 	_update_hit_flash(delta)
 	_update_frost_visual(delta)
+	if hp > 0.0 and mode != Mode.STONE:
+		ALCHEMICAL_FORCES.emit_actor_gravity(self, effects.get_strength("gravity"), delta)
 	var network := _enemy_network()
 	if network != null and network.is_replica():
 		if _replica_position.is_finite():
@@ -628,13 +631,11 @@ func _physics_process(delta: float) -> void:
 		return
 
 	_update_wetness(delta)
-	if hp > 0.0 and is_inside_tree():
-		var grav_strength := effects.get_strength("gravity")
-		if grav_strength > 0.01:
-			ALCHEMICAL_FORCES.pull_nearby(get_tree(), global_position + Vector3.UP * 0.5, 4.8, 0.9 * grav_strength, delta, self, true)
 	if effects.is_paralyzed():
 		_move_vel = Vector3.ZERO
 		velocity = Vector3.ZERO
+		if not gravity_motion.impulse.is_zero_approx():
+			gravity_motion.slide(self)
 		return
 	var agility := (1.0 - decay) * effects.get_movement_multiplier()
 	var sight_mult := effects.get_sight_range_multiplier()
@@ -918,6 +919,8 @@ func apply_interaction(accepted: Dictionary, context: Dictionary) -> Dictionary:
 			get_tree().call_group("world_particles", "dust", global_position + Vector3.UP * 0.2, 1.2)
 			if RecipeUnlockManager.claim_first_win("crystal_floatstone") or _rng.randf() < 0.25:
 				get_tree().call_group("world_loot_spawners", "spawn_burst_loot", "mat_ancient_core", 1, global_position)
+			if RecipeUnlockManager.current_layer >= 2:
+				RecipeUnlockManager.claim_first_win("archipelago_floatstone")
 			HuntLoot.spawn(self, "crystal_floatstone", _rng)
 		queue_free()
 	else:

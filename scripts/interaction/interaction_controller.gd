@@ -573,19 +573,27 @@ func _on_interact_target_reached(target: Node3D) -> void:
 func _pickup_physical_item(pi: PhysicalItem) -> void:
 	if not is_instance_valid(pi) or pi.is_claimed:
 		return
+	var shared := get_tree().get_first_node_in_group("shared_items")
+	if pi.item_id == "old_backpack":
+		clear_active()
+		if shared == null or not shared.request_pickup(pi):
+			TreasureChest.open_backpack(pi)
+		return
 	var def := pi.get_def()
 	var nm := def.display_name if def != null else pi.item_id
 	if def != null and not def.can_pick_up:
 		if def.is_brewing_station:
 			open_brewing_requested.emit(pi)
 		elif def.is_distiller_station:
+			# Repair uses the same reach, interruption and close rules as distilling.
+			active_target = pi
+			active_kind = "distiller"
 			open_distiller_requested.emit(pi)
 		elif def.station_tier > 0:
 			open_crafting_requested.emit(pi)
 		else:
 			status_message.emit("%s 无法拾取。" % nm)
 		return
-	var shared := get_tree().get_first_node_in_group("shared_items")
 	if shared != null and shared.request_pickup(pi):
 		return
 
@@ -633,7 +641,9 @@ func spawn_physical_item(inst: ItemInstance, origin: Vector3, throw_dir: Vector3
 		var ang := randf() * TAU
 		offset = Vector3(cos(ang) * 0.75, 0.0, sin(ang) * 0.75)
 
-	var spawn_pos := origin + offset + Vector3(0, 0.55, 0)
+	# Keep the bottom of tall drops clear of the floor at the player's feet.
+	var drop_height := maxf(0.55, pi.get_world_aabb().size.y * 0.5 + 0.04)
+	var spawn_pos := origin + offset + Vector3.UP * drop_height
 	# Clamp inside ship interior if origin is inside ship to avoid clipping through walls
 	if absf(origin.x) < GameConfig.SHIP_HALF_W - 0.3 and absf(origin.z) < GameConfig.SHIP_HALF_D - 0.3:
 		spawn_pos.x = clampf(spawn_pos.x, -GameConfig.SHIP_HALF_W + 0.55, GameConfig.SHIP_HALF_W - 0.55)

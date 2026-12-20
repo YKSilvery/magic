@@ -1,6 +1,6 @@
 extends SceneTree
 
-# Export the same registered definitions and atlas frames that the game uses.
+# Export the same registered definitions and icons that the game uses.
 func _init() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() != 1:
@@ -13,7 +13,7 @@ func _init() -> void:
 	if atlas.load_png_from_buffer(FileAccess.get_file_as_bytes("res://assets/ui/pixel_icons.png")) != OK:
 		quit(1)
 		return
-	var bank := preload("res://assets/ui/pixel_icons.tres")
+	var icons := preload("res://scripts/ui/pixel_icons.gd")
 	for id in ItemDatabase.get_all_item_ids():
 		var definition := ItemDatabase.get_item(id)
 		var item := {}
@@ -28,12 +28,12 @@ func _init() -> void:
 		item["condition_label"] = definition.get_durability_label()
 		item["plant_scene"] = definition.placed_scene.resource_path if definition.placed_scene else ""
 		items[id] = item
-		if not bank.has_animation(id):
+		var frame := icons.get_icon(id)
+		if frame == null:
 			printerr("Missing item icon: ", id)
 			quit(1)
 			return
-		var frame := bank.get_frame_texture(id, 0) as AtlasTexture
-		var icon := atlas.get_region(Rect2i(frame.region))
+		var icon := atlas.get_region(Rect2i(frame.region)) if frame is AtlasTexture else frame.get_image()
 		if icon.save_png(destination.path_join(id + ".png")) != OK:
 			quit(1)
 			return

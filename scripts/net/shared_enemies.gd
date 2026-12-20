@@ -324,7 +324,7 @@ func _request_vial_fx(key: String, event: Dictionary) -> void:
 		return
 	if event.has("radius"):
 		var radius: Variant = event.radius
-		if not (radius is float or radius is int) or not is_finite(radius) or radius <= 0.0 or radius > 8.0 or not event.get("explosive") is bool:
+		if event.has("gravity") or not (radius is float or radius is int) or not is_finite(radius) or radius <= 0.0 or radius > 8.0 or not event.get("explosive") is bool:
 			return
 	else:
 		var radius: Variant = event.get("wet_radius", 0.0)
@@ -333,7 +333,16 @@ func _request_vial_fx(key: String, event: Dictionary) -> void:
 		var units: Variant = event.get("units")
 		if not (units is float or units is int) or not is_finite(units) or units < 0.0 or units > 20.0 or not event.get("tint") is Color:
 			return
-	Combustion.play_vial_fx(get_tree(), event)
+		if event.has("gravity"):
+			var def := ItemDatabase.get_item(event.item_id) if event.get("item_id") is String else null
+			var splash: Variant = event.get("splash_radius")
+			if def == null or def.shatter_radius <= 0.0 or units > def.container_capacity + 0.0001:
+				return
+			if not event.gravity is float or not is_finite(event.gravity) or event.gravity <= 0.0 or event.gravity > units + 0.0001:
+				return
+			if not splash is float or not is_finite(splash) or splash < 0.0 or splash > def.shatter_radius * 2.0 + 0.0001:
+				return
+	_play_remote_vial(event)
 	_relay_vial_fx(event, peer)
 
 @rpc("authority", "call_remote", "reliable")
@@ -342,7 +351,13 @@ func _receive_vial_fx(key: String, event: Dictionary) -> void:
 		return
 	_sync_registry()
 	if key == _world_key:
-		Combustion.play_vial_fx(get_tree(), event)
+		_play_remote_vial(event)
+
+func _play_remote_vial(event: Dictionary) -> void:
+	Combustion.play_vial_fx(get_tree(), event)
+	if event.has("gravity"):
+		var world: WorldController = get_parent().game.world_controller
+		ThrownVialScript.spawn_impact_well(world.get_world_items_parent(), event)
 
 func send_melee_sweep(start: Vector3, direction: Vector3, reach: float, fire: bool) -> void:
 	if not get_parent().active():
@@ -416,6 +431,14 @@ func _request_projectile_visual(key: String, kind: String, params: Dictionary) -
 	if _avatar_distance_sq(avatar, start) > 6.0 * 6.0 or ItemDatabase.get_item(item_id) == null:
 		return
 	var clean := {"item_id": item_id, "start": start, "velocity": vel.limit_length(40.0)}
+	var def := ItemDatabase.get_item(item_id)
+	if def.shatter_radius > 0.0:
+		var strength: Variant = params.get("gravity", 0.0)
+		var radius: Variant = params.get("radius", 0.0)
+		if not strength is float or not radius is float or not is_finite(strength) or not is_finite(radius):
+			return
+		clean.gravity = clampf(strength, 0.0, ThrownVialScript.max_dose_scale_for_capacity(def.container_capacity))
+		clean.radius = clampf(radius, 0.0, def.shatter_radius * 2.0)
 	_spawn_projectile_visual(kind, clean)
 	_relay_projectile_visual(kind, clean, peer)
 
@@ -476,7 +499,7 @@ func _spawn_projectile_visual(kind: String, params: Dictionary) -> void:
 			if start is Vector3 and velocity is Vector3 and start.is_finite() and velocity.is_finite() and not item_id.is_empty():
 				var vial := ThrownVialScript.new()
 				parent.add_child(vial)
-				vial.launch_visual(item_id, start, velocity, world)
+				vial.launch_visual(item_id, start, velocity, world, params.get("gravity", 0.0), params.get("radius", 0.0))
 		"spore_pellet", "fire_pellet":
 			var start: Variant = params.get("start")
 			var velocity: Variant = params.get("velocity")

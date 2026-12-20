@@ -83,11 +83,8 @@ static func unlock_hint(id: String) -> String:
 		return ""
 	var enemy := String(recipe.get("first_win", ""))
 	if not enemy.is_empty() and not _first_wins.has(enemy):
-		var hint := "首次击败%s解锁" % ItemDatabase.FIRST_WINS[enemy].enemy
-		if current_layer > int(recipe.layer):
-			hint += "，也可在认知祭坛补学"
-		return hint
-	return "在认知祭坛投入认知水晶和一种配方材料研究"
+		return "首次击败%s解锁" % ItemDatabase.FIRST_WINS[enemy].enemy
+	return "阅读配方卷轴可随机解锁"
 
 static func is_unlocked(recipe_id: String) -> bool:
 	ensure_init()
@@ -96,11 +93,11 @@ static func is_unlocked(recipe_id: String) -> bool:
 static func unlock_recipe(recipe_id: String) -> bool:
 	ensure_init()
 	var recipe := ItemDatabase.get_recipe(recipe_id)
-	if recipe.is_empty() or not _can_research(recipe):
+	if recipe.is_empty() or not _can_unlock_advanced(recipe):
 		return false
 	return _grant(recipe)
 
-static func _can_research(recipe: Dictionary) -> bool:
+static func _can_unlock_advanced(recipe: Dictionary) -> bool:
 	return recipe.grade == "advanced" and int(recipe.layer) <= current_layer and not is_unlocked(recipe.id)
 
 static func _grant(recipe: Dictionary, notify_catalog := true) -> bool:
@@ -194,24 +191,16 @@ static func get_locked_mortar_recipes() -> Array[Dictionary]:
 static func get_locked_alchemy_recipes() -> Array[Dictionary]:
 	return locked_recipes(["alchemy"])
 
-static func research_choices(material_id: String = "") -> Array[String]:
+static func scroll_choices() -> Array[String]:
 	ensure_init()
 	var choices: Array[String] = []
-	var best_priority := 0
 	for recipe in ItemDatabase.get_all_recipes():
-		var id := String(recipe.id)
-		if not _can_research(recipe):
+		if not _can_unlock_advanced(recipe):
 			continue
+		# Legacy scrolls can still catch up on victories from earlier layers.
 		if recipe.has("first_win") and not _first_wins.has(recipe.first_win) and current_layer <= int(recipe.layer):
 			continue
-		if not material_id.is_empty() and not ItemDatabase.recipe_inputs(recipe).any(func(part): return part.item_id == material_id):
-			continue
-		var priority := int(recipe.get("research_priority", 0))
-		if choices.is_empty() or priority > best_priority:
-			best_priority = priority
-			choices.clear()
-		if priority == best_priority:
-			choices.append(id)
+		choices.append(recipe.id)
 	return choices
 
 static func is_product_known(output_id: String) -> bool:

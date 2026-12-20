@@ -24,6 +24,7 @@ func _process(_delta: float) -> bool:
 	ItemDatabase.ensure_init()
 
 	_test_t04_slime_mass_volume_encumbrance()
+	_test_damage_ejection()
 	_test_t05_and_t09_cargo_and_payload_formula()
 	_test_t08_device_repair_and_durability()
 	_test_t11_collapse_linear_and_clock()
@@ -59,8 +60,7 @@ func _test_t04_slime_mass_volume_encumbrance() -> void:
 	_assert_true(a3 == 0, "T04: Mass overflow rejected when adding item")
 
 	# Drop mass from 100 -> 90 (W_max becomes 27.0, current mass 29.9 -> excess 2.9 kg)
-	# Minimum-unit-count auto-eject:
-	# - 2 crystals cover the excess with the fewest ejected units.
+	# 1 crystal + 3 resin cover exactly 2.9 kg, instead of wasting 1.1 kg.
 	var eject_state := {"count": 0, "crystals": 0}
 	inv.items_auto_ejected.connect(func(arr: Array[ItemInstance]):
 		for inst in arr:
@@ -70,13 +70,57 @@ func _test_t04_slime_mass_volume_encumbrance() -> void:
 	)
 	stats.apply_damage(10.0, true, "test")
 	_assert_near(stats.mass, 90.0, 0.001, "T04: Mass reduced to 90 kg")
-	_assert_true(eject_state["count"] == 2 and eject_state["crystals"] == 2, "T04: Auto-eject chose minimum unit count (2 crystals instead of resins)")
+	_assert_true(eject_state["count"] == 4 and eject_state["crystals"] == 1, "T04: Eject exactly one crystal and three resin")
+	_assert_near(inv.get_total_mass(), 27.0, 0.0001, "T04: Exact fit instead of losing a second crystal")
 	_assert_true(inv.get_total_mass() <= stats.get_max_carry_mass() + 0.0001, "T04: Remaining mass <= new W_max (27.0 kg)")
 
 	# No auto-heal after ticking 10 seconds
 	stats.tick(10.0)
 	_assert_near(stats.mass, 90.0, 0.001, "T04/T12: No passive auto-heal")
 
+	inv.free()
+	stats.free()
+
+func _test_damage_ejection() -> void:
+	var stats := SlimeStats.new()
+	var inv := Inventory.new()
+	inv.setup(stats)
+	inv.add_item("cognition_crystal", 1)
+	inv.add_item("mat_wood", 1)
+	inv.add_item("crude_axe", 1)
+	stats.set_mass_direct(2.4 / 0.3)
+	_assert_true(inv.get_item_count("mat_wood") == 0 and inv.get_item_count("cognition_crystal") == 1 and inv.get_item_count("crude_axe") == 1, "T04: Prefer raw material over an exact crafted material or heavy tool")
+	inv.reset()
+	inv.add_item("mat_moss", 2)
+	inv.add_item("mat_pebble", 1, 90)
+	inv.add_item("mat_pebble", 1, 30)
+	stats.set_mass_direct(0.8 / 0.3)
+	_assert_true(inv.get_item_count("mat_moss") == 2 and inv.get_item_count("mat_pebble") == 1 and inv.stacks[1].durability == 90, "T04: Equal mass favors fewer units then lower quality")
+	inv.reset()
+	stats.set_mass_direct(100)
+	inv.add_item("mat_resin", 1)
+	inv.add_item("wood_bowl", 1)
+	inv.add_item("crude_axe", 1)
+	stats.set_mass_direct(1.9 / 0.3)
+	_assert_true(inv.get_item_count("mat_resin") == 1 and inv.get_item_count("wood_bowl") == 0 and inv.get_item_count("crude_axe") == 1, "T04: An unavoidable finished item saves redundant raw drops")
+	inv.reset()
+	stats.set_mass_direct(100)
+	var loaded := ItemInstance.new("glass_vial", 1, 85, {"water": 1.5})
+	inv.add_instance(loaded)
+	inv.add_item("wood_bowl", 1)
+	inv.add_item("crude_pick", 1)
+	stats.set_mass_direct(2.1 / 0.3)
+	_assert_true(inv.get_item_count("glass_vial") == 0 and is_equal_approx(inv.get_total_mass(), 2.1), "T04: Finished goods use actual mass including fractional contents")
+	inv.reset()
+	stats.set_mass_direct(100)
+	inv.add_item("tool_belt", 1)
+	var vial := ItemInstance.new("glass_vial", 1, 72, {"water": 2.0})
+	inv.hotbar_slots[0] = ItemInstance.new("mat_wood")
+	inv.hotbar_slots[1] = vial
+	inv.select_hotbar_slot(1)
+	stats.set_mass_direct(3.0)
+	_assert_true(inv.main_hand_item == vial and inv.hotbar_slots.size() == 1 and inv.stacks.is_empty() and vial.contents == {"water": 2.0}, "T04: Losing the belt preserves the held instance even above the new limit")
+	_assert_true(inv.add_item("mat_resin", 1) == 0, "T04: Protected hand still counts against pickup capacity")
 	inv.free()
 	stats.free()
 

@@ -108,9 +108,9 @@ func _test_weighted_vitality() -> void:
 	var copy := mixture.duplicate()
 	var result := InteractionResolver.apply_sample(stats, mixture, 0.5)
 	_check(mixture == copy)
-	_check(is_equal_approx(result.heal_fraction, 1.5) and is_equal_approx(result.damage_strength, 5.0))
+	_check(is_equal_approx(result.heal_fraction, 1.5) and is_equal_approx(result.damage_strength, 8.75))
 	_check(is_equal_approx(result.wet, 0.125) and is_equal_approx(result.agility, 0.0625) and is_equal_approx(result.adhesion, 0.05))
-	_check(is_equal_approx(stats.mass, 75.0))
+	_check(is_equal_approx(stats.mass, 71.25))
 	stats.effects.reset()
 	stats.effects.queue_recovery(0.015)
 	stats.mass = 77.5
@@ -137,14 +137,14 @@ func _test_weighted_vitality() -> void:
 	_check(is_equal_approx(fractional_loss.heal_fraction, -GameConfig.SLIME_INITIAL_MASS * 0.25))
 	_check(InteractionResolver.apply_sample(stats, mixture, 0.0).is_empty())
 	_check(InteractionResolver.apply_sample(stats, mixture, -1.0).is_empty())
-	for starting_mass in [30.0, 200.0]:
+	for starting_mass in [40.0, 200.0]:
 		stats.mass = starting_mass
 		var exact := InteractionResolver.apply_sample(stats, {"bubble_water": 1.0})
-		_check(is_equal_approx(exact.damage_strength, 20.0) and is_equal_approx(stats.mass, starting_mass - 20.0))
+		_check(is_equal_approx(exact.damage_strength, 35.0) and is_equal_approx(stats.mass, starting_mass - 35.0))
 	_check(InteractionResolver.apply_damage_points(stats, -12.0).is_empty())
-	stats.mass = 200.0
+	stats.mass = 290.0
 	var strong := InteractionResolver.apply_sample(stats, {"bubble_water": 1.0}, 6.0)
-	_check(is_equal_approx(strong.damage_strength, 120.0) and is_equal_approx(stats.mass, 80.0))
+	_check(is_equal_approx(strong.damage_strength, 210.0) and is_equal_approx(stats.mass, 80.0))
 	InteractionResolver.resolve(stats, {"heal": 30.0})
 	var lethal := InteractionResolver.apply_damage_points(stats, 120.0)
 	stats.tick(20.0)
@@ -203,18 +203,21 @@ func _test_patrol_movement() -> void:
 	var damage: Dictionary = InteractionResolver.resolve(patrol, {"impact": 0.5}, {})
 	_check(damage.damaged and patrol.hp < Patroller.MAX_HP)
 	var hit := InteractionResolver.apply_sample(patrol, {"bubble_water": 0.5}, 0.5)
-	_check(is_equal_approx(hit.wet, 0.125) and is_equal_approx(hit.damage_strength, 5.0) and is_equal_approx(hit.adhesion, 0.05))
+	_check(is_equal_approx(hit.wet, 0.125) and is_equal_approx(hit.damage_strength, 8.75) and is_equal_approx(hit.adhesion, 0.05))
 	var before_heal := patrol.hp
 	var healed: Variant = InteractionResolver.resolve(patrol, {"heal_fraction": 1.4})
-	_check(healed == null and is_equal_approx(patrol.hp, before_heal))
+	_check(is_equal_approx(healed.heal_fraction, Patroller.MAX_HP * 1.4) and is_equal_approx(patrol.hp, before_heal))
+	InteractionResolver.resolve(patrol, {"purify": 0.75})
+	_check(is_equal_approx(patrol.effects.get_strength(StatusEffects.RECOVERY), 0.35))
+	_check(is_equal_approx(patrol.effects.get_strength("custom"), 0.125))
 	var injured: Dictionary = InteractionResolver.resolve(patrol, {"heal_fraction": -0.3})
 	_check(injured.damaged and is_equal_approx(injured.heal_fraction, -0.3 * GameConfig.DAMAGE_POINTS_PER_FULL_STRENGTH))
-	patrol.hp = 30.0
+	patrol.hp = 45.0
 	var fixed_hit := InteractionResolver.apply_sample(patrol, {"bubble_water": 1.0})
-	_check(is_equal_approx(fixed_hit.damage_strength, 20.0) and is_equal_approx(patrol.hp, 10.0))
+	_check(is_equal_approx(fixed_hit.damage_strength, 35.0) and is_equal_approx(patrol.hp, 10.0))
 	patrol.hp = 20.0
 	var healed_gel := InteractionResolver.consume_sample(patrol, {"gel_paste": 0.5})
-	_check(healed_gel.is_empty() and is_equal_approx(patrol.hp, 20.0))
+	_check(is_equal_approx(healed_gel.heal_fraction, Patroller.MAX_HP * 0.06) and is_equal_approx(patrol.hp, 20.0))
 	var remaining_hp := patrol.hp
 	patrol.effects.reset()
 

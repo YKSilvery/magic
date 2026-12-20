@@ -72,6 +72,7 @@ const DAMAGE_RESPONSES := {
 static var _shared_mats: Dictionary = {}
 
 var effects := StatusEffects.new()
+var gravity_motion := AlchemicalForces.GravityMotion.new()
 var mode: int = Mode.DORMANT
 var hp: float = MAX_HP
 var decay: float = 0.0
@@ -792,18 +793,14 @@ func _physics_process(delta: float) -> void:
 	if mode == Mode.STONE or hp <= 0.0:
 		return
 
+	ALCHEMICAL_FORCES.emit_actor_gravity(self, effects.get_strength("gravity"), delta)
 	var network := _enemy_network()
 	if network != null and network.is_replica():
 		_step_replica(delta)
 		return
 
-	if is_inside_tree():
-		var grav_strength := effects.get_strength("gravity")
-		if grav_strength > 0.01:
-			ALCHEMICAL_FORCES.pull_nearby(get_tree(), global_position + Vector3.UP * 0.5, 4.8, 0.9 * grav_strength, delta, self, true)
-
 	if mode == Mode.DORMANT:
-		if _knockback_velocity.length_squared() > 0.0001 or _was_airborne or not is_on_floor():
+		if _knockback_velocity.length_squared() > 0.0001 or _was_airborne or not is_on_floor() or not gravity_motion.impulse.is_zero_approx():
 			_apply_physics_and_water(delta)
 		_dormant_timer -= delta
 		if _dormant_timer > 0.0:
@@ -830,10 +827,6 @@ func _physics_process(delta: float) -> void:
 	_land_squash = move_toward(_land_squash, 0.0, delta * 3.2)
 	_update_hit_flash(delta)
 	_update_frost_visual(delta)
-	tick_status_effects(delta)
-
-	if hp <= 0.0 or mode == Mode.STONE:
-		return
 
 	if effects.is_paralyzed():
 		_crouch_timer = 0.0
@@ -1145,7 +1138,7 @@ func _apply_physics_and_water(delta: float) -> void:
 		var kb_decay := 10.0 if (not is_on_floor() and not _in_water) else 14.0
 		_knockback_velocity = _knockback_velocity.move_toward(Vector3.ZERO, kb_decay * delta)
 
-	move_and_slide()
+	gravity_motion.slide(self)
 
 	if kb_active:
 		if is_on_wall():

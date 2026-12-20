@@ -96,6 +96,7 @@ static var _shared_wing_outer_r: ArrayMesh = null
 static var _shared_mats: Dictionary = {}
 
 var effects := StatusEffects.new()
+var gravity_motion := AlchemicalForces.GravityMotion.new()
 var mode: Mode = Mode.WANDER
 var hp: float = MAX_HP
 var network_spawn := ""
@@ -965,17 +966,13 @@ func _physics_process(delta: float) -> void:
 	_update_hit_flash(delta)
 	if _body_root == null or mode == Mode.STONE or hp <= 0.0:
 		return
+	ALCHEMICAL_FORCES.emit_actor_gravity(self, effects.get_strength("gravity"), delta)
 	var network := _enemy_network()
 	if network != null and network.is_replica():
 		if _replica_position.is_finite():
 			global_position = global_position.lerp(_replica_position, minf(1.0, delta * 14.0))
 		_animate_wings(delta)
 		return
-
-	if is_inside_tree():
-		var grav_strength := effects.get_strength("gravity")
-		if grav_strength > 0.01:
-			ALCHEMICAL_FORCES.pull_nearby(get_tree(), global_position + Vector3.UP * 0.5, 4.8, 0.9 * grav_strength, delta, self, true)
 
 	_melee_cooldown = maxf(0.0, _melee_cooldown - delta)
 	_dash_cooldown = maxf(0.0, _dash_cooldown - delta)
@@ -996,13 +993,15 @@ func _physics_process(delta: float) -> void:
 	if _knockback_timer > 0.0 and mode != Mode.RETREAT:
 		_knockback_timer = maxf(0.0, _knockback_timer - delta)
 		velocity = velocity.lerp(Vector3.ZERO, minf(1.0, delta * 5.0))
-		move_and_slide()
+		gravity_motion.slide(self)
 		_enforce_above_water()
 		_animate_wings(delta)
 		return
 
 	if effects.is_paralyzed():
 		velocity = Vector3.ZERO
+		if not gravity_motion.impulse.is_zero_approx():
+			gravity_motion.slide(self)
 		return
 
 	var agility := maxf(0.2, (1.0 - decay) * effects.get_movement_multiplier())
@@ -1046,6 +1045,8 @@ func _trigger_base_repel() -> void:
 
 
 func _step_dormant(delta: float) -> void:
+	if not gravity_motion.impulse.is_zero_approx():
+		gravity_motion.slide(self)
 	_dormant_timer -= delta
 	if _dormant_timer > 0.0:
 		return
@@ -1085,7 +1086,7 @@ func _step_wander(delta: float, agility: float) -> void:
 		velocity.z = lerpf(velocity.z, _base_repel_dir.z * repel_speed, minf(1.0, delta * 4.5))
 		velocity.y = _hover_velocity_y(delta)
 		rotation.y = lerp_angle(rotation.y, _yaw_from_dir(_base_repel_dir), minf(1.0, delta * 5.0))
-		move_and_slide()
+		gravity_motion.slide(self)
 		_enforce_above_water()
 		return
 	_player = _find_nearest_player()
@@ -1122,7 +1123,7 @@ func _step_wander(delta: float, agility: float) -> void:
 		velocity.z = lerpf(velocity.z, pdir.z * panic_speed, minf(1.0, delta * 6.0))
 		velocity.y = _hover_velocity_y(delta)
 		rotation.y = lerp_angle(rotation.y, _yaw_from_dir(pdir), minf(1.0, delta * 7.5))
-		move_and_slide()
+		gravity_motion.slide(self)
 		_enforce_above_water()
 		return
 
@@ -1139,7 +1140,7 @@ func _step_wander(delta: float, agility: float) -> void:
 			velocity.z = lerpf(velocity.z, move_dir.z * speed, minf(1.0, delta * 3.8))
 			velocity.y = _hover_velocity_y(delta)
 			rotation.y = lerp_angle(rotation.y, _yaw_from_dir(move_dir), minf(1.0, delta * 4.2))
-			move_and_slide()
+			gravity_motion.slide(self)
 			_enforce_above_water()
 			return
 
@@ -1150,7 +1151,7 @@ func _step_wander(delta: float, agility: float) -> void:
 	velocity.x = lerpf(velocity.x, 0.0, minf(1.0, delta * 4.5))
 	velocity.z = lerpf(velocity.z, 0.0, minf(1.0, delta * 4.5))
 	velocity.y = _hover_velocity_y(delta)
-	move_and_slide()
+	gravity_motion.slide(self)
 	_enforce_above_water()
 
 
@@ -1198,7 +1199,7 @@ func _step_swoop(delta: float, agility: float) -> void:
 				velocity.z = lerpf(velocity.z, dir.z * speed, minf(1.0, delta * 5.0))
 				velocity.y = _hover_velocity_y(delta, WATER_HOVER_EXTRA)
 				rotation.y = lerp_angle(rotation.y, _yaw_from_dir(toward), minf(1.0, delta * 6.0))
-				move_and_slide()
+				gravity_motion.slide(self)
 				_enforce_above_water()
 				return
 		if _water_disengaged and _water_bored_cooldown > 0.0:
@@ -1207,7 +1208,7 @@ func _step_swoop(delta: float, agility: float) -> void:
 			velocity.z = lerpf(velocity.z, _water_wander_dir.z * speed, minf(1.0, delta * 4.0))
 			velocity.y = _hover_velocity_y(delta)
 			rotation.y = lerp_angle(rotation.y, _yaw_from_dir(_water_wander_dir), minf(1.0, delta * 4.5))
-			move_and_slide()
+			gravity_motion.slide(self)
 			_enforce_above_water()
 			return
 		_enter(Mode.WANDER)
@@ -1240,7 +1241,7 @@ func _step_swoop(delta: float, agility: float) -> void:
 	velocity.z = lerpf(velocity.z, dir.z * speed, minf(1.0, delta * 5.2))
 	velocity.y = _hover_velocity_y(delta)
 	rotation.y = lerp_angle(rotation.y, _yaw_from_dir(toward), minf(1.0, delta * 7.0))
-	move_and_slide()
+	gravity_motion.slide(self)
 	_enforce_above_water()
 
 
@@ -1262,7 +1263,7 @@ func _step_melee_windup(delta: float) -> void:
 	velocity.x = -_attack_dir.x * 1.05 * (1.0 - progress)
 	velocity.z = -_attack_dir.z * 1.05 * (1.0 - progress)
 	velocity.y = _hover_velocity_y(delta, 0.14 * progress)
-	move_and_slide()
+	gravity_motion.slide(self)
 	_enforce_above_water()
 	if _mode_timer <= 0.0:
 		_enter(Mode.MELEE_STRIKE)
@@ -1274,7 +1275,7 @@ func _step_melee_strike(delta: float, agility: float) -> void:
 	velocity.x = _attack_dir.x * speed
 	velocity.z = _attack_dir.z * speed
 	velocity.y = _hover_velocity_y(delta, -0.06)
-	move_and_slide()
+	gravity_motion.slide(self)
 	_enforce_above_water()
 	if not _strike_hit:
 		_check_melee_hit()
@@ -1316,7 +1317,7 @@ func _step_dash_windup(delta: float) -> void:
 	velocity.x = lerpf(velocity.x, -dash_dir.x * 0.85, minf(1.0, delta * 7.0))
 	velocity.z = lerpf(velocity.z, -dash_dir.z * 0.85, minf(1.0, delta * 7.0))
 	velocity.y = _hover_velocity_y(delta, 0.10 * progress)
-	move_and_slide()
+	gravity_motion.slide(self)
 	_enforce_above_water()
 	if _mode_timer <= 0.0:
 		_enter(Mode.DASH_RUSH)
@@ -1333,7 +1334,7 @@ func _step_dash_rush(delta: float, agility: float) -> void:
 	velocity.y = _hover_velocity_y(delta, -0.04)
 
 	var before := global_position
-	move_and_slide()
+	gravity_motion.slide(self)
 	_enforce_above_water()
 
 	_dash_trail_timer -= delta
@@ -1367,7 +1368,7 @@ func _step_recover(delta: float, _duration: float) -> void:
 	velocity.x = lerpf(velocity.x, 0.0, minf(1.0, delta * 7.5))
 	velocity.z = lerpf(velocity.z, 0.0, minf(1.0, delta * 7.5))
 	velocity.y = _hover_velocity_y(delta)
-	move_and_slide()
+	gravity_motion.slide(self)
 	_enforce_above_water()
 	_mode_timer -= delta * (1.0 - decay)
 	if _mode_timer <= 0.0:
@@ -1377,7 +1378,7 @@ func _step_recover(delta: float, _duration: float) -> void:
 func _step_retreat(delta: float) -> void:
 	_mode_timer -= delta
 	velocity = Vector3(_retreat_dir.x * 3.2, RETREAT_CLIMB_SPEED, _retreat_dir.z * 3.2)
-	global_position += velocity * delta
+	global_position += (velocity + gravity_motion.drift_velocity(velocity, delta)) * delta
 	if _mode_timer <= 0.0:
 		var network := _enemy_network()
 		if network != null:

@@ -5,6 +5,7 @@ const COMBUSTION := preload("res://scripts/interaction/combustion.gd")
 const ALCHEMICAL_FORCES := preload("res://scripts/interaction/alchemical_forces.gd")
 const MIXTURE := preload("res://scripts/data/mixture.gd")
 const _DeliveryCommon := preload("res://scripts/world/wand_delivery_common.gd")
+const MIN_RADIUS := 2.0
 const START_RADIUS := 0.3
 const EXPAND_DURATION := 0.28
 const TOTAL_LIFETIME := 0.45
@@ -44,11 +45,13 @@ func launch(
 	_caster = caster
 	var profile: Dictionary = WAND_BOLT.cast_profile(sample, ancient, effect_context, stream_meta)
 	_effects = InteractionResolver.actor_effects(profile.effects)
+	if stream_meta.has("resolved_damage"):
+		_effects[InteractionResolver.DAMAGE_STRENGTH] = stream_meta["resolved_damage"]
 	_origin = start
 	_direction = direction.normalized() if direction.length_squared() > 0.000001 else Vector3.FORWARD
 	_explosive = bool(profile.get("explosive", false))
 	_visual_scale = maxf(0.4, float(profile.get("visual_scale", 1.0)))
-	_max_radius = clampf(3.4 * float(profile.get("reach_multiplier", 1.0)) * _visual_scale, 2.0, 7.5)
+	_max_radius = clampf(3.4 * float(profile.get("reach_multiplier", 1.0)) * _visual_scale, MIN_RADIUS, 7.5)
 	_gust_strength = clampf(ALCHEMICAL_FORCES.wand_dose_scale(float(profile.effects.get(InteractionResolver.GUST, 0.0)), 0.10, 2.0) * 1.0, 0.0, 2.0)
 	_gust_burst_done = false
 	_gravity_strength = ALCHEMICAL_FORCES.wand_dose_scale(float(profile.effects.get("gravity", 0.0)), 0.10, 2.5)
@@ -93,7 +96,7 @@ func _physics_process(delta: float) -> void:
 		ALCHEMICAL_FORCES.apply_gust_burst(get_tree(), _origin, _max_radius, _gust_strength, live_caster, false)
 	if not _expanded_done:
 		if _gravity_strength > 0.01 and is_inside_tree():
-			ALCHEMICAL_FORCES.pull_nearby(get_tree(), _origin, _max_radius * 1.15, 1.85 * _gravity_strength, delta, live_caster, false)
+			ALCHEMICAL_FORCES.pull_nearby(get_tree(), _origin, _max_radius * 1.15, 1.85 * _gravity_strength, delta, live_caster, false, self)
 		var t := clampf(_elapsed / EXPAND_DURATION, 0.0, 1.0)
 		var current_radius := lerpf(START_RADIUS, _max_radius, t)
 		_check_ring_hits(current_radius)

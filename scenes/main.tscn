@@ -65,11 +65,11 @@ stretch_mode = 5
 transform = Transform3D(0.66913056, 0.41556132, -0.61609507, 0, 0.8290376, 0.5591929, 0.74314487, -0.37417305, 0.5547344, 0, 0, 0)
 light_color = Color(1, 0.98, 0.92, 1)
 shadow_enabled = true
-shadow_bias = 0.02
+shadow_bias = 0.03
 shadow_normal_bias = 0.35
 shadow_blur = 1.2
 directional_shadow_mode = 0
-directional_shadow_max_distance = 45.0
+directional_shadow_max_distance = 48.0
 
 [node name="WorldEnv" type="WorldEnvironment" parent="." unique_id=522430715]
 environment = SubResource("Environment_0loja")
@@ -79,7 +79,6 @@ script = ExtResource("2_2f3dj")
 grass_color_ramp = SubResource("Gradient_ids8r")
 dirt_color_ramp = SubResource("Gradient_dnhof")
 grass_step_height = 0.08
-grass_edge_fringe = null
 
 [node name="WorldContainer" type="Node3D" parent="." unique_id=1131407873]
 
@@ -128,7 +127,7 @@ script = ExtResource("17_chjal")
 [node name="UILayer" type="CanvasLayer" parent="." unique_id=192910162]
 layer = 10
 
-[node name="MenuShade" type="ColorRect" parent="UILayer"]
+[node name="MenuShade" type="ColorRect" parent="UILayer" unique_id=481266468]
 visible = false
 anchors_preset = 15
 anchor_right = 1.0

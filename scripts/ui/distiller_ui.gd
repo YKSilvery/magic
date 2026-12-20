@@ -4,6 +4,7 @@ extends Control
 const Icons = preload("res://scripts/ui/pixel_icons.gd")
 const Workshop = preload("res://scripts/ui/workshop_ui.gd")
 const Style = preload("res://scripts/ui/ui_panel_style.gd")
+const Derelict = preload("res://scripts/world/derelict_distiller.gd")
 const REFRESH_INTERVAL := 0.1
 
 signal closed()
@@ -30,6 +31,11 @@ var _progress_text: Label
 var _item_tooltip: HoverTooltip
 var _hovered_slot: DistillerSlot
 var _esc_menu: Node
+var _layout: VBoxContainer
+var _repair_panel: CenterContainer
+var _repair_button: Button
+var _repair_counts: Dictionary = {}
+var _pending := false
 
 
 func _ready() -> void:
@@ -94,7 +100,46 @@ func get_displayed_channels() -> Dictionary:
 func _is_station_valid() -> bool:
 	# A freed station cannot cross a typed argument boundary, even for validation.
 	return is_instance_valid(_station) and not _station.is_queued_for_deletion() \
-		and not _station.is_claimed and _station.durability > 0.001
+		and not _station.is_claimed and _station.durability > 0.001 and _station.item_id == "distiller"
+
+
+func _can_use_slots() -> bool:
+	return not _pending and _is_station_valid() and not _station.needs_distiller_repair() and inventory != null
+
+
+func _submit_change(action: String, reserved: Array[ItemInstance]) -> void:
+	_pending = true
+	var shared := get_tree().get_first_node_in_group("shared_items")
+	if shared != null and shared.is_online() and _station.network_item_id > 0:
+		shared.request_distiller(_station, action, reserved, _on_change_result)
+	else:
+		for item in reserved:
+			inventory.return_disassembled_item(item)
+		_on_change_result(false)
+
+
+func _on_change_result(committed: bool) -> void:
+	_pending = false
+	if not committed:
+		status_message.emit("蒸馏器状态已改变，请重试")
+	_refresh_all()
+
+
+func repair_station() -> bool:
+	if _pending or not _is_station_valid() or not _station.needs_distiller_repair() or inventory == null:
+		return false
+	var parts := inventory.take_ingredients(Derelict.REPAIR_COST, false)
+	if parts.is_empty():
+		return false
+	if is_inside_tree() and not multiplayer.is_server():
+		_submit_change("repair", parts)
+	elif not (_station as Derelict).repair(parts):
+		for part in parts:
+			inventory.return_disassembled_item(part)
+		return false
+	inventory.inventory_changed.emit()
+	_refresh_all()
+	return true
 
 
 func _process(delta: float) -> void:
@@ -114,7 +159,7 @@ func _process(delta: float) -> void:
 
 # The backpack passes an instance, never a grid index (including hotbar items).
 func try_drop_external_item(inst: ItemInstance, global_pos: Vector2) -> bool:
-	if not visible or inst == null or _liquid_slot == null:
+	if not visible or inst == null or _liquid_slot == null or not _can_use_slots():
 		return false
 	if _liquid_slot.get_global_rect().grow(6).has_point(global_pos):
 		return insert_liquid_from_inventory(inst)
@@ -124,7 +169,7 @@ func try_drop_external_item(inst: ItemInstance, global_pos: Vector2) -> bool:
 
 
 func try_quick_insert_external_item(inst: ItemInstance) -> bool:
-	if not visible or not _is_station_valid() or inventory == null or not inventory.owns_instance(inst):
+	if not visible or not _can_use_slots() or not inventory.owns_instance(inst):
 		return false
 	var pure_fuel := PhysicalItem.is_pure_fuel_vessel(inst)
 	if pure_fuel and not PhysicalItem.is_pure_fuel_vessel(_station.get_distiller_fuel()):
@@ -161,7 +206,7 @@ func eject_fuel() -> bool:
 
 
 func _insert_into_slot(inst: ItemInstance, is_liquid: bool) -> bool:
-	if not _is_station_valid() or inventory == null or not inventory.owns_instance(inst):
+	if not _can_use_slots() or not inventory.owns_instance(inst):
 		return false
 	var existing := _station.get_distiller_liquid() if is_liquid else _station.get_distiller_fuel()
 	# Check a swap before taking anything: failure must leave the original stack,
@@ -179,6 +224,9 @@ func _insert_into_slot(inst: ItemInstance, is_liquid: bool) -> bool:
 		taken = inventory.take_single_unit_of_instance(inst)
 	if taken == null:
 		return false
+	if is_inside_tree() and not multiplayer.is_server():
+		_submit_change("liquid" if is_liquid else "fuel", [taken])
+		return true
 	if existing != null and not inventory.add_instance(existing):
 		inventory.return_disassembled_item(taken)
 		status_message.emit("无法取回原容器")
@@ -192,11 +240,17 @@ func _insert_into_slot(inst: ItemInstance, is_liquid: bool) -> bool:
 
 
 func _eject_from_slot(is_liquid: bool) -> bool:
-	if not _is_station_valid() or inventory == null:
+	if not _can_use_slots():
 		return false
 	var existing := _station.get_distiller_liquid() if is_liquid else _station.get_distiller_fuel()
 	if existing == null:
 		return false
+	if is_inside_tree() and not multiplayer.is_server():
+		if existing.get_total_mass() > inventory.get_free_carry_mass() + 0.0001:
+			status_message.emit("背包负重已满")
+			return false
+		_submit_change("liquid" if is_liquid else "fuel", [])
+		return true
 	if not inventory.add_instance(existing):
 		status_message.emit("背包负重已满")
 		return false
@@ -208,8 +262,39 @@ func _eject_from_slot(is_liquid: bool) -> bool:
 	return true
 
 
+func _build_repair_panel() -> void:
+	_repair_panel = CenterContainer.new()
+	_repair_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(_repair_panel)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 14)
+	_repair_panel.add_child(box)
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 12)
+	box.add_child(header)
+	Workshop.icon(header, Icons.get_icon("distiller"), 48)
+	Workshop.label(header, "破旧蒸馏器", 22, Style.INK)
+	Workshop.label(box, "支架松脱，冷凝管断裂。\n修好后即可使用灯里的 %d 份纯燃料。" % Derelict.STARTING_FUEL, 16, Style.MUTED)
+	for part in Derelict.REPAIR_COST:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		box.add_child(row)
+		Workshop.icon(row, Icons.get_icon(part.item_id))
+		Workshop.label(row, ItemDatabase.get_item(part.item_id).display_name, 17, Style.INK)
+		row.add_spacer(false)
+		_repair_counts[part.item_id] = Workshop.label(row, "", 17, Style.INK)
+	_repair_button = Button.new()
+	_repair_button.text = "修理蒸馏器"
+	_repair_button.custom_minimum_size.y = 42
+	Style.accent_button(_repair_button)
+	_repair_button.pressed.connect(repair_station)
+	box.add_child(_repair_button)
+
+
 func _build_ui() -> void:
+	_build_repair_panel()
 	var layout := VBoxContainer.new()
+	_layout = layout
 	layout.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	layout.add_theme_constant_override("separation", 12)
 	add_child(layout)
@@ -316,6 +401,20 @@ func _build_readout(parent: Control) -> void:
 
 func _refresh_all() -> void:
 	if not _is_station_valid():
+		return
+	var broken := _station.needs_distiller_repair()
+	if _repair_panel != null:
+		_repair_panel.visible = broken
+		_layout.visible = not broken
+	if broken:
+		_displayed_channels.clear()
+		if _repair_button != null and inventory != null:
+			_repair_button.disabled = _pending or not inventory.has_ingredients(Derelict.REPAIR_COST)
+			for part in Derelict.REPAIR_COST:
+				var have := inventory.count_craftable_item(part.item_id)
+				var amount: Label = _repair_counts[part.item_id]
+				amount.text = "%d / %d" % [have, part.count]
+				amount.add_theme_color_override("font_color", Style.SLIME_DEEP if have >= part.count else Style.EMBER)
 		return
 	var snap := _station.get_distill_status_snapshot()
 	var liquid := _station.get_distiller_liquid()

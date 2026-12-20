@@ -3,6 +3,7 @@ extends RigidBody3D
 
 const BREWING_MIX := preload("res://scripts/data/mixture.gd")
 const CrackedVial := preload("res://scripts/data/cracked_vial.gd")
+const Dissolve := preload("res://scripts/visual/loot_dissolve.gd")
 
 signal durability_destroyed(item_id: String, count: int)
 
@@ -23,7 +24,11 @@ var states: Dictionary = {}
 var surface_channels: Dictionary = {}
 var distiller_liquid: ItemInstance = null
 var distiller_fuel: ItemInstance = null
+# Only slot exchanges change this token. Heating must not invalidate a click in flight.
+var distiller_revision := 0
 var is_claimed: bool = false
+var gravity_motion := AlchemicalForces.GravityMotion.new()
+var _gravity_strength := 0.0
 var network_item_id := 0
 var loot_owner_peer := 0
 
@@ -73,6 +78,9 @@ func setup_raw(p_item_id: String, p_count: int, p_durability: float = 100.0) -> 
 func to_item_instance() -> ItemInstance:
 	return ItemInstance.new(item_id, count, durability, contents, states, surface_channels)
 
+func place_at_visual_transform(xform: Transform3D) -> void:
+	global_transform = xform.orthonormalized().translated_local(-_vis_base_local_pos)
+
 func has_instance_data() -> bool:
 	return not contents.is_empty() or not states.is_empty() or not surface_channels.is_empty()
 
@@ -112,11 +120,11 @@ func _advance_distiller_vessels(dt: float, events: Array) -> void:
 	if _vessel_has_timer(distiller_liquid):
 		distiller_liquid.advance_states(dt, events)
 		if distiller_liquid.is_shattered():
-			distiller_liquid = null
+			set_distiller_liquid(null)
 	if _vessel_has_timer(distiller_fuel):
 		distiller_fuel.advance_states(dt, events)
 		if distiller_fuel.is_shattered():
-			distiller_fuel = null
+			set_distiller_fuel(null)
 
 # Host/offline: the cracked vial breaks where it lies and takes its liquid with it.
 func _shatter_cracked_vial() -> void:
@@ -177,6 +185,16 @@ func update_count(new_count: int) -> void:
 		return
 	_refresh_scale_and_mass()
 
+func dissolve_backpack() -> void:
+	if item_id != "old_backpack" or not is_inside_tree() or not is_instance_valid(_visual_root):
+		return
+	var pack := _visual_root.find_child("Satchel", true, false) as MeshInstance3D
+	if pack == null or not pack.visible:
+		return
+	Dissolve.play(pack, get_parent(), Dissolve.WARM_RIM, Color("#ad9065"))
+	if network_item_id > 0 and multiplayer.is_server():
+		get_tree().call_group("shared_items", "on_backpack_destroyed", network_item_id)
+
 func apply_durability_decay(amount: float) -> void:
 	if is_claimed or amount <= 0.0 or (network_item_id > 0 and not multiplayer.is_server()):
 		return
@@ -184,6 +202,8 @@ func apply_durability_decay(amount: float) -> void:
 	_update_hp_bar_visual()
 	if durability <= 0.001:
 		_drop_distiller_vessels()
+		if item_id == "old_backpack":
+			dissolve_backpack()
 		is_claimed = true
 		durability_destroyed.emit(item_id, count)
 		queue_free()
@@ -245,21 +265,33 @@ func get_distiller_liquid() -> ItemInstance:
 func get_distiller_fuel() -> ItemInstance:
 	return distiller_fuel
 
+func needs_distiller_repair() -> bool:
+	return false
+
 func set_distiller_liquid(inst: ItemInstance) -> void:
+	if needs_distiller_repair():
+		return
 	distiller_liquid = inst
+	_refresh_gravity_strength()
+	distiller_revision += 1
 	_sync_state_group()
 
 func set_distiller_fuel(inst: ItemInstance) -> void:
+	if needs_distiller_repair():
+		return
 	distiller_fuel = inst
+	distiller_revision += 1
 	_sync_state_group()
 
 func is_distilling() -> bool:
 	var def := get_def()
-	if def == null or not def.is_distiller_station or is_claimed or durability <= 0.001:
+	if def == null or not def.is_distiller_station or needs_distiller_repair() or is_claimed or durability <= 0.001:
 		return false
 	return is_pure_fuel_vessel(distiller_fuel) and is_distillable_vessel(distiller_liquid)
 
 func step_distillation(dt: float) -> bool:
+	if network_item_id > 0 and not multiplayer.is_server():
+		return false
 	if dt <= 0.0 or not is_finite(dt) or not is_distilling():
 		return false
 	var max_fuel_step := DISTILL_FUEL_RATE * dt
@@ -271,6 +303,8 @@ func step_distillation(dt: float) -> bool:
 		return false
 	distiller_fuel.take_sample(fuel_used)
 	distiller_liquid.distill_evaporate(fuel_used * DISTILL_LIQUID_PER_FUEL)
+	if _gravity_strength > 0.0:
+		_refresh_gravity_strength()
 	consume_craft_durability(fuel_used * DISTILL_STATION_WEAR_PER_FUEL)
 	return true
 
@@ -302,13 +336,21 @@ func _drop_distiller_vessels() -> void:
 		distiller_liquid = null
 		distiller_fuel = null
 		return
+	var drop_parent := get_parent()
+	var fixed := is_in_group("derelict_distillers")
+	if fixed:
+		var world := _get_world_controller()
+		if world != null and world.get_world_items_parent() != null:
+			drop_parent = world.get_world_items_parent()
 	var offset_x := -0.25
 	for vessel in [distiller_liquid, distiller_fuel]:
 		if vessel == null:
 			continue
 		var drop := PhysicalItem.new()
-		get_parent().add_child(drop)
+		drop_parent.add_child(drop)
 		drop.setup_from_instance(vessel)
+		if fixed:
+			drop.add_to_group("tent_supplies")
 		drop.global_position = global_position + Vector3(offset_x, 0.65, 0.0)
 		offset_x += 0.5
 		if is_inside_tree():
@@ -372,6 +414,8 @@ func _spawn_break_debris() -> void:
 		tw.chain().tween_callback(chunk.queue_free)
 
 func get_interact_prompt() -> String:
+	if item_id == "old_backpack":
+		return "打开旧背包"
 	var def := get_def()
 	var nm := def.display_name if def != null else item_id
 	if def != null and not def.can_pick_up:
@@ -388,7 +432,9 @@ func get_hover_info(detailed: bool) -> Dictionary:
 	var prompt := "左键吸收"
 	if def != null and not def.can_pick_up:
 		prompt = "左键制作（不可拾取）" if def.station_tier > 0 else "不可拾取"
-		if def.is_brewing_station:
+		if item_id == "old_backpack":
+			prompt = "左键打开"
+		elif def.is_brewing_station:
 			prompt = "左键炼药（不可拾取）"
 		elif def.is_distiller_station:
 			prompt = "左键蒸馏 · 蒸馏中" if is_distilling() else "左键蒸馏（不可拾取）"
@@ -469,6 +515,23 @@ func refresh_mass_and_buoyancy() -> void:
 	mass = clampf(item_mass, 0.1, 200.0)
 	var displacement := def.displacement_liters if def.displacement_liters > 0.0 else def.volume_units
 	_relative_water_density = item_mass / maxf(displacement * count, 0.001)
+	_refresh_gravity_strength()
+
+func _refresh_gravity_strength() -> void:
+	var def := get_def()
+	if def == null:
+		return
+	_gravity_strength = float(def.effects.get("gravity", 0.0)) * count
+	if distiller_liquid != null:
+		_gravity_strength += float(distiller_liquid.get_contents_unit_effects().get("gravity", 0.0)) * distiller_liquid.get_contents_total_units()
+	if not contents.is_empty() or def.is_wand():
+		var inst := to_item_instance()
+		_gravity_strength += float(inst.get_contents_unit_effects().get("gravity", 0.0)) * inst.get_contents_total_units()
+	for parts in surface_channels.values():
+		_gravity_strength += float(InteractionResolver.dose_effects(parts, {}).get("gravity", 0.0))
+
+func _build_world_visual() -> Node3D:
+	return ItemMeshBuilder.build_world_visual(item_id, count)
 
 func _refresh_scale_and_mass() -> void:
 	var def := get_def()
@@ -479,7 +542,7 @@ func _refresh_scale_and_mass() -> void:
 	if is_instance_valid(_visual_root):
 		remove_child(_visual_root)
 		_visual_root.queue_free()
-	var vis := ItemMeshBuilder.build_world_visual(item_id, count)
+	var vis := _build_world_visual()
 	if item_id in ["glass_vial", "cracked_glass_vial", "resin_flask", "reef_flask"] and not contents.is_empty():
 		var inst_for_vis := to_item_instance()
 		var total_units := inst_for_vis.get_contents_total_units()
@@ -576,6 +639,13 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	state.angular_velocity *= drag
 
 func _physics_process(delta: float) -> void:
+	if not is_claimed and is_visible_in_tree():
+		# A sleeping stone (or a host-simulated replica) still attracts its neighbours.
+		if _gravity_strength > 0.0 and (not freeze or network_item_id > 0 or distiller_liquid != null):
+			var radius := lerpf(2.0, 4.8, minf(_gravity_strength, 1.0))
+			AlchemicalForces.pull_nearby(get_tree(), global_position, radius, _gravity_strength, delta, self, true, self)
+		if not freeze and not gravity_motion.impulse.is_zero_approx():
+			gravity_motion.attract_item(self, delta)
 	# Sleeping drops still need to react to terrain edits. Stagger those checks.
 	if sleeping and (Engine.get_physics_frames() + get_instance_id()) % 12 != 0:
 		var definition := get_def()

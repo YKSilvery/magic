@@ -27,6 +27,27 @@ func reset() -> void:
 func full() -> bool:
 	return _count >= LIMIT
 
+func stamp(color: int, points: PackedVector2Array) -> bool:
+	# One editable pen stroke. Reopening a record restores an erased mark, but
+	# never stacks copies (saved notes round each coordinate to centimetres).
+	for stroke in strokes:
+		if stroke.color != color or stroke.points.size() != points.size():
+			continue
+		var matches := true
+		for i in points.size():
+			if stroke.points[i].distance_to(points[i]) > 0.01:
+				matches = false
+				break
+		if matches:
+			return true
+	if _count + points.size() > LIMIT:
+		return false
+	begin(color, false)
+	for point in points:
+		sample(point, 0.0)
+	end()
+	return true
+
 func can_undo() -> bool:
 	return not _history.is_empty()
 

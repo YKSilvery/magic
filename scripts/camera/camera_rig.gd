@@ -8,6 +8,7 @@ const OCCLUDER_FADE_ALPHA: float = 0.28
 const OCCLUDER_FADE_DURATION: float = 0.28
 const FOLLOW_DISTANCE := 28.0
 const VIEW_FAR := 120.0
+const WALK_SURFACE_MASK := 1 << 11 # Visible panels that project movement clicks onto a floor.
 const MASONRY_HEADROOM := 19.0
 const ShakeFXScript := preload("res://scripts/visual/shake_fx.gd")
 
@@ -308,6 +309,11 @@ func _update_roof_and_occluders(delta: float = 0.016) -> void:
 	var cam_pos := camera.global_position - camera.global_basis.z * camera.near
 	var player_pos := target.global_position + Vector3(0, 0.45, 0)
 	var hit_meshes: Dictionary = {}
+	# A clear sight line through a doorway can still leave the interior covered.
+	var overhead := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+		player_pos, player_pos + Vector3.UP * 4.0, WALK_SURFACE_MASK))
+	if not overhead.is_empty() and overhead.collider.has_meta("cutaway_roof"):
+		hit_meshes[overhead.collider.get_meta("occluder_mesh")] = true
 
 	var exclude: Array[RID] = []
 	for _step in range(8):
@@ -337,7 +343,7 @@ func _update_roof_and_occluders(delta: float = 0.016) -> void:
 		_occluded_meshes.erase(mi)
 
 func _set_mesh_occluded(mi: MeshInstance3D, occluded: bool) -> void:
-	set_mesh_camera_fade(mi, occluded, OCCLUDER_FADE_ALPHA)
+	set_mesh_camera_fade(mi, occluded, mi.get_meta("occluder_alpha", OCCLUDER_FADE_ALPHA))
 
 # Applies camera-only transparency/semi-transparency to a MeshInstance3D WITHOUT
 # affecting its cast shadow in the world. A lazy SHADOWS_ONLY sibling proxy keeps
@@ -449,7 +455,7 @@ func raycast_from_viewport_pos(vp_pos: Vector2, collision_mask: int, include_are
 	query.collide_with_areas = include_areas
 	query.collide_with_bodies = true
 	var exclude: Array[RID] = []
-	for _attempt in range(4):
+	for _attempt in range(8):
 		if not exclude.is_empty():
 			query.exclude = exclude
 		var hit := space.intersect_ray(query)
@@ -459,12 +465,25 @@ func raycast_from_viewport_pos(vp_pos: Vector2, collision_mask: int, include_are
 		if col is CollisionObject3D and (col.is_in_group("world_air_wall") or col.name == "CircularBoundary"):
 			exclude.append((col as CollisionObject3D).get_rid())
 			continue
+		if collision_mask & WALK_SURFACE_MASK and col.has_meta("walk_surface"):
+			var panel := col.get_meta("occluder_mesh") as MeshInstance3D
+			if _occluded_meshes.has(panel) or not panel.is_visible_in_tree():
+				exclude.append(hit.rid)
+				continue
 		return hit
 	return {}
 
+func raycast_walk_target(vp_pos: Vector2, radius: float) -> Dictionary:
+	var hit := raycast_from_viewport_pos(vp_pos, 1 | WALK_SURFACE_MASK)
+	if not hit.is_empty() and hit.collider.has_meta("walk_surface"):
+		var project: Callable = hit.collider.get_meta("walk_surface")
+		hit.position = project.call(hit, radius)
+	return hit
+
 # Clicks and tooltips select the same nearest interactable along the mouse ray.
 func raycast_interactable(vp_pos: Vector2) -> Dictionary:
-	return raycast_from_viewport_pos(vp_pos, 1 << 4, false)
+	var hit := raycast_from_viewport_pos(vp_pos, (1 << 4) | WALK_SURFACE_MASK)
+	return {} if not hit.is_empty() and hit.collider.has_meta("walk_surface") else hit
 
 func raycast_hover_frontmost(vp_pos: Vector2) -> Dictionary:
 	var picked := raycast_interactable(vp_pos)
@@ -473,7 +492,7 @@ func raycast_hover_frontmost(vp_pos: Vector2) -> Dictionary:
 	# The player and hazard areas also have inspection-only tooltips.
 	# Mask includes Ground(1), Walls(2), Player(3), PhysicalItems(4), Interactables/Hazards(5)
 	var mask := (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4)
-	return raycast_from_viewport_pos(vp_pos, mask, true)
+	return raycast_from_viewport_pos(vp_pos, mask | WALK_SURFACE_MASK, true)
 
 func raycast_horizontal_plane(vp_pos: Vector2, plane_y: float) -> Vector3:
 	if camera == null:

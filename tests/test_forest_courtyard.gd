@@ -224,6 +224,9 @@ func _relief_collision() -> void:
 func _gameplay(world: Node3D) -> void:
 	var counts := {}
 	for node in get_nodes_in_group("resource_nodes"):
+		# Sector scatter can supply the same ores and thorns outside districts.
+		if node.item_id != "mat_parts" and not node.name.begins_with("ForestPatch"):
+			continue
 		counts[node.item_id] = int(counts.get(node.item_id, 0)) + 1
 	_check(counts.get("mat_parts", 0) >= gen.courtyards.size()
 			and counts.get("mat_metal", 0) == 3 * gen.world_def.field_count(gen.stats.field_area_m2, WorldDefinition.ORE_DISTRICTS_PER_HA)
@@ -291,7 +294,7 @@ func _cross(label: String, opening: Vector2, direction: Vector2, approach: float
 	_check(traversed and grounded and error < 0.35, "Slime walks through %s on one click (destination error %.2f m)" % [label, error])
 
 func _reach_altar() -> void:
-	var altar := get_first_node_in_group("cognition_altars") as Node3D
+	var altar := court.root.get_node_or_null("CognitionAltar") as Node3D
 	if altar == null:
 		_check(false, "Functional altar present for interaction walk")
 		return

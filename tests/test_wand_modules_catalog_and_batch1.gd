@@ -124,8 +124,8 @@ func _test_catalog_and_database_integrity() -> void:
 		starter_ids.append(String(k))
 
 	_check(starter_ids.size() == 8, "8 starter modules in WandAssembly.MODULE_SPECS (got %d)" % starter_ids.size())
-	_check(catalog_specs.size() == 48, "48 catalog modules in WandModuleCatalog.get_module_specs() (got %d)" % catalog_specs.size())
-	_check(catalog_items.size() == 48, "48 catalog items in WandModuleCatalog.get_item_entries() (got %d)" % catalog_items.size())
+	_check(catalog_specs.size() == 50, "50 catalog modules in WandModuleCatalog.get_module_specs() (got %d)" % catalog_specs.size())
+	_check(catalog_items.size() == 50, "50 catalog items in WandModuleCatalog.get_item_entries() (got %d)" % catalog_items.size())
 
 	var all_module_ids: Array[String] = []
 	var seen_ids: Dictionary = {}
@@ -138,7 +138,7 @@ func _test_catalog_and_database_integrity() -> void:
 		seen_ids[id] = true
 		all_module_ids.append(id)
 
-	_check(all_module_ids.size() == 56, "total unique wand modules == 56 (got %d)" % all_module_ids.size())
+	_check(all_module_ids.size() == 58, "total unique wand modules == 58 (got %d)" % all_module_ids.size())
 
 	var rarity_counts := {
 		_WandModuleCatalog.RARITY_CRAFTABLE: 0,
@@ -166,7 +166,7 @@ func _test_catalog_and_database_integrity() -> void:
 
 	_check(int(rarity_counts[_WandModuleCatalog.RARITY_CRAFTABLE]) == 5, "5 craftable modules (got %d)" % int(rarity_counts[_WandModuleCatalog.RARITY_CRAFTABLE]))
 	_check(int(rarity_counts[_WandModuleCatalog.RARITY_COMMON]) == 18, "18 common modules (got %d)" % int(rarity_counts[_WandModuleCatalog.RARITY_COMMON]))
-	_check(int(rarity_counts[_WandModuleCatalog.RARITY_UNCOMMON]) == 20, "20 uncommon modules (got %d)" % int(rarity_counts[_WandModuleCatalog.RARITY_UNCOMMON]))
+	_check(int(rarity_counts[_WandModuleCatalog.RARITY_UNCOMMON]) == 22, "22 uncommon modules (got %d)" % int(rarity_counts[_WandModuleCatalog.RARITY_UNCOMMON]))
 	_check(int(rarity_counts[_WandModuleCatalog.RARITY_RARE]) == 13, "13 rare modules (got %d)" % int(rarity_counts[_WandModuleCatalog.RARITY_RARE]))
 
 	for cid in ["pipe_straight", "pipe_elbow", "pipe_tee", "pipe_cross", "coupler_dual"]:
@@ -446,15 +446,36 @@ func _test_batch1_assembly_and_consumption() -> void:
 	_check(int(d_pr["pierce_count"]) == 1 and int(d_pr["kinematics"]["pierce"]) == 1,
 		"mod_pierce grants +1 pierce")
 
-	# --- mod_scatter: splits into 2 streams at +/-12 deg, each 0.6x dose ---
-	var eval_sc := WandAssembly.evaluate_circuit(_make_single_inlet_wand(["mod_scatter"]))
-	var sc_deliveries: Array = eval_sc["cast_plan"]["deliveries"]
-	_check(sc_deliveries.size() == 2, "mod_scatter splits into 2 streams")
-	if sc_deliveries.size() == 2:
-		_check(_approx(float(sc_deliveries[0]["angle_offset_deg"]), -12.0), "mod_scatter stream 0 at -12 deg")
-		_check(_approx(float(sc_deliveries[1]["angle_offset_deg"]), 12.0), "mod_scatter stream 1 at +12 deg")
-		_check(_approx(float(sc_deliveries[0]["dose_units"]), 0.06) and _approx(float(sc_deliveries[1]["dose_units"]), 0.06),
-			"mod_scatter each stream has 0.6x dose (0.06)")
+	# One full-strength main shot, including when two prisms share the same path.
+	var wand_sc := _make_single_inlet_wand(["mod_scatter", "mod_scatter", "mod_aftershock"], {"bubble_water": 3.0})
+	var eval_sc := WandAssembly.evaluate_circuit(wand_sc)
+	var sc_deliveries: Array = eval_sc.cast_plan.deliveries
+	_check(sc_deliveries.size() == 3, "mod_scatter adds just two companion bolts")
+	_check(_approx(eval_sc.total_dose_per_shot, 0.10), "companion and aftershock draw no extra liquid")
+	var drawn := WandAssembly.consume_plan_from_bottles(wand_sc, eval_sc.cast_plan)
+	_check(_approx(WandAssembly.get_total_liquid_units(wand_sc), 2.90), "one real dose removed")
+	if sc_deliveries.size() == 3:
+		for i in 3:
+			var d: Dictionary = sc_deliveries[i]
+			var payload := WandAssembly.build_delivery_payload(d, drawn.samples_by_inlet, drawn.contexts_by_inlet)
+			var profile := _WandBolt.cast_profile(payload.sample, false, payload.effect_context, d)
+			_check(_approx(d.angle_offset_deg, [0.0, -8.0, 8.0][i]), "companion spread %d" % i)
+			_check(_approx(profile.effects.damage_strength, 0.105 if i == 0 else 0.021), "companion damage %d" % i)
+			_check(d.triggers.get("on_hit", []).size() == (1 if i == 0 else 0), "only main bolt triggers aftershock")
+
+	var inv := Inventory.new()
+	inv.main_hand_item = _make_single_inlet_wand(["mod_ambush", "mod_ambush"], {"bubble_water": 2.0})
+	var opening := inv.take_wand_cast()
+	_check(_approx(opening.streams[0].power_scale, 1.8), "first shot charged, no stacking")
+	inv._physics_process(2.4)
+	inv._wand_ready_at_ms = 0
+	var follow := inv.take_wand_cast()
+	_check(_approx(follow.streams[0].power_scale, 1.0), "follow-up shot unchanged")
+	inv._physics_process(2.5)
+	inv._wand_ready_at_ms = 0
+	var recharged := inv.take_wand_cast()
+	_check(_approx(recharged.streams[0].power_scale, 1.8), "recharged after 2.5 seconds")
+	inv.free()
 
 	# --- mod_blood_amp & mod_blood_overdrive: self_damage aggregated on cast plan ---
 	var eval_ba := WandAssembly.evaluate_circuit(_make_single_inlet_wand(["mod_blood_amp"]))
@@ -525,7 +546,7 @@ func _test_batch1_assembly_and_consumption() -> void:
 		var child_fc: Dictionary = fc_on_hit[0]
 		_check(String(child_fc.get("form", "")) == WandAssembly.FORM_NOVA, "mod_flame_core builtin trigger form is nova")
 		var beff: Dictionary = child_fc.get("builtin_effects", {})
-		_check(_approx(float(beff.get("burning", 0.0)), 0.20) and _approx(float(beff.get("contraction", 0.0)), 1.0),
+		_check(_approx(float(beff.get("burning", 0.0)), 0.20) and _approx(float(beff.get("contraction", 0.0)), 1.0) and _approx(float(beff.get("damage_strength", 0.0)), 0.07),
 			"mod_flame_core builtin_effects has 20% burning + 100% contraction")
 		_check(_approx(float(child_fc.get("consume_dose_units", -1.0)), 0.0),
 			"mod_flame_core builtin trigger has 0 consume_dose_units")
