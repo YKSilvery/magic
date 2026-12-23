@@ -237,7 +237,7 @@ func _build_armory(parent: VBoxContainer) -> void:
 	_button(supply, "领取  ×4", _give_modules)
 	_button(parent, "补齐全部构件  ·  每种 12 件", _restock)
 	var infinite := CheckBox.new()
-	infinite.text = "无限试射  ·  免耗液和耐久"
+	infinite.text = "无限试射  ·  不消耗液体和耐久"
 	infinite.button_pressed = true
 	infinite.toggled.connect(func(on: bool): game.inventory.free_wand_casts = on)
 	parent.add_child(infinite)

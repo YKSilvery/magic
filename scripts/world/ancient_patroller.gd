@@ -529,6 +529,7 @@ func _ground_move(dt: float) -> void:
 		_knockback_velocity = _knockback_velocity.move_toward(Vector3.ZERO, 14.0 * dt)
 	velocity.y = -0.45 if is_on_floor() else velocity.y - GameConfig.GRAVITY * dt
 	gravity_motion.slide(self)
+	_knockback_velocity = AlchemicalForces.resolve_wall_impact(self, _knockback_velocity)
 	if kb_active:
 		if is_on_wall():
 			_knockback_velocity = Vector3.ZERO

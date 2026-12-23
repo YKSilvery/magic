@@ -242,6 +242,7 @@ static func _build_query_vector(effects: Dictionary) -> PackedFloat32Array:
 	q.resize(_prop_count)
 	if effects.is_empty():
 		return q
+	effects = ItemInstance.Mixture.canonical_properties(effects)
 	var heal_scale := float(GameConfig.SLIME_INITIAL_MASS)
 	if heal_scale <= 0.0:
 		heal_scale = 100.0
@@ -441,6 +442,7 @@ static func name_for_item(inst: ItemInstance, locale: String = "zh_CN") -> Strin
 static func get_visual_palette(effects: Dictionary) -> Dictionary:
 	ensure_loaded()
 	var folded := {}
+	effects = ItemInstance.Mixture.canonical_properties(effects)
 	var heal_scale := float(GameConfig.SLIME_INITIAL_MASS)
 	if heal_scale <= 0.0:
 		heal_scale = 100.0

@@ -80,11 +80,10 @@ func _test_spore_items_recipes_and_module() -> void:
 	_check(elixir != null and elixir.is_liquid and _approx(float(elixir.effects.get("damage_strength", 0.0)), 0.80) and _approx(float(elixir.effects.get("adhesion", 0.0)), 0.90) and _approx(float(elixir.effects.get("blind", 0.0)), 0.90), "concentrated_spore_elixir effects match")
 	_check(mod_item != null and mod_item.category == "wand_module", "mod_spore_scatter registered as wand_module")
 
-	# Verify mod_spore_scatter 3-way split_fan in WandModuleCatalog and craft-only (not in chest pool)
+	# Verify mod_spore_scatter on-hit split in WandModuleCatalog and craft-only (not in chest pool)
 	var specs := WandModuleCatalog.get_module_specs()
 	_check(specs.has("mod_spore_scatter"), "mod_spore_scatter present in WandModuleCatalog")
-	var sf: Dictionary = specs["mod_spore_scatter"].get("split_fan", {})
-	_check(int(sf.get("count", 0)) == 3 and _approx(float(sf.get("spread_deg", 0.0)), 32.0) and _approx(float(sf.get("dose_mult", 0.0)), 0.50), "mod_spore_scatter is 3-way 32deg 50% dose fan")
+	_check(specs.mod_spore_scatter.modifiers.traits.spores, "mod_spore_scatter arms on-hit spores")
 	var pool := WandModuleCatalog.get_loot_pool_ids(WandModuleCatalog.RARITY_UNCOMMON, 1)
 	_check(not pool.has("mod_spore_scatter"), "mod_spore_scatter is craft-only (excluded from chest loot pool)")
 

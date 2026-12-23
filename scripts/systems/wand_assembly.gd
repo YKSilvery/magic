@@ -48,7 +48,7 @@ const DELIVERY_FORMS := {
 	FORM_LOB: {"label": "抛投", "dose_mult": 1.15, "cooldown_mult": 1.10},
 	FORM_SPRAY: {"label": "雾化", "dose_mult": 1.20, "cooldown_mult": 1.05},
 	FORM_JET: {"label": "射流", "dose_mult": 1.50, "cooldown_mult": 1.25},
-	FORM_NOVA: {"label": "汽化场", "dose_mult": 1.40, "cooldown_mult": 1.30},
+	FORM_NOVA: {"label": "汽化环", "dose_mult": 1.40, "cooldown_mult": 1.30},
 	FORM_ORB: {"label": "驻留体", "dose_mult": 1.25, "cooldown_mult": 1.15},
 	FORM_GEL_POD: {"label": "凝液囊", "dose_mult": 1.10, "cooldown_mult": 1.15},
 }
@@ -555,6 +555,10 @@ static func apply_module_to_packet(packet: Dictionary, spec: Dictionary, cell_ke
 	var mods: Variant = spec.get("modifiers", {})
 	if mods is Dictionary and not (mods as Dictionary).is_empty():
 		var m: Dictionary = mods
+		if m.has("traits"):
+			var traits: Dictionary = out.get("traits", {})
+			traits.merge(m.traits)
+			out["traits"] = traits
 		if m.has("companion"):
 			out["companion"] = m["companion"]
 		if m.has("idle_power") and not out.has("charged"):
@@ -770,6 +774,7 @@ static func _expand_delivery_split_and_burst(
 			var burst_consume := burst_dose * consume_mult
 			for b_idx in range(burst_count):
 				var b_spec := fan_s.duplicate(true)
+				b_spec["burst_index"] = b_idx % 3
 				b_spec["dose_units"] = burst_dose
 				b_spec["consume_dose_units"] = burst_consume
 				b_spec["delay_s"] = base_fan_delay + float(b_idx) * burst_interval
@@ -783,6 +788,10 @@ static func _expand_delivery_split_and_burst(
 		for fan_s in fan_specs:
 			out.append(fan_s)
 
+	var traits: Dictionary = base_spec.get("traits", {})
+	if traits.has("spores"):
+		for main in out:
+			main["consume_dose_units"] = float(main.consume_dose_units) * 1.5
 	# Expand once, after real fan/burst costs and triggers have been computed.
 	var companion: Dictionary = base_spec.get("companion", {})
 	if not companion.is_empty():
@@ -800,6 +809,9 @@ static func _expand_delivery_split_and_burst(
 				side["triggers"] = {}
 				side["drip_interval_s"] = 0.0
 				side.erase("companion")
+				side["traits"] = traits.duplicate()
+				for trait_id in ["spores", "pulse", "streak"]:
+					side.traits.erase(trait_id)
 				side["is_companion"] = true
 				out.append(side)
 	return out
@@ -879,6 +891,7 @@ static func _packet_to_delivery_spec(
 		"consume_dose_units": consume_dose,
 		"consume_mult": consume_mult,
 		"power_scale": potency,
+		"traits": packet.get("traits", {}),
 		"companion": packet.get("companion", {}),
 		"potency_mult": potency,
 		"delay_s": maxf(0.0, float(packet.get("delay_s", 0.0))),
@@ -1024,6 +1037,7 @@ static func _build_streams_from_outlets(
 		var extra_bounce := 0
 		var merged_effect_ops: Array[Dictionary] = []
 		var merged_op_counts := {}
+		var merged_traits := {}
 		var merged_companion := {}
 		var merged_split_fan := {}
 		var merged_burst := {}
@@ -1088,6 +1102,7 @@ static func _build_streams_from_outlets(
 					if int(local_counts[ok]) > int(merged_op_counts.get(ok, 0)):
 						merged_op_counts[ok] = int(local_counts[ok])
 						merged_effect_ops.append(op)
+			merged_traits.merge(p.get("traits", {}))
 			if p.has("companion"):
 				merged_companion = p["companion"]
 			var p_sf: Variant = p.get("split_fan", {})
@@ -1188,6 +1203,7 @@ static func _build_streams_from_outlets(
 			"consume_dose_units": consume_dose_units,
 			"consume_mult": consume_mult,
 			"power_scale": power_scale,
+			"traits": merged_traits,
 			"companion": merged_companion,
 			"potency_mult": potency_mult,
 			"pierce_count": pierce_count,
@@ -1529,6 +1545,27 @@ static func _trace_circuit_pass(
 		"accumulator_charge": accumulator_charge,
 		"accumulator_period": accumulator_period,
 	}
+
+
+static func uses_manual_charge(wand: ItemInstance) -> bool:
+	var candidates := []
+	for m in ensure_assembly(wand).modules:
+		if m.item_id == "mod_charge":
+			candidates.append(_cell_key(m.col, m.row))
+	if candidates.is_empty():
+		return false
+	var lit: Dictionary = evaluate_circuit(wand).lit_cells
+	return candidates.any(func(key): return lit.has(key))
+
+
+static func apply_manual_charge(deliveries: Array, amount: float) -> void:
+	for d in deliveries:
+		if d.get("traits", {}).has("charge"):
+			d.power_scale *= lerpf(1.0, 2.5, amount)
+			d.kinematics = d.kinematics.duplicate()
+			d.kinematics.scale_mult *= lerpf(1.0, 1.8, amount)
+		for children in d.get("triggers", {}).values():
+			apply_manual_charge(children, amount)
 
 
 static func evaluate_circuit(wand: ItemInstance, extra_module_specs: Dictionary = {}, idle_charged := false) -> Dictionary:

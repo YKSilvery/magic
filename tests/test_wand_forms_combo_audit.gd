@@ -46,7 +46,7 @@ class _MockActor extends CharacterBody3D:
 			"frost": 1.0,
 			"shock": 1.0,
 			"paralyze": 1.0,
-			"recovery": 1.0,
+			"heal_fraction": 1.0,
 			"flammable": 1.0,
 			"gust": 1.0,
 			"gravity": 1.0,
@@ -84,6 +84,8 @@ func _run() -> void:
 	_test_speed_and_range_combos()
 	_test_builtin_effects_empty_sample_all_forms()
 	_test_aftershock_chase()
+	_test_reworked_modules()
+	await _test_wall_impact()
 
 	print("test_wand_forms_combo_audit: %d passed, %d failed" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -384,23 +386,23 @@ func _test_effect_ops_and_dose_compensation() -> void:
 		"builtin_dose": 0.20,
 		"effect_ops": [
 			{"op": "add_conc", "channel": "damage_strength", "amount": 0.5},
-			{"op": "add_conc", "channel": "recovery", "amount": 1.0},
-			{"op": "swap", "a": "recovery", "b": "damage_strength"},
+			{"op": "add_conc", "channel": "heal_fraction", "amount": 1.0},
+			{"op": "swap", "a": "heal_fraction", "b": "damage_strength"},
 		],
 	})
-	_check(_approx(float(loan_then_swap.effects.get("recovery", 0.0)), 0.10, 0.001), "loan -> swap gives recovery=0.5*units")
+	_check(_approx(float(loan_then_swap.effects.get("heal_fraction", 0.0)), 0.10, 0.001), "loan -> swap gives recovery=0.5*units")
 	_check(_approx(float(loan_then_swap.effects.get("damage_strength", 0.0)), 0.60, 0.001), "loan -> swap gives damage_strength=1.0*units*3.0")
 
 	var swap_then_loan := WandBolt.cast_profile({}, false, {}, {
-		"builtin_effects": {"recovery": 1.0},
+		"builtin_effects": {"heal_fraction": 1.0},
 		"builtin_dose": 0.20,
 		"effect_ops": [
-			{"op": "swap", "a": "recovery", "b": "damage_strength"},
+			{"op": "swap", "a": "heal_fraction", "b": "damage_strength"},
 			{"op": "add_conc", "channel": "damage_strength", "amount": 0.5},
-			{"op": "add_conc", "channel": "recovery", "amount": 1.0},
+			{"op": "add_conc", "channel": "heal_fraction", "amount": 1.0},
 		],
 	})
-	_check(_approx(float(swap_then_loan.effects.get("recovery", 0.0)), 0.20, 0.001), "swap -> loan on recovery gives recovery=1.0*units")
+	_check(_approx(float(swap_then_loan.effects.get("heal_fraction", 0.0)), 0.20, 0.001), "swap -> loan on recovery gives recovery=1.0*units")
 	_check(_approx(float(swap_then_loan.effects.get("damage_strength", 0.0)), 0.90, 0.001), "swap -> loan on recovery gives damage_strength=1.5*units*3.0")
 
 	# 5. Conversion chain + hv_electrode post-conversion checks.
@@ -442,9 +444,9 @@ func _test_nova_has_hostile_post_effect_ops() -> void:
 	var nova1 := WandNova.new()
 	world.add_child(nova1)
 	nova1.launch(caster, {}, Vector3(0, 0.45, 0), Vector3.FORWARD, 6.0, false, {}, {
-		"builtin_effects": {"recovery": 1.0},
+		"builtin_effects": {"heal_fraction": 1.0},
 		"builtin_dose": 0.20,
-		"effect_ops": [{"op": "swap", "a": "recovery", "b": "damage_strength"}],
+		"effect_ops": [{"op": "swap", "a": "heal_fraction", "b": "damage_strength"}],
 	})
 	_check(caster.hits.is_empty(), "WandNova with recovery->damage_strength swap does NOT hit caster")
 	nova1.free()
@@ -455,9 +457,9 @@ func _test_nova_has_hostile_post_effect_ops() -> void:
 	nova2.launch(caster, {}, Vector3(0, 0.45, 0), Vector3.FORWARD, 6.0, false, {}, {
 		"builtin_effects": {"damage_strength": 1.0},
 		"builtin_dose": 0.20,
-		"effect_ops": [{"op": "swap", "a": "recovery", "b": "damage_strength"}],
+		"effect_ops": [{"op": "swap", "a": "heal_fraction", "b": "damage_strength"}],
 	})
-	_check(caster.hits.size() == 1 and float(caster.hits[0].effects.get("recovery", 0.0)) > 0.0, "WandNova with damage->recovery swap DOES self-heal caster")
+	_check(caster.hits.size() == 1 and float(caster.hits[0].effects.get("heal_fraction", 0.0)) > 0.0, "WandNova with damage->recovery swap DOES self-heal caster")
 	nova2.free()
 	caster.hits.clear()
 
@@ -465,7 +467,7 @@ func _test_nova_has_hostile_post_effect_ops() -> void:
 	var nova3 := WandNova.new()
 	world.add_child(nova3)
 	nova3.launch(caster, {}, Vector3(0, 0.45, 0), Vector3.FORWARD, 6.0, false, {}, {
-		"builtin_effects": {"recovery": 1.0},
+		"builtin_effects": {"heal_fraction": 1.0},
 		"builtin_dose": 0.20,
 		"effect_ops": [{"op": "ash"}],
 	})
@@ -476,7 +478,7 @@ func _test_nova_has_hostile_post_effect_ops() -> void:
 	var nova4 := WandNova.new()
 	world.add_child(nova4)
 	nova4.launch(caster, {}, Vector3(0, 0.45, 0), Vector3.FORWARD, 6.0, false, {}, {
-		"builtin_effects": {"recovery": 0.5, "adhesion": 0.5},
+		"builtin_effects": {"heal_fraction": 0.5, "adhesion": 0.5},
 		"builtin_dose": 0.20,
 		"effect_ops": [{"op": "convert", "from": "adhesion", "to": "flammable"}],
 	})
@@ -684,3 +686,109 @@ func _test_aftershock_chase() -> void:
 	_check(targets[1].hits.size() == 1, "30% slower beetle stays within the ring")
 	_check(targets[2].hits.is_empty(), "full chase speed escapes the ring")
 	arena.free()
+
+func _launch_route(arena: Node3D, parts: Array, charge := 0.0) -> Array[Node]:
+	var wand := WandAssembly.create_starter_simple_wand()
+	for i in parts.size():
+		WandAssembly.remove_module_at(wand, i, 1)
+		WandAssembly.place_module(wand, parts[i], i, 1, 0)
+	var inv := Inventory.new()
+	inv.main_hand_item = wand
+	inv.manual_charge = charge
+	var cast := inv.take_wand_cast()
+	inv.free()
+	return WandDeliveryRunner.execute(arena, null, cast.cast_plan, cast, {"start": Vector3.ZERO, "direction": Vector3.RIGHT})
+
+
+func _test_reworked_modules() -> void:
+	var arena := Node3D.new()
+	root.add_child(arena)
+	var shots := _launch_route(arena, ["mod_charge", "mod_scatter"], 1.0)
+	for i in 3:
+		_check(_approx(shots[i]._effects.damage_strength, 0.105 * 2.5 * (1.0 if i == 0 else 0.2), 0.0001), "charged main and companion %d" % i)
+	_check(_approx(shots[0]._visual_scale, 1.8), "fully charged diameter")
+	var triple := _launch_route(arena, ["mod_double_dmg", "mod_double_dmg", "mod_double_dmg"])[0]
+	_check(_approx(triple._effects.damage_strength, 0.105 * 2.75), "diminishing damage steps")
+	var fast := _launch_route(arena, ["mod_high_speed", "mod_extend_adv"])[0]
+	fast._evolve_flight(8.0)
+	_check(_approx(fast._speed, WandBolt.SPEED * 3.0) and _approx(fast._visual_scale, 2.0), "flight reaches full speed and size")
+	var hyper := _launch_route(arena, ["mod_hyper_speed", "mod_speed_up"])[0]
+	_check(hyper._remaining_pierce == 1, "hyper velocity pierce threshold")
+	arena.free()
+
+	for part in ["mod_flame_burst", "mod_pulse_burst"]:
+		arena = Node3D.new()
+		root.add_child(arena)
+		var target := _MockActor.new(Vector3.ZERO)
+		arena.add_child(target)
+		var launched := _launch_route(arena, [part])
+		for timer in launched.slice(1):
+			timer._process(1.0)
+		for child in arena.get_children():
+			if child is WandBolt:
+				child._resolve_contact(target, {})
+		_check(target.hits.size() == 3, "three contacts from " + part)
+		if target.hits.size() == 3:
+			if part == "mod_flame_burst":
+				for i in 3:
+					_check(_approx(target.hits[i].effects.damage_strength, 0.0525 * (1.0 + i * 0.5), 0.0001), "streak step %d" % i)
+			else:
+				_check(_approx(target.hits[2].effects.wet, 0.04, 0.0001) and _approx(target.hits[2].effects.damage_strength, 0.042, 0.0001), "pulse copies statuses only")
+		arena.free()
+
+	arena = Node3D.new()
+	root.add_child(arena)
+	var source := _launch_route(arena, ["mod_spore_scatter", "mod_pierce"])[0]
+	for i in 2:
+		source._fire_trigger("on_hit", Vector3.RIGHT, Vector3.RIGHT, null)
+	var count := 0
+	for node in arena.get_children():
+		if node is WandBolt and node != source:
+			count += 1
+			_check(_approx(node._effects.damage_strength, 0.105 * 0.25, 0.0001) and node._triggers.is_empty(), "non-recursive spore damage")
+	_check(count == 5, "pierce only splits once")
+	arena.free()
+
+	for form in ["nozzle_orb", "nozzle_spray", "mod_rhino_pressure"]:
+		arena = Node3D.new()
+		root.add_child(arena)
+		var parent := _launch_route(arena, [form, "mod_aftershock"])[0]
+		var expected := []
+		if parent is WandBolt:
+			for i in 2:
+				var target := _MockActor.new(Vector3.RIGHT * i)
+				arena.add_child(target)
+				parent._resolve_contact(target, {})
+				parent._fire_trigger("on_hit", target.position, Vector3.RIGHT, target)
+				expected.append(0.105 * 1.5 * (1.0 + 0.3 * i) * 0.35)
+		else:
+			parent._fire_trigger("on_hit", Vector3.ZERO, Vector3.RIGHT, null, 0.25)
+			expected.append(parent._tick_effects.damage_strength * 0.35)
+		for child in arena.get_children():
+			if child is WandDeliveryRunner._DelayedDelivery:
+				child._process(2.0)
+		for child in arena.get_children():
+			if child is WandNova:
+				_check(not expected.is_empty() and _approx(child._effects.damage_strength, expected.pop_front(), 0.0001), "aftershock damage snapshot " + form)
+		_check(expected.is_empty(), "expected aftershocks " + form)
+		arena.free()
+
+func _test_wall_impact() -> void:
+	var target := _MockActor.new(Vector3(0, 10, 0))
+	target.collision_mask = 1
+	root.add_child(target)
+	var wall := StaticBody3D.new()
+	var collision := CollisionShape3D.new()
+	collision.shape = BoxShape3D.new()
+	wall.add_child(collision)
+	wall.position = Vector3(1.0, 10, 0)
+	root.add_child(wall)
+	await physics_frame
+	target.velocity = Vector3.RIGHT * 9.0
+	target.move_and_slide()
+	var remaining := AlchemicalForces.resolve_wall_impact(target, Vector3.RIGHT * 9.0)
+	_check(target.hits.size() == 1 and _approx(target.hits[0].effects.damage_strength, 0.1), "9 m/s knockback into wall deals 10 damage")
+	AlchemicalForces.resolve_wall_impact(target, remaining)
+	_check(target.hits.size() == 1 and remaining.is_zero_approx(), "resolved normal impulse cannot hit twice")
+	target.free()
+	wall.free()

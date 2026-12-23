@@ -97,6 +97,7 @@ var _drag_orig_inlet: int = -1
 var _hovered_bag_entry: Dictionary = {}
 var _hovered_grid_cell: Vector2i = Vector2i(-1, -1)
 var _hovered_inlet_idx: int = -1
+var _hovered_readout: Control
 
 # External drag preview state (used when embedded next to InventoryUI)
 var _ext_drag_active: bool = false
@@ -324,7 +325,7 @@ func _process(delta: float) -> void:
 		var mpos := get_viewport().get_mouse_position()
 		_drag_ghost.global_position = (mpos - _drag_ghost.size * 0.5).round()
 		_update_drop_hint_visibility(mpos)
-	elif _hovered_grid_cell.x >= 0 or _hovered_inlet_idx >= 0 or not _hovered_bag_entry.is_empty():
+	elif _hovered_readout != null or _hovered_grid_cell.x >= 0 or _hovered_inlet_idx >= 0 or not _hovered_bag_entry.is_empty():
 		_update_tooltip()
 
 
@@ -674,12 +675,15 @@ func _build_right_column(parent: HBoxContainer) -> void:
 	vbox.add_child(tele_box)
 
 	_val_pattern_lbl = _add_telemetry_row(tele_box, "形态")
-	_val_dose_lbl = _add_telemetry_row(tele_box, "耗液")
+	_val_dose_lbl = _add_telemetry_row(tele_box, "消耗液体")
 	_val_shots_lbl = _add_telemetry_row(tele_box, "余发")
 	_val_mass_lbl = _add_telemetry_row(tele_box, "总重")
+	_watch_readout(_val_pattern_lbl.get_parent())
+	_watch_readout(_val_dose_lbl.get_parent())
 
 	_props_panel = PanelContainer.new()
 	_props_panel.name = "WandPropertiesCard"
+	_watch_readout(_props_panel)
 	_props_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_props_panel.clip_contents = true
 	_props_panel.visible = false
@@ -709,6 +713,17 @@ func _build_right_column(parent: HBoxContainer) -> void:
 	_unload_all_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_unload_all_btn.pressed.connect(_on_unload_all_pressed)
 	vbox.add_child(_unload_all_btn)
+
+
+func _watch_readout(control: Control) -> void:
+	control.mouse_filter = Control.MOUSE_FILTER_PASS
+	control.mouse_entered.connect(func():
+		_hovered_readout = control
+		_update_tooltip())
+	control.mouse_exited.connect(func():
+		if _hovered_readout == control:
+			_hovered_readout = null
+			_update_tooltip())
 
 
 func _add_telemetry_row(parent: VBoxContainer, key_text: String) -> Label:
@@ -792,12 +807,14 @@ func _refresh_telemetry() -> void:
 			var merged := int(s0.get("merged_count", 1))
 			var pierce := int(s0.get("pierce_count", 0))
 			if merged >= 2:
-				pattern_text = "集束%s (+%d穿透)" % [form_lbl, pierce]
+				pattern_text = "合流%s (穿透+%d)" % [form_lbl, pierce]
 			else:
 				pattern_text = "单束%s" % form_lbl
+				if pierce > 0:
+					pattern_text += " (穿透+%d)" % pierce
 			var delay_s := float(s0.get("delay_s", 0.0))
 			if delay_s > 0.01:
-				pattern_text += " · %.2fs" % delay_s
+				pattern_text += " · 发射延迟 %.2f 秒" % delay_s
 		else:
 			var max_pierce := 0
 			var companion_count := 0
@@ -821,13 +838,13 @@ func _refresh_telemetry() -> void:
 				if not form_suffix.is_empty():
 					pattern_text += " · " + form_suffix
 				if max_pierce > 0:
-					pattern_text += " (+%d)" % max_pierce
+					pattern_text += " (穿透+%d)" % max_pierce
 			elif max_pierce > 0:
-				pattern_text = "%d束集束%s (+%d)" % [streams.size(), form_suffix, max_pierce]
+				pattern_text = "%d束%s (穿透+%d)" % [streams.size(), form_suffix, max_pierce]
 			else:
-				pattern_text = "%d束分流%s" % [streams.size(), form_suffix]
+				pattern_text = "%d束%s" % [streams.size(), form_suffix]
 			if has_delay:
-				pattern_text += " · 延时"
+				pattern_text += " · 发射延迟"
 	elif acc_skipped:
 		pattern_text = "蓄压充能中"
 	elif bool(_eval.get("structural_connected", false)):
@@ -1358,6 +1375,7 @@ func _on_backdrop_gui_input(event: InputEvent) -> void:
 # --- Tooltips & Formatting Helpers ---
 
 func _clear_hover_tooltip() -> void:
+	_hovered_readout = null
 	_hovered_bag_entry = {}
 	_hovered_grid_cell = Vector2i(-1, -1)
 	_hovered_inlet_idx = -1
@@ -1366,12 +1384,18 @@ func _clear_hover_tooltip() -> void:
 
 
 func _update_tooltip() -> void:
-	if _item_tooltip == null or _is_dragging or not visible or _wand == null:
+	if _item_tooltip == null or _is_dragging or _ext_drag_active or not visible or _wand == null:
 		if _item_tooltip != null:
 			_item_tooltip.hide_tooltip()
 		return
 	var info := {}
-	if not _hovered_bag_entry.is_empty():
+	if _hovered_readout == _props_panel and _props_panel.visible:
+		info = {"title": _props_title_lbl.text, "property_entries": ItemInstance.describe_component_entries(_wand.get_contents_unit_effects())}
+	elif _hovered_readout == _val_dose_lbl.get_parent():
+		info = {"title": "每次施法消耗液体 · " + _val_dose_lbl.text}
+	elif _hovered_readout == _val_pattern_lbl.get_parent():
+		info = {"title": _val_pattern_lbl.text}
+	elif not _hovered_bag_entry.is_empty():
 		var inst: ItemInstance = _hovered_bag_entry.get("instance", null)
 		var kind := String(_hovered_bag_entry.get("kind", ""))
 		if inst != null:
@@ -1382,8 +1406,8 @@ func _update_tooltip() -> void:
 			info = _build_bottle_tooltip(bottle, "单击或拖出卸下 · 拖至其他弹匣交换")
 		else:
 			info = {
-				"title": "魔液弹匣入口",
-				"body": "将装有魔液的容器拖入此处，或单击左侧药瓶快速装填。",
+				"title": "弹匣入口",
+				"body": "将装有药液的容器拖入此处，或单击左侧药瓶快速装填。",
 				"accent": COL_BRASS_HI,
 			}
 	elif _hovered_grid_cell.x >= 0:
@@ -1396,8 +1420,6 @@ func _update_tooltip() -> void:
 		return
 	var cursor := get_viewport().get_mouse_position() if is_inside_tree() else Vector2.ZERO
 	_item_tooltip.show_info(info, true, cursor)
-	if _item_tooltip._hint_lbl != null:
-		_item_tooltip._hint_lbl.visible = false
 
 
 func _build_bag_item_tooltip(inst: ItemInstance, kind: String) -> Dictionary:
@@ -1422,15 +1444,16 @@ static func build_module_tooltip(item_id: String, held_count: int = 0) -> Dictio
 	if not coupler_line.is_empty():
 		lines.append(coupler_line)
 	if not form.is_empty():
-		lines.append("成型形态：%s" % WandAssembly.get_form_label(form))
+		lines.append("发射形态：%s" % WandAssembly.get_form_label(form))
 	if def != null and not def.description.is_empty():
-		lines.append(def.description)
+		lines.insert(0, def.description)
 	if held_count > 0:
 		lines.append("拖拽装配 / 单击快装（拖拽中按 R 或右键旋转）")
 	else:
 		item_name += " · " + String(_ModuleCatalog.RARITY_LABELS[_ModuleCatalog.get_rarity(item_id)])
 	return {
 		"title": item_name,
+		"summary": def.description if def != null else "",
 		"body": "\n".join(lines),
 		"accent": _get_ui_rarity_color(item_id, COL_BRASS_HI),
 	}
@@ -1443,7 +1466,7 @@ func _build_bottle_tooltip(bottle: ItemInstance, hint: String) -> Dictionary:
 	var cap := bottle.get_container_capacity()
 	var contents_line := "液量：%s / %s 份" % [ItemInstance.format_units(units), ItemInstance.format_units(cap)]
 	if units > 0.0001:
-		contents_line += "（%s）" % bottle.get_contents_summary(false)
+		contents_line += "（%s）" % bottle.get_liquid_name()
 	else:
 		contents_line += "（空瓶）"
 	var lines: PackedStringArray = [
@@ -1453,6 +1476,7 @@ func _build_bottle_tooltip(bottle: ItemInstance, hint: String) -> Dictionary:
 	]
 	return {
 		"title": bname,
+		"property_entries": ItemInstance.describe_component_entries(bottle.get_contents_unit_effects()),
 		"body": "\n".join(lines),
 		"accent": _get_bottle_dominant_color(bottle),
 	}
@@ -1476,9 +1500,9 @@ func _build_placed_module_tooltip(mod: Dictionary) -> Dictionary:
 	if not coupler_line.is_empty():
 		lines.append(coupler_line)
 	if not form.is_empty():
-		lines.append("成型形态：%s" % WandAssembly.get_form_label(form))
+		lines.append("发射形态：%s" % WandAssembly.get_form_label(form))
 	if def != null and not def.description.is_empty():
-		lines.append(def.description)
+		lines.insert(0, def.description)
 	lines.append("内置构件（不可拆卸）" if locked else "单击/R旋转 · 拖出卸下")
 	return {
 		"title": ("%s [内置]" % mname) if locked else mname,
@@ -1524,15 +1548,15 @@ static func _format_coupler_ports(spec: Dictionary, rot: int) -> String:
 		for raw_dir in pdirs:
 			var rdir := WandAssembly.rotate_dir(int(raw_dir), rot)
 			var mode := String(pdirs[raw_dir])
-			var mlabel := "命中" if mode == "on_hit" else ("结束" if mode == "on_expire" else "滴落")
+			var mlabel := "命中" if mode == "on_hit" else ("消散" if mode == "on_expire" else "滴落")
 			parts.append("%s（%s）" % [String(PORT_DIR_NAMES.get(rdir, "?")), mlabel])
 	elif coupler_cfg.has("payload_dir"):
 		var rdir := WandAssembly.rotate_dir(int(coupler_cfg["payload_dir"]), rot)
 		var mode := String(coupler_cfg.get("mode", "on_hit"))
-		var mlabel := "命中" if mode == "on_hit" else ("结束" if mode == "on_expire" else "滴落")
+		var mlabel := "命中" if mode == "on_hit" else ("消散" if mode == "on_expire" else "滴落")
 		parts.append("%s（%s）" % [String(PORT_DIR_NAMES.get(rdir, "?")), mlabel])
 	elif coupler_cfg.has("builtin_effects"):
-		parts.append("内置触发")
+		return "内置触发，无需另接药液"
 	if parts.is_empty():
 		return ""
 	return "内封入口：%s" % " / ".join(parts)
@@ -2231,7 +2255,7 @@ class _CircuitBoard extends Control:
 		if _owner_ui._wand == null:
 			return
 		if event is InputEventMouseMotion:
-			var mpos := get_viewport().get_mouse_position()
+			var mpos: Vector2 = get_global_transform() * event.position
 			var prev_c := _owner_ui._hovered_grid_cell
 			var prev_i := _owner_ui._hovered_inlet_idx
 			_owner_ui._hovered_inlet_idx = hit_test_inlet_global(mpos)

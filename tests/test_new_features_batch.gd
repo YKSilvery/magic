@@ -75,19 +75,20 @@ func run() -> void:
 	var pouch_def := ItemDatabase.get_item("sling_pouch")
 	check(is_equal_approx(ThrownVial.splash_radius(empty_vial), 2.5),
 		"Plain glass_vial keeps default 2.5m splash radius")
-	check(is_equal_approx(SlingStone.splash_radius({}, pouch_def.effects), 1.25),
+	check(is_equal_approx(SlingStone.impact_radius(pouch_def.effects), 1.25),
 		"Sling pouch native 50% contraction halves splash radius to 1.25m")
-	check(is_equal_approx(SlingStone.splash_radius({"extension_juice": 0.125, "water": 0.125}, pouch_def.effects), 2.5),
-		"50% extension liquid offsets sling pouch 50% contraction back to 2.5m")
+	check(is_equal_approx(InteractionResolver.reach_multiplier({"extension": 0.125}, 0.25, pouch_def.effects), 1.0),
+		"50% extension offsets 50% contraction")
 
 	# 4. Mixture aggregated property concentration display & neat formatting
 	var mix_bowl := ItemInstance.new("wood_bowl", 1, 100.0, {"bubble_water": 1.0, "water": 1.0})
 	var mix_text := mix_bowl.get_inspection_mixture_properties()
-	check(mix_text.contains("瓶内液体性质") and mix_text.contains("潮湿 75%") and mix_text.contains("伤害 10%") and mix_text.contains("黏附 10%"),
-		"1 bubble_water + 1 water shows 75%% wet, 10%% damage, 10%% adhesion (got: %s)" % mix_text)
-	var charged_wand := ItemInstance.new("simple_wand", 1, 100.0, {"bubble_water": 1.0, "water": 1.0})
+	check(mix_text.contains("瓶内液体性质 · 浓度") and mix_text.contains("潮湿 75%") and mix_text.contains("伤害 17.5%") and mix_text.contains("黏附 10%"),
+		"1 bubble_water + 1 water shows 75%% wet, 17.5%% damage, 10%% adhesion (got: %s)" % mix_text)
+	var charged_wand := WandAssembly.create_starter_simple_wand()
+	WandAssembly.set_inlet_bottle(charged_wand, ItemInstance.new("glass_vial", 1, 100.0, mix_bowl.contents))
 	var wand_text := charged_wand.get_inspection_mixture_properties()
-	check(wand_text.contains("注能液体性质") and wand_text.contains("潮湿 75%"),
+	check(wand_text.contains("弹匣药液性质 · 浓度") and wand_text.contains("潮湿 75%"),
 		"Charged weapon shows aggregated mixture properties (got: %s)" % wand_text)
 	var messy_vial := ItemInstance.new("glass_vial", 1, 100.0, {"bubble_water": 1.583476, "extension_juice": 1.314173})
 	var messy_contents := messy_vial.get_inspection_contents()
@@ -95,14 +96,14 @@ func run() -> void:
 	var messy_drink := messy_vial.get_inspection_drink(ItemInstance.BACKPACK_DRINK_UNITS)
 	check(messy_contents.contains("2.9 / 3 份") and not messy_contents.contains("1.583476"),
 		"Inspection contents rounds decimals and shows one solution")
-	check(messy_mix.contains("\n  · 伤害 10.93%") and messy_mix.contains("\n  · 延展 45.35%") and not messy_mix.contains("10.929385"),
+	check(messy_mix.contains("\n  · 伤害 19.13%") and messy_mix.contains("\n  · 延展 45.35%") and not messy_mix.contains("19.126"),
 		"Inspection mixture properties rounds percentages to <=2 places on separate lines")
-	check(messy_drink.contains("饮用 1 份\n  · 造成 10.93 点伤害") and messy_drink.contains("\n  · 增加 27.32% 潮湿"),
+	check(messy_drink.contains("饮用 1 份\n  · 造成 19.13 点直接伤害") and messy_drink.contains("\n  · 增加 27.32% 潮湿"),
 		"Inspection drink effects rounds decimals to <=2 places on separate lines")
 	check(ItemInstance.format_weight(0.908964) == "0.91 kg" and ItemInstance.format_weight(1.258964) == "1.26 kg",
 		"format_weight rounds weights to 2 decimal places")
 
-	# 5. Sling pouch chargeable weapon transfer (max_stack 1)
+	# 5. The sling now fires dry stones; only vessels accept the solution.
 	var stats := SlimeStats.new()
 	var inv := Inventory.new()
 	inv.setup(stats)
@@ -111,8 +112,12 @@ func run() -> void:
 	var jug := ItemInstance.new("wood_bowl", 1, 100.0, {"bubble_water": 1.0})
 	inv.add_instance(jug)
 	var poured := inv.transfer_contents(jug, pouch, 0.5)
-	check(is_equal_approx(InteractionResolver.Mixture.total(poured), 0.5) and is_equal_approx(pouch.get_contents_total_units(), 0.5),
-		"Charging 0.5 liquid into sling_pouch succeeds")
+	check(poured.is_empty() and pouch.contents.is_empty() and jug.get_contents_total_units() == 1.0,
+		"The sling rejects infusion without losing any liquid")
+	inv.add_instance(empty_vial)
+	poured = inv.transfer_contents(jug, empty_vial, 0.5)
+	check(is_equal_approx(InteractionResolver.Mixture.total(poured), 0.5) and is_equal_approx(empty_vial.get_contents_total_units(), 0.5),
+		"Transferring 0.5 liquid into a vial succeeds")
 
 	# 6. Firing uncharged sling stone deals 15 damage inside 1.25m, not at 2.0m
 	var world := MockWaterWorld.new()
@@ -124,7 +129,7 @@ func run() -> void:
 	await physics_frame
 	var stone := SlingStone.new()
 	root.add_child(stone)
-	stone.launch(null, {}, pouch_def.effects, {}, Vector3(0.0, 0.12, 0.0), Vector3.ZERO, world)
+	stone.launch(null, Vector3(0.0, 0.12, 0.0), Vector3.ZERO, pouch_def.effects, world)
 	stone._impact(Vector3(0.0, 0.12, 0.0))
 	check(is_equal_approx(near_w.damage, 15.0) and is_zero_approx(far_w.damage),
 		"Uncharged sling stone deals 15 base damage inside 1.25m and misses 2.0m")
@@ -220,4 +225,6 @@ func run() -> void:
 	check(core_def != null and core_def.display_name == "古代核心" and core_def.layer == 1,
 		"mat_ancient_core (古代核心) is registered in ItemDatabase")
 
+	for node in [inv_ui, hud, hud_inv, hud_stats, inv, stats]:
+		node.free()
 	quit(1 if failures > 0 else 0)

@@ -45,6 +45,7 @@ var _gust_strength := 0.0
 var _hit_targets: Dictionary = {}
 var _free_pierce_actor: Object = null
 var _triggers: Dictionary = {}
+var _hit_meta: Dictionary = {}
 var _trigger_callback: Callable = Callable()
 var _triggers_fired: Dictionary = {}
 var _drip_interval_s := 0.0
@@ -80,6 +81,7 @@ func launch(
 	_to_next_drip = DRIP_SPACING * 0.5
 
 	_triggers = stream_meta.get("triggers", {}) if stream_meta.get("triggers") is Dictionary else {}
+	_hit_meta = stream_meta
 	var cb: Variant = stream_meta.get("_trigger_callback", Callable())
 	_trigger_callback = cb if cb is Callable else Callable()
 	_triggers_fired.clear()
@@ -219,7 +221,7 @@ func _physics_process(delta: float) -> void:
 			if not _hit_targets.has(prox_target):
 				_hit_targets[prox_target] = true
 				var prox_ctx := _DeliveryCommon.build_resolve_context("法杖抛投液球", true, _hv_wet_max_mult, {"hit_from": start_pos})
-				InteractionResolver.resolve(prox_target, _effects, prox_ctx)
+				_DeliveryCommon.resolve_hit(_hit_meta, prox_target, _effects, prox_ctx)
 				if _gust_strength > 0.01 and prox_target is Node:
 					ALCHEMICAL_FORCES.apply_gust_impulse(prox_target as Node, move_dir, _gust_strength, false)
 		else:
@@ -234,7 +236,7 @@ func _physics_process(delta: float) -> void:
 			if not _hit_targets.has(hit_actor):
 				_hit_targets[hit_actor] = true
 				var hit_ctx := _DeliveryCommon.build_resolve_context("法杖抛投液球", true, _hv_wet_max_mult, {"hit_from": start_pos})
-				InteractionResolver.resolve(hit_actor, _effects, hit_ctx)
+				_DeliveryCommon.resolve_hit(_hit_meta, hit_actor, _effects, hit_ctx)
 				if _gust_strength > 0.01 and hit_actor is Node:
 					ALCHEMICAL_FORCES.apply_gust_impulse(hit_actor as Node, move_dir, _gust_strength, false)
 		else:
@@ -369,7 +371,7 @@ func _impact(hit_pos: Vector3, hit_actor: Object = null) -> void:
 
 	if hit_actor != null and is_instance_valid(hit_actor) and hit_actor.has_method("apply_interaction"):
 		var direct_ctx := _DeliveryCommon.build_resolve_context("法杖抛投弹", true, _hv_wet_max_mult, {"hit_from": hit_pos})
-		InteractionResolver.resolve(hit_actor, _effects, direct_ctx)
+		_DeliveryCommon.resolve_hit(_hit_meta, hit_actor, _effects, direct_ctx)
 
 	if is_inside_tree():
 		var has_fire := _fire or float(_effects.get("burning", 0.0)) > 0.001
@@ -415,7 +417,7 @@ func _resolve_splash_enemies(center: Vector3, radius: float, splash_effects: Dic
 				if resolved.has(collider) or not collider.has_method("apply_interaction"):
 					continue
 				resolved[collider] = true
-				InteractionResolver.resolve(collider, splash_effects, splash_ctx)
+				_DeliveryCommon.resolve_hit(_hit_meta, collider, splash_effects, splash_ctx)
 	for node in WAND_BOLT._collect_enemy_candidates(get_tree()):
 		if node == excluded or resolved.has(node) or not WAND_BOLT._is_hittable_enemy(node, live_caster):
 			continue
@@ -428,11 +430,11 @@ func _resolve_splash_enemies(center: Vector3, radius: float, splash_effects: Dic
 			var dz := aim_center.z - center.z
 			if dx * dx + dz * dz <= max_r * max_r and absf(aim_center.y - center.y) <= max_r + FLYING_HIT_PAD_Y:
 				resolved[enemy] = true
-				InteractionResolver.resolve(enemy, splash_effects, splash_ctx)
+				_DeliveryCommon.resolve_hit(_hit_meta, enemy, splash_effects, splash_ctx)
 		else:
 			if aim_center.distance_squared_to(center) <= max_r * max_r:
 				resolved[enemy] = true
-				InteractionResolver.resolve(enemy, splash_effects, splash_ctx)
+				_DeliveryCommon.resolve_hit(_hit_meta, enemy, splash_effects, splash_ctx)
 
 
 static func _scaled_effects(effects: Dictionary, factor: float) -> Dictionary:

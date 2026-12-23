@@ -112,7 +112,7 @@ func get_effect_context(channel: String = "contents") -> Dictionary:
 		if def != null and def.is_wand():
 			return WandAssembly.get_combined_effect_context(self)
 		if states.has(DISTILLED_EFFECTS_STATE) and states[DISTILLED_EFFECTS_STATE] is Dictionary:
-			return {DISTILLED_EFFECTS_STATE: (states[DISTILLED_EFFECTS_STATE] as Dictionary).duplicate(true)}
+			return {DISTILLED_EFFECTS_STATE: Mixture.canonical_properties(states[DISTILLED_EFFECTS_STATE]).duplicate(true)}
 	return {}
 
 func get_contents_unit_effects() -> Dictionary:
@@ -132,7 +132,7 @@ func get_contents_unit_effects() -> Dictionary:
 				wand_per_unit[ch] = val
 		return wand_per_unit
 	if states.has(DISTILLED_EFFECTS_STATE) and states[DISTILLED_EFFECTS_STATE] is Dictionary:
-		return (states[DISTILLED_EFFECTS_STATE] as Dictionary).duplicate(true)
+		return Mixture.canonical_properties(states[DISTILLED_EFFECTS_STATE]).duplicate(true)
 	var effects := InteractionResolver.dose_effects(contents, {})
 	var per_unit := {}
 	for ch in effects:
@@ -311,6 +311,19 @@ static func get_inspection_weights(def: ItemDefinition, quantity: int, total_mas
 func get_liquid_name(locale: String = "zh_CN") -> String:
 	return LiquidNamer.name_for_item(self, locale)
 
+# Short inspection for hover, shared by carried, loaded and loose vessels.
+func add_hover_summary(info: Dictionary, contents_text := "") -> void:
+	var def := get_def()
+	if def == null:
+		return
+	info.summary = def.description
+	if not (def.is_container or def.is_chargeable_weapon() or def.is_wand()):
+		return
+	var entries := describe_component_entries(get_contents_unit_effects())
+	if not entries.is_empty():
+		info.summary = contents_text if not contents_text.is_empty() else get_inspection_contents()
+		info.summary_entries = entries
+
 func get_inspection_contents() -> String:
 	var def := get_def()
 	if def != null and def.is_wand():
@@ -336,6 +349,20 @@ func get_inspection_contents() -> String:
 		_format_inspection_number(cap),
 	])
 
+static func get_crack_seconds(inst: ItemInstance) -> Array[int]:
+	var seconds: Array[int] = []
+	if inst == null or inst.count <= 0:
+		return seconds
+	if inst.is_cracked_vial():
+		seconds.append(ceili(CrackedVial.get_remaining(inst.states)))
+	elif inst.states.has(WandAssembly.STATE_KEY):
+		var assembly: Dictionary = inst.states[WandAssembly.STATE_KEY]
+		for inlet in assembly.get("inlets", []):
+			var bottle: Variant = inlet.get("bottle")
+			if bottle is Dictionary and CrackedVial.is_cracked_id(String(bottle.get("item_id", ""))):
+				seconds.append(ceili(CrackedVial.get_remaining(bottle.get("states", {}))))
+	return seconds
+
 func _with_crack_status(text: String) -> String:
 	if not is_cracked_vial() or count <= 0:
 		return text
@@ -355,12 +382,14 @@ func _get_wand_inspection_contents() -> String:
 				merged_any = true
 				break
 		if streams.size() > 1:
-			status_line += "（%d 束散射）" % streams.size()
+			status_line += "（%d 束）" % streams.size()
 		elif merged_any:
 			status_line += "（合流聚能）"
 		else:
 			status_line += "（单束）"
 	lines.append(status_line)
+	if float(circuit["total_dose_per_shot"]) > 0.0 and not streams.is_empty():
+		lines.append("每次施法消耗液体 %s 份" % format_units(circuit["total_dose_per_shot"]))
 	if not bool(circuit["has_bottle"]):
 		lines.append("弹匣药瓶 · 未装入")
 		return "\n".join(lines)
@@ -387,7 +416,7 @@ func _get_wand_inspection_contents() -> String:
 		_format_inspection_number(total_cap),
 	]
 	if int(circuit["shots_remaining"]) > 0:
-		liquid_header += "（余 %d 发）" % int(circuit["shots_remaining"])
+		liquid_header += "（余\u00a0%d\u00a0发）" % int(circuit["shots_remaining"])
 	lines.append(liquid_header)
 	return "\n".join(lines)
 
@@ -418,7 +447,7 @@ func get_inspection_mixture_properties() -> String:
 	var data := get_inspection_mixture_property_data()
 	if data.is_empty():
 		return ""
-	var lines := PackedStringArray([String(data["title"])])
+	var lines := PackedStringArray([String(data["title"]) + " · 浓度"])
 	for entry in data["entries"]:
 		lines.append("  · %s %s" % [String(entry["label"]), String(entry["value_text"])])
 	lines.append("在「捣药」界面可查看配方、原料和药液性质。")
@@ -449,6 +478,7 @@ func get_inspection_drink(units: float) -> String:
 
 # A vessel describes the material in storage, before any target response.
 static func describe_component_entries(properties: Dictionary) -> Array[Dictionary]:
+	properties = Mixture.canonical_properties(properties)
 	var names := {"heal_fraction": "恢复", InteractionResolver.DAMAGE_STRENGTH: "伤害", InteractionResolver.SHOCK: "电击"}
 	names.merge(InteractionResolver.OPERATION_PROPERTIES)
 	names.merge(InteractionResolver.INSTANT_PROPERTIES)
@@ -483,21 +513,22 @@ static func describe_component(properties: Dictionary) -> PackedStringArray:
 	return lines
 
 static func describe_dose_effects(properties: Dictionary) -> PackedStringArray:
+	properties = Mixture.canonical_properties(properties)
 	var descriptions := PackedStringArray()
 	var purify := float(properties.get("purify", 0.0))
 	if purify > 0.0:
 		descriptions.append("当前所有状态减弱 %s%%" % _format_inspection_number(minf(purify, 1.0) * 100.0))
 	var healing := float(properties.get("heal", 0.0))
 	if healing > 0.0:
-		descriptions.append("持续恢复 %s" % format_weight(healing))
+		descriptions.append("逐渐恢复 %s" % format_weight(healing))
 	var proportional_healing := float(properties.get("heal_fraction", 0.0))
 	if proportional_healing > 0.0:
-		descriptions.append("持续恢复相当于标准生命 %s%%" % _format_inspection_number(proportional_healing * 100.0))
+		descriptions.append("逐渐恢复 %s kg 质量" % _format_inspection_number(proportional_healing * GameConfig.SLIME_INITIAL_MASS))
 	var damage := InteractionResolver.damage_points(float(properties.get(InteractionResolver.DAMAGE_STRENGTH, 0.0)))
 	damage += -minf(0.0, healing) + InteractionResolver.damage_points(-proportional_healing)
 	damage += maxf(0.0, float(properties.get("impact", 0.0)))
 	if damage > 0.0:
-		descriptions.append("造成 %s 点伤害" % _format_inspection_number(damage))
+		descriptions.append("造成 %s 点直接伤害" % _format_inspection_number(damage))
 	for state in SlimeStats.StatusEffects.DISPLAY:
 		var dose := float(properties.get(state, 0.0))
 		if dose > 0.0:

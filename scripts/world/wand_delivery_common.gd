@@ -10,6 +10,49 @@ extends RefCounted
 const _EffectOps = preload("res://scripts/systems/wand_effect_ops.gd")
 
 
+# One shared ledger per three-shot group. Repeated ticks are not new projectiles.
+class BurstHits:
+	var targets := {}
+	var streak := false
+	var pulse := false
+
+	func resolve(target: Object, effects: Dictionary, context: Dictionary, index: int) -> void:
+		var key := target.get_instance_id()
+		var shots: Dictionary = targets.get(key, {})
+		var streak_count := 0
+		while shots.has(index - streak_count - 1):
+			streak_count += 1
+		var offered := effects.duplicate()
+		if streak:
+			for ch in offered:
+				offered[ch] *= 1.0 + 0.5 * streak_count
+		var first := not shots.has(index)
+		if pulse and index == 2 and first:
+			for previous in [0, 1]:
+				if shots.has(previous):
+					for ch in shots[previous]:
+						offered[ch] = float(offered.get(ch, 0.0)) + 0.5 * float(shots[previous][ch])
+		var accepted := InteractionResolver._match(target, offered, context)
+		if accepted.is_empty():
+			return
+		var statuses: Dictionary = shots.get(index, {})
+		if pulse and index < 2:
+			for ch in ["wet", "adhesion", "flammable", "burning", "frost", "shock", "paralyze", "blind", "brittle", "gravity"]:
+				if accepted.has(ch):
+					statuses[ch] = float(statuses.get(ch, 0.0)) + float(offered[ch])
+		shots[index] = statuses
+		targets[key] = shots
+		target.apply_interaction(accepted, context)
+
+
+static func resolve_hit(meta: Dictionary, target: Object, effects: Dictionary, context: Dictionary) -> void:
+	var sequence: BurstHits = meta.get("_burst_hits")
+	if sequence == null:
+		InteractionResolver.resolve(target, effects, context)
+	else:
+		sequence.resolve(target, effects, context, int(meta.burst_index))
+
+
 static func build_resolve_context(
 	source_label: String,
 	direct: bool,

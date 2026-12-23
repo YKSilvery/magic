@@ -472,6 +472,7 @@ const PROPERTY_BAR_COLORS := {
 	"blind": Color("#7c4fb8"),
 	"armor": Color("#6894ab"),
 	"shock": Color("#e8c84a"),
+	"purify": MINT,
 }
 
 static func property_bar_color(prop_id: String) -> Color:

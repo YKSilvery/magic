@@ -32,6 +32,13 @@ const FLYING_HIT_PAD_Y := 0.90
 
 var _caster: CollisionObject3D
 var _effects: Dictionary = {}
+var _initial_speed := SPEED
+var _initial_diameter := 1.0
+var _traits := {}
+var _flight_distance := 0.0
+var _speed_damage := 1.0
+var _penetrations := 0
+var _original_effects: Dictionary = {}
 var _speed := SPEED
 var _direction: Vector3
 var _remaining: float
@@ -55,6 +62,7 @@ var _gust_strength := 0.0
 var _hit_targets: Dictionary = {}
 var _free_pierce_actor: Object = null
 var _triggers: Dictionary = {}
+var _hit_meta: Dictionary = {}
 var _trigger_callback: Callable = Callable()
 var _triggers_fired: Dictionary = {}
 var _drip_interval_s := 0.0
@@ -187,10 +195,13 @@ func launch(caster: CollisionObject3D, sample: Dictionary, start: Vector3, direc
 	_homing_range = ALCHEMICAL_FORCES.homing_range(float(profile.reach_multiplier))
 	var gravity_strength := ALCHEMICAL_FORCES.wand_dose_scale(float(profile.effects.get("gravity", 0.0)), 0.10, 2.5)
 	_gust_strength = clampf(ALCHEMICAL_FORCES.wand_dose_scale(float(profile.effects.get(InteractionResolver.GUST, 0.0)), 0.10, 2.0) * 1.0, 0.0, 2.0)
+	_traits = stream_meta.get("traits", {})
+	_original_effects = _effects.duplicate()
 	_remaining_pierce = int(profile.pierce_count)
 	_remaining_bounce = int(profile.bounce_count)
 	_gravity_mult = float(profile.gravity_multiplier)
 	_triggers = stream_meta.get("triggers", {}) if stream_meta.get("triggers") is Dictionary else {}
+	_hit_meta = stream_meta
 	var cb: Variant = stream_meta.get("_trigger_callback", Callable())
 	_trigger_callback = cb if cb is Callable else Callable()
 	_triggers_fired.clear()
@@ -202,6 +213,8 @@ func launch(caster: CollisionObject3D, sample: Dictionary, start: Vector3, direc
 	_hit_targets.clear()
 	var free_actor: Variant = stream_meta.get("_trigger_hit_actor", null)
 	_free_pierce_actor = free_actor if (free_actor is Object and is_instance_valid(free_actor)) else null
+	if stream_meta.get("is_spore", false) and _free_pierce_actor != null:
+		_hit_targets[_free_pierce_actor] = true
 	_color = Color(0.0, 0.0, 0.0)
 	var has_color := false
 	if total > 0.0:
@@ -240,8 +253,9 @@ static func cast_profile(sample: Dictionary, ancient: bool, effect_context: Dict
 	if builtin_eff is Dictionary and not (builtin_eff as Dictionary).is_empty():
 		units = maxf(0.01, float(stream_meta.get("builtin_dose", 0.12)))
 		effects = {}
-		for ch in (builtin_eff as Dictionary):
-			var conc := float((builtin_eff as Dictionary)[ch])
+		var builtin := MIXTURE.canonical_properties(builtin_eff)
+		for ch in builtin:
+			var conc := float(builtin[ch])
 			if absf(conc) > 0.000001:
 				effects[String(ch)] = conc * units
 	else:
@@ -291,6 +305,8 @@ static func cast_profile(sample: Dictionary, ancient: bool, effect_context: Dict
 			if ratio > 0.0:
 				child["resolved_damage"] = maxf(0.0, float(effects.get(InteractionResolver.DAMAGE_STRENGTH, 0.0))) * ratio
 	var speed_mult := (MERGED_SPEED_MULT if merged_count >= 2 else 1.0) * kin_speed
+	if stream_meta.get("traits", {}).has("velocity_pierce") and speed_mult >= 3.0:
+		pierce_count += 1
 	var range_mult := (MERGED_RANGE_MULT if merged_count >= 2 else 1.0) * kin_range
 	var visual_scale := 1.0
 	if merged_count >= 2:
@@ -332,6 +348,8 @@ func launch_visual(caster: CollisionObject3D, start: Vector3, direction: Vector3
 	_color = tint
 	_fire = fire
 	_explosive = fire and explosive
+	_initial_speed = speed
+	_initial_diameter = visual_scale
 	_speed = speed
 	_visual_scale = maxf(0.25, visual_scale)
 	global_position = start
@@ -375,6 +393,33 @@ func _orient_along(dir: Vector3) -> void:
 	var up := Vector3.UP if absf(forward.dot(Vector3.UP)) < 0.98 else Vector3.FORWARD
 	basis = Basis.looking_at(forward, up)
 
+func _evolve_flight(distance: float) -> void:
+	_flight_distance += distance
+	var progress := minf(_flight_distance / 8.0, 1.0)
+	if _traits.has("accelerate"):
+		_speed = _initial_speed * lerpf(1.0, 3.0 / 1.25, progress)
+		_speed_damage = 1.0 + 0.5 * progress
+	if _traits.has("grow"):
+		var growth := lerpf(1.0, 2.0 / 1.5, progress)
+		_visual_scale = _initial_diameter * growth
+		for child in get_children():
+			if child is MeshInstance3D:
+				child.scale = Vector3.ONE * growth
+
+
+func _resolve_contact(target: Object, ctx: Dictionary) -> void:
+	if _traits.has("accelerate") or _traits.has("penetration"):
+		var mult := 1.0 + 0.3 * _penetrations
+		for ch in _original_effects:
+			_effects[ch] = float(_original_effects[ch]) * mult * (_speed_damage if ch == "damage_strength" else 1.0)
+		for child in _triggers.get("on_hit", []):
+			if child.has("hit_damage_ratio"):
+				child.resolved_damage = float(_effects.get("damage_strength", 0.0)) * float(child.hit_damage_ratio)
+		if _traits.has("penetration"):
+			_penetrations += 1
+	_DeliveryCommon.resolve_hit(_hit_meta, target, _effects, ctx)
+
+
 func _physics_process(delta: float) -> void:
 	if is_queued_for_deletion() or not is_inside_tree() or get_world_3d() == null:
 		return
@@ -397,6 +442,8 @@ func _physics_process(delta: float) -> void:
 	var end: Vector3
 	if not _falling:
 		step = minf(_remaining, _speed * delta)
+		if _traits.has("accelerate") or _traits.has("grow"):
+			_evolve_flight(step)
 		move_dir = _direction
 		end = start_pos + _direction * step
 	else:
@@ -443,7 +490,7 @@ func _physics_process(delta: float) -> void:
 			if not _hit_targets.has(target):
 				_hit_targets[target] = true
 				var prox_ctx := _DeliveryCommon.build_resolve_context("法杖飞弹", true, _hv_wet_max_mult, {"hit_from": start_pos})
-				InteractionResolver.resolve(target, _effects, prox_ctx)
+				_resolve_contact(target, prox_ctx)
 				if _gust_strength > 0.01 and target is Node:
 					ALCHEMICAL_FORCES.apply_gust_impulse(target as Node, move_dir, _gust_strength, false)
 				if _free_pierce_actor == null or target != _free_pierce_actor:
@@ -468,7 +515,7 @@ func _physics_process(delta: float) -> void:
 			if not _hit_targets.has(target):
 				_hit_targets[target] = true
 				var hit_ctx := _DeliveryCommon.build_resolve_context("法杖飞弹", true, _hv_wet_max_mult, {"hit_from": start_pos})
-				InteractionResolver.resolve(target, _effects, hit_ctx)
+				_resolve_contact(target, hit_ctx)
 				if _gust_strength > 0.01 and target is Node:
 					ALCHEMICAL_FORCES.apply_gust_impulse(target as Node, move_dir, _gust_strength, false)
 				if _free_pierce_actor == null or target != _free_pierce_actor:

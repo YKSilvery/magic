@@ -37,6 +37,7 @@ var _tick_accum := 0.0
 var _elapsed := 0.0
 var _expired := false
 var _triggers: Dictionary = {}
+var _hit_meta: Dictionary = {}
 var _trigger_callback: Callable = Callable()
 var _triggers_fired: Dictionary = {}
 var _hv_wet_max_mult := 1.0
@@ -79,6 +80,7 @@ func launch(
 	_expired = false
 
 	_triggers = stream_meta.get("triggers", {}) if stream_meta.get("triggers") is Dictionary else {}
+	_hit_meta = stream_meta
 	var cb: Variant = stream_meta.get("_trigger_callback", Callable())
 	_trigger_callback = cb if cb is Callable else Callable()
 	_triggers_fired.clear()
@@ -184,7 +186,7 @@ func _execute_spray_tick(is_first_tick: bool) -> void:
 			continue
 
 		var spray_ctx := _DeliveryCommon.build_resolve_context("法杖雾化喷流", true, _hv_wet_max_mult, {"hit_from": origin})
-		InteractionResolver.resolve(enemy, _tick_effects, spray_ctx)
+		_DeliveryCommon.resolve_hit(_hit_meta, enemy, _tick_effects, spray_ctx)
 		if _gust_per_tick > 0.001:
 			ALCHEMICAL_FORCES.apply_gust_impulse(enemy, _dir, _gust_per_tick, false)
 		_fire_trigger("on_hit", center, _dir, enemy, SPRAY_TICK_EFFECT_SCALE)

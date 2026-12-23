@@ -31,6 +31,7 @@ signal item_broken_by_durability(item_id: String, count: int)
 signal cracked_vial_shattered(event: Dictionary)
 
 signal wand_charged
+var manual_charge := 0.0
 const WAND_CHARGE_TIME := 2.5
 var _wand_idle_s := WAND_CHARGE_TIME
 var _wand_ready_at_ms := 0
@@ -64,6 +65,7 @@ func setup(stats: SlimeStats) -> void:
 		slime_stats.mass_changed.connect(_on_mass_changed)
 
 func reset() -> void:
+	manual_charge = 0.0
 	free_wand_casts = false
 	_wand_idle_s = WAND_CHARGE_TIME
 	_wand_ready_at_ms = 0
@@ -389,6 +391,8 @@ func take_wand_cast() -> Dictionary:
 				"accumulator_period": int(cast_plan.get("accumulator_period", 3)),
 			}
 		return {"ok": false, "reason": "药瓶已空"}
+	if manual_charge > 0.0:
+		WandAssembly.apply_manual_charge(cast_plan.deliveries, manual_charge)
 	_wand_idle_s = 0.0
 	var cd_mult := clampf(float(cast_plan.get("cooldown_mult", 1.0)), 0.35, 3.0)
 	_wand_ready_at_ms = Time.get_ticks_msec() + int(round(float(WAND_CAST_COOLDOWN_MS) * cd_mult))
@@ -1155,7 +1159,7 @@ static func _describe_consumption(actions: Dictionary) -> String:
 		messages.append("当前所有状态减弱 %.0f%%" % (float(actions.purify) * 100.0))
 	var healed := _healed_by_dose(actions)
 	if healed > 0.0:
-		messages.append("将持续恢复 %.2f kg" % healed)
+		messages.append("将逐渐恢复 %.2f kg" % healed)
 	var lost := minf(0.0, float(actions.get("heal", 0.0))) + minf(0.0, float(actions.get("heal_fraction", 0.0)))
 	for id in ["impact", Resolver.DAMAGE_STRENGTH]:
 		lost -= float(actions.get(id, 0.0))

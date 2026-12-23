@@ -19,12 +19,12 @@ const CHAOS_CHANNELS: Array[String] = [
 	"blind",
 	"gravity",
 	"shock",
-	"recovery",
+	"heal_fraction",
 	"agility",
 	"homing",
 ]
 
-const DEFAULT_REFLUX_CHANNEL := "recovery"
+const DEFAULT_REFLUX_CHANNEL := "heal_fraction"
 
 const HOSTILE_CHANNELS: Array[String] = [
 	"damage_strength",
@@ -44,6 +44,7 @@ const HOSTILE_CHANNELS: Array[String] = [
 static func apply_ops(effects: Dictionary, units: float, ops: Array, allow_random := true) -> Dictionary:
 	var reflux_mult := 1.0
 	var applied_count := 0
+	var damage_factor := 1.0
 	for raw_op in ops:
 		if not (raw_op is Dictionary):
 			continue
@@ -54,7 +55,13 @@ static func apply_ops(effects: Dictionary, units: float, ops: Array, allow_rando
 		applied_count += 1
 		match kind:
 			"mult_channel":
-				_op_mult_channel(effects, op)
+				if op.get("diminishing", false):
+					# Correct the next multiplicative step to give +100%, +50%, +25%...
+					var next := 1.5 + damage_factor * 0.5
+					_op_mult_channel(effects, {"channel": op.channel, "mult": next / damage_factor})
+					damage_factor = next
+				else:
+					_op_mult_channel(effects, op)
 			"add_conc":
 				_op_add_conc(effects, units, op)
 			"convert":
@@ -62,7 +69,7 @@ static func apply_ops(effects: Dictionary, units: float, ops: Array, allow_rando
 			"swap":
 				_op_swap(effects, op)
 			"purify":
-				_op_purify(effects)
+				_op_purify(effects, float(op.get("reclaim", 0.0)))
 			"scale_all":
 				_op_scale_all(effects, op)
 			"chaos":
@@ -120,7 +127,7 @@ static func _op_add_conc(effects: Dictionary, units: float, op: Dictionary) -> v
 	var ch := String(op.get("channel", ""))
 	var amount := float(op.get("amount", 0.0))
 	if not ch.is_empty() and absf(amount) > 0.000001:
-		effects[ch] = float(effects.get(ch, 0.0)) + amount * maxf(0.05, units)
+		effects[ch] = float(effects.get(ch, 0.0)) + amount * units
 
 
 static func _op_convert(effects: Dictionary, op: Dictionary) -> void:
@@ -129,8 +136,12 @@ static func _op_convert(effects: Dictionary, op: Dictionary) -> void:
 	if not from_ch.is_empty() and not to_ch.is_empty() and from_ch != to_ch:
 		var v := float(effects.get(from_ch, 0.0))
 		if v > 0.0:
-			effects[to_ch] = float(effects.get(to_ch, 0.0)) + v
-			effects.erase(from_ch)
+			var spent := v * float(op.get("fraction", 1.0))
+			effects[to_ch] = float(effects.get(to_ch, 0.0)) + spent * float(op.get("yield", 1.0))
+			if spent >= v:
+				effects.erase(from_ch)
+			else:
+				effects[from_ch] = v - spent
 
 
 static func _op_swap(effects: Dictionary, op: Dictionary) -> void:
@@ -149,19 +160,21 @@ static func _op_swap(effects: Dictionary, op: Dictionary) -> void:
 			effects.erase(ch_b)
 
 
-static func _op_purify(effects: Dictionary) -> void:
+static func _op_purify(effects: Dictionary, reclaim: float) -> void:
 	var best_ch := ""
 	var best_val := 0.0
+	var total := 0.0
 	var keys := effects.keys()
 	keys.sort()
 	for ch in keys:
 		var v := float(effects[ch])
+		total += maxf(0.0, v)
 		if v > best_val:
 			best_val = v
 			best_ch = String(ch)
 	effects.clear()
 	if not best_ch.is_empty() and best_val > 0.0:
-		effects[best_ch] = best_val
+		effects[best_ch] = best_val + (total - best_val) * reclaim
 
 
 static func _op_scale_all(effects: Dictionary, op: Dictionary) -> void:
@@ -176,7 +189,9 @@ static func _op_chaos(effects: Dictionary, units: float, op: Dictionary) -> void
 	if pool.is_empty():
 		pool = CHAOS_CHANNELS
 	var picked := String(pool[randi() % pool.size()])
-	effects[picked] = float(effects.get(picked, 0.0)) + amount * maxf(0.05, units)
+	if float(effects.get(picked, 0.0)) > 0.0:
+		amount = float(op.get("repeat_amount", amount))
+	effects[picked] = float(effects.get(picked, 0.0)) + amount * units
 
 
 static func _count_significant_non_op_channels(effects: Dictionary, units: float, min_conc: float) -> int:

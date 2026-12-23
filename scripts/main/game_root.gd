@@ -8,6 +8,7 @@ extends Node3D
 const PortalRuin := preload("res://scripts/world/portal_ruin.gd")
 const Fixture := preload("res://scripts/world/world_fixture.gd")
 const PipelineWarmup := preload("res://scripts/visual/runtime_pipeline_warmup.gd")
+const LiquidSpring := preload("res://scripts/world/liquid_spring.gd")
 const SUBPIXEL_COMP_SHADER_PATH := "res://shaders/pixel_subpixel_compensate.gdshader"
 const HoverOutlineControllerScript := preload("res://scripts/visual/hover_outline_controller.gd")
 const LootBeaconControllerScript := preload("res://scripts/visual/loot_beacon_controller.gd")
@@ -60,6 +61,7 @@ var _pending_remote_teleport_item: ItemInstance
 var placement_ghost: PlacementGhostScript = null
 var _pointer_position := Vector2.INF
 @onready var vial_aim := preload("res://scripts/interaction/vial_aim.gd").new()
+var _wand_manual_charge := false
 var _wand_fire_held: bool = false
 var _wand_fire_item: ItemInstance = null
 var player: PlayerController
@@ -1321,7 +1323,10 @@ func _process(delta: float) -> void:
 		hover_tooltip.hide_tooltip(true)
 		_clear_hover_outline()
 	elif hover_tooltip.is_pinned():
-		_refresh_pinned_hover_tooltip()
+		# Keep the pin but give UI inspections priority until the pointer returns.
+		hover_tooltip.visible = not _is_pointer_over_ui()
+		if hover_tooltip.visible:
+			_refresh_pinned_hover_tooltip()
 	elif vp_pos.x >= 0.0:
 		var gate := hover_tooltip.repair_target
 		if is_instance_valid(gate) and _can_offer_portal_repair(gate) and hover_tooltip.get_global_rect().grow(16.0).has_point(mouse_win):
@@ -1405,6 +1410,8 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventMouse:
 		_pointer_position = event.position
 	if _wand_fire_held and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed:
+		if _wand_manual_charge and _can_continue_wand_autofire() and inventory.get_main_hand_item() == _wand_fire_item:
+			_cast_main_hand_wand()
 		_stop_wand_autofire()
 	if vial_aim.held != null and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed:
 		var cursor := _vial_cursor()
@@ -1981,7 +1988,8 @@ func _update_hover_tooltip(vp_pos: Vector2, screen_pos: Vector2) -> void:
 			col = spring
 	var shift_held := Input.is_key_pressed(KEY_SHIFT)
 	var detailed := shift_held or (esc_menu != null and esc_menu.always_detailed_tooltip)
-	var built := _build_hover_info(col, detailed)
+	# Springs expose their actual liquid channels on first hover, like bottles.
+	var built := _build_hover_info(col, detailed or col is LiquidSpring)
 	var info: Dictionary = built["info"]
 	var outline_target: Node3D = built["outline_target"]
 
@@ -2366,6 +2374,9 @@ func _on_inventory_drop_requested(stack_index: int, count: int) -> void:
 	audio_synth.play("drop")
 
 func _stop_wand_autofire() -> void:
+	if inventory != null:
+		inventory.manual_charge = 0.0
+	_wand_manual_charge = false
 	_wand_fire_held = false
 	_wand_fire_item = null
 
@@ -2382,7 +2393,9 @@ func _begin_wand_fire_hold(held: ItemInstance) -> void:
 		return
 	_wand_fire_held = true
 	_wand_fire_item = held
-	_cast_main_hand_wand()
+	_wand_manual_charge = WandAssembly.uses_manual_charge(held)
+	if not _wand_manual_charge:
+		_cast_main_hand_wand()
 
 func _process_wand_autofire() -> void:
 	if not _wand_fire_held:
@@ -2397,6 +2410,9 @@ func _process_wand_autofire() -> void:
 	var def := held.get_def() if held != null else null
 	if held == null or held != _wand_fire_item or def == null or not def.is_wand():
 		_stop_wand_autofire()
+		return
+	if _wand_manual_charge:
+		inventory.manual_charge = minf(1.0, inventory.manual_charge + get_physics_process_delta_time() / 1.5)
 		return
 	if inventory.is_wand_cooling_down():
 		return
@@ -2696,7 +2712,7 @@ func _show_item_use(res: Dictionary) -> void:
 	elif eff == "research" or eff == "dose":
 		hud.show_toast(String(res.message))
 	elif eff == "heal":
-		hud.show_toast("食用成功！将持续恢复 %.1f kg 质量" % float(res.get("amount", 0.0)))
+		hud.show_toast("食用成功！将逐渐恢复 %.1f kg 质量" % float(res.get("amount", 0.0)))
 	elif eff == "buff":
 		var gained := float(res.effects.get("agility", 0.0))
 		if gained > 0.0:

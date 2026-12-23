@@ -189,10 +189,10 @@ func _test_nozzle_defs_recipes_and_parallel_layout() -> void:
 	WandAssembly.place_module(fan, "pipe_straight", 1, 1, 0)
 	WandAssembly.place_module(fan, "pipe_straight", 2, 1, 0)
 	var s_fan: Array = WandAssembly.evaluate_circuit(fan).get("streams", [])
-	_check(s_fan.size() == 3, "spore scatter splits one outlet into 3 streams")
-	if s_fan.size() == 3:
-		_check(is_equal_approx(s_fan[0].angle_offset_deg, -16.0) and is_equal_approx(s_fan[2].angle_offset_deg, 16.0), "spore scatter spreads angles")
-		_check(is_zero_approx(s_fan[0].lateral_offset) and is_zero_approx(s_fan[2].lateral_offset), "scatter shares one launch point")
+	_check(s_fan.size() == 1, "spore module retains a single primary shot")
+	if s_fan.size() == 1:
+		_check(is_zero_approx(s_fan[0].angle_offset_deg) and is_zero_approx(s_fan[0].lateral_offset), "spore main shot keeps center aim")
+		_check(is_equal_approx(s_fan[0].consume_dose_units, 1.5 * s_fan[0].dose_units), "spores cost 50% extra")
 
 
 func _test_liquid_vfx_analysis() -> void:

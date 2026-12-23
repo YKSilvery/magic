@@ -42,6 +42,12 @@ class LootSpy extends Node:
 	func spawn_burst_loot(item_id: String, count: int, pos: Vector3) -> void:
 		drops.append({"item_id": item_id, "count": count, "pos": pos})
 
+	func totals() -> Dictionary:
+		var counts := {}
+		for drop in drops:
+			counts[drop.item_id] = counts.get(drop.item_id, 0) + drop.count
+		return counts
+
 class WorldStub extends WorldController:
 	var items_parent: Node3D
 	func get_world_items_parent() -> Node3D:

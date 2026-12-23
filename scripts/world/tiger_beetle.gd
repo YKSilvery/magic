@@ -183,14 +183,14 @@ func _dash(delta: float, agility: float) -> void:
 	if _rush_left <= 0.0 or _rush_speed <= 0.0 or is_on_wall():
 		_enter(Mode.RECOVERY)
 
-func _drop_rewards() -> void:
+func _drop_variant_rewards() -> void:
 	RecipeUnlockManager.claim_first_win("tiger_beetle")
 	get_tree().call_group("world_loot_spawners", "spawn_burst_loot", "mat_tiger_elytron", 2, global_position)
 
 func get_hover_info(detailed: bool) -> Dictionary:
 	var body := "视野短，冲锋迅猛"
 	if detailed:
-		body = "生命 %.0f / %.0f\n横移躲开冲撞，趁它刹停时反击。撞中会把你击飞，它也会歇得更久。短暂爬行追赶后会再次冲锋。退到水中可以摆脱追击。\n掉落虎纹鞘翅 ×2。首次击败学会制作加速腔。" % [hp, _max_hp]
+		body = "生命 %.0f / %.0f\n横移躲开冲撞，趁它刹停时反击。撞中会把你击飞，它也会歇得更久。短暂爬行追赶后会再次冲锋。退到水中可以摆脱追击。\n掉落甲虫壳 ×1、虎纹鞘翅 ×2。首次击败学会制作加速腔。" % [hp, _max_hp]
 		var status := effects.describe()
 		if not status.is_empty():
 			body += "\n" + status

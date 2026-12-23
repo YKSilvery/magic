@@ -57,28 +57,28 @@ static func ensure_init() -> void:
 		"description": "青铜箍保护着古杖的发光尖端（4×3 回路盘，内置固定三通管）。装配导液管并在弹匣装入药瓶后，手持并右键向光标发射。"})
 	_register({"id": "pipe_straight", "display_name": "直通导液管", "category": "wand_module", "layer": 1, "mass_kg": 0.06,
 		"volume_units": 0.15, "max_stack": 16, "color": Color(0.56, 0.78, 0.84), "shape_type": "cylinder",
-		"description": "1×1 直通导液管（左右贯通），可旋转装配于引液杖回路盘中，引导药液直线流向杖尖。"})
+		"description": "连接相对的两个接口，让药液直行。可旋转。"})
 	_register({"id": "pipe_elbow", "display_name": "L形弯液管", "category": "wand_module", "layer": 1, "mass_kg": 0.06,
 		"volume_units": 0.15, "max_stack": 16, "color": Color(0.52, 0.76, 0.82), "shape_type": "cylinder",
-		"description": "1×1 直角弯液管（90° 转向），可旋转装配于引液杖回路盘中，改变药液流向以绕过障碍或衔接其他构件。"})
+		"description": "让药液转弯 90°。可旋转。"})
 	_register({"id": "pipe_tee", "display_name": "T形三通管", "category": "wand_module", "layer": 1, "mass_kg": 0.08,
 		"volume_units": 0.18, "max_stack": 16, "color": Color(0.62, 0.82, 0.86), "shape_type": "cylinder",
-		"description": "1×1 三通导液管，可旋转装配于引液杖回路盘中：正向可将药液一分为二多束散射，反向可将多路药液合流聚能以提升威力与穿透。"})
+		"description": "一路进、两路出时分流。两路进、一路出时合流。"})
 	_register({"id": "nozzle_lob", "display_name": "抛投嘴", "category": "wand_module", "layer": 1, "mass_kg": 0.09,
 		"volume_units": 0.18, "max_stack": 16, "color": Color(0.76, 0.58, 0.38), "shape_type": "cylinder",
-		"description": "1×1 单进单出成型嘴，将药液塑形为高抛物线液球，越过低障并在落点范围溅射。"})
+		"description": "把药液高高抛出，越过低矮障碍，在落点溅向四周。"})
 	_register({"id": "nozzle_spray", "display_name": "雾化喷嘴", "category": "wand_module", "layer": 1, "mass_kg": 0.08,
 		"volume_units": 0.16, "max_stack": 16, "color": Color(0.66, 0.86, 0.90), "shape_type": "cylinder",
-		"description": "1×1 单进单出成型嘴，将药液雾化为扇形喷流（水液成水雾，燃烧液成火焰喷射，寒霜液成霜雾），擅长大面积附着状态。"})
+		"description": "向前喷出扇形药雾，持续 1.4 秒。目标一直留在雾中，药液最多生效 8 次。"})
 	_register({"id": "nozzle_jet", "display_name": "高压射流嘴", "category": "wand_module", "layer": 1, "mass_kg": 0.12,
 		"volume_units": 0.20, "max_stack": 16, "color": Color(0.78, 0.72, 0.44), "shape_type": "cylinder",
-		"description": "1×1 单进单出成型嘴，将药液加压为瞬间贯通的高压直线射流，穿透目标并产生击退。"})
+		"description": "瞬间射出一道药液，沿直线击退最多 3 个目标。每多 1 次穿透，可多击中 1 个目标。"})
 	_register({"id": "nozzle_nova", "display_name": "汽化环", "category": "wand_module", "layer": 1, "mass_kg": 0.11,
 		"volume_units": 0.18, "max_stack": 16, "color": Color(0.76, 0.88, 0.88), "shape_type": "cylinder",
-		"description": "1×1 单进单出成型嘴，将药液瞬间汽化为以施法点为圆心向外扩散的环形力场。"})
+		"description": "从施法处向四周扩散一圈药雾，扫过的目标都会沾上药液。"})
 	_register({"id": "nozzle_orb", "display_name": "驻留嘴", "category": "wand_module", "layer": 1, "mass_kg": 0.10,
 		"volume_units": 0.18, "max_stack": 16, "color": Color(0.68, 0.78, 0.96), "shape_type": "cylinder",
-		"description": "1×1 单进单出成型嘴，在前方凝结一颗原地悬浮的药液驻留体，持续对接触目标每 0.2 秒生效一次（玩家主动走入也会生效），延展可延长存活时间。"})
+		"description": "在前方留下悬浮药球，持续 3 秒。每 0.2 秒对接触者生效一次，你自己也会受影响。"})
 	for module_entry in _WandModuleCatalog.get_item_entries():
 		_register(module_entry)
 	_register({"id": "mat_fiber", "display_name": "魔法棘藤", "mass_kg": 0.15, "color": Color("#9689bf"),
@@ -226,7 +226,7 @@ static func ensure_init() -> void:
 		"description": "带有金色斜纹的坚韧翅鞘。击败第一层草地与林间的巨型虎甲虫可获得一对，用于制作加速腔。"})
 	_register({"id": "mat_beetle_shell", "display_name": "甲虫壳", "category": "material", "layer": 1,
 		"mass_kg": 0.6, "volume_units": 0.5, "max_stack": 20, "color": Color("#4c6452"), "shape_type": "box",
-		"description": "巨型甲虫脱落的坚硬甲壳，可用于制作扩展工具包与投石包。获取：击败草原与林地中的巨型甲虫有几率掉落。"})
+		"description": "坚硬的甲壳，可用于制作扩展工具包与投石包。击败巨型甲虫、巨型虎甲虫或重型独角仙，必定掉落 1 个。"})
 	_register({"id": "mat_ancient_core", "display_name": "古代核心", "category": "material", "layer": 1,
 		"mass_kg": 1.2, "volume_units": 0.6, "max_stack": 10, "color": Color("#f0a848"), "shape_type": "crystal",
 		"description": "古代巡逻者与晶能浮石体内蕴含的高阶能量核心，用于打造高阶装备与设施。击败古代巡逻者必定掉落。晶能浮石首胜必掉，之后每次有 25% 概率掉落。"})
@@ -254,11 +254,11 @@ static func ensure_init() -> void:
 	_register({"id": "frost_juice", "display_name": "夜霜汁", "category": "consumable", "layer": 1,
 		"mass_kg": 0.30, "volume_units": 0.35, "color": Color("#8ce8ff"), "shape_type": "bottle",
 		"is_consumable": true, "is_liquid": true, "effects": {"damage_strength": 0.20, "frost": 0.50},
-		"description": "夜霜果捣出的寒冽汁液，每份提供 20% 直接伤害与 50% 霜冻，可大幅减速并造成持续冻伤。获取：通过木碗、研钵或炼药台将夜霜果捣药获得（需容器盛装）。"})
+		"description": "夜霜果捣出的寒冽汁液，每份提供 20% 伤害与 50% 霜冻，可大幅减速并造成持续冻伤。获取：通过木碗、研钵或炼药台将夜霜果捣药获得（需容器盛装）。"})
 	_register({"id": "blind_juice", "display_name": "暗影墨汁", "category": "consumable", "layer": 2,
 		"mass_kg": 0.30, "volume_units": 0.35, "color": Color("#382052"), "shape_type": "bottle",
 		"is_consumable": true, "is_liquid": true, "effects": {"blind": 0.65},
-		"description": "幽墨囊捣出的浓稠暗影墨液，每份提供 65% 失明，大幅收缩目标视野与感知范围。获取：通过木碗、研钵或炼药台将幽墨囊捣药获得（需容器盛装）。"})
+		"description": "幽墨囊捣出的浓稠暗影墨液，每份提供 65% 失明，大幅缩小目标视野与感知范围。获取：通过木碗、研钵或炼药台将幽墨囊捣药获得（需容器盛装）。"})
 	_register({"id": "armor_juice", "display_name": "石甲药液", "category": "consumable", "layer": 2,
 		"mass_kg": 0.34, "volume_units": 0.38, "color": Color("#5b849b"), "shape_type": "bottle",
 		"is_consumable": true, "is_liquid": true, "effects": {"armor": 0.65},
@@ -266,7 +266,7 @@ static func ensure_init() -> void:
 	_register({"id": "armor_elixir", "display_name": "坚甲药剂", "category": "consumable", "layer": 2,
 		"mass_kg": 0.36, "volume_units": 0.42, "color": Color("#78b4cc"), "shape_type": "bottle",
 		"is_consumable": true, "is_liquid": true, "effects": {"armor": 1.0, "heal_fraction": 0.15},
-		"description": "高纯度防护药剂，每份提供 100% 护甲（所受伤害最低降至 0.6 倍）并持续恢复共 15 kg 质量。获取：在炼药台用凝胶与礁甲珊瑚精炼获得（需容器盛装）。"})
+		"description": "每份含 100% 护甲和 15% 恢复。饮用后最多减伤 40%，并逐渐补回 15 kg 质量。获取：在炼药台用凝胶与礁甲珊瑚精炼获得（需容器盛装）。"})
 	_register({"id": "water", "display_name": "水", "category": "consumable", "is_liquid": true,
 		"is_consumable": true, "mass_kg": 0.4, "volume_units": 0.4, "color": Color("#91c8db"), "shape_type": "bottle",
 		"effects": {"wet": 1.0},
@@ -274,27 +274,27 @@ static func ensure_init() -> void:
 	_register({"id": "bubble_water", "display_name": "泡泡水", "category": "consumable",
 		"mass_kg": 0.32, "volume_units": 0.4, "color": Color("#83e9ff"), "shape_type": "bottle",
 		"is_consumable": true, "is_liquid": true, "effects": {"wet": 0.50, "damage_strength": 0.35, "adhesion": 0.20},
-		"description": "水泡果捣出的起泡汁液，每份提供 50% 潮湿、35% 直接伤害与 20% 黏附。获取：通过木碗、研钵或炼药台将水泡果捣药获得（需容器盛装）。"})
+		"description": "水泡果捣出的起泡汁液，每份提供 50% 潮湿、35% 伤害与 20% 黏附。获取：通过木碗、研钵或炼药台将水泡果捣药获得（需容器盛装）。"})
 	_register({"id": "crystal_slurry", "display_name": "碎晶浆", "category": "consumable", "layer": 1,
 		"mass_kg": 0.34, "volume_units": 0.38, "color": Color("#63e6ff"), "shape_type": "bottle",
 		"is_consumable": true, "is_liquid": true, "effects": {"damage_strength": 0.45},
-		"description": "辉能晶与碎石捣磨出的细晶浆液，每份提供 45% 直接伤害，是前期最稳定的主力输出药液。获取：通过木碗、研钵或炼药台将辉能晶与碎石捣药获得（需容器盛装）。"})
+		"description": "辉能晶与碎石捣磨出的细晶浆液，每份提供 45% 伤害。获取：通过木碗、研钵或炼药台将辉能晶与碎石捣药获得（需容器盛装）。"})
 	_register({"id": "crystal_thorn_liquid", "display_name": "晶刺液", "category": "consumable", "layer": 1,
 		"mass_kg": 0.34, "volume_units": 0.40, "color": Color("#4be8c8"), "shape_type": "bottle",
 		"is_consumable": true, "is_liquid": true, "effects": {"damage_strength": 0.65, "extension": 0.35},
-		"description": "延展液与辉能晶在炼药台精炼出的锐利晶刺药液，每份提供 65% 直接伤害与 35% 延展。获取：在炼药台用延展液与辉能晶精炼获得（需容器盛装）。"})
+		"description": "延展液与辉能晶在炼药台精炼出的锐利晶刺药液，每份提供 65% 伤害与 35% 延展。获取：在炼药台用延展液与辉能晶精炼获得（需容器盛装）。"})
 	_register({"id": "frost_shard_mixture", "display_name": "霜刺合剂", "category": "consumable", "layer": 1,
 		"mass_kg": 0.34, "volume_units": 0.40, "color": Color("#6ed4ff"), "shape_type": "bottle",
 		"is_consumable": true, "is_liquid": true, "effects": {"damage_strength": 0.55, "frost": 0.75},
-		"description": "夜霜汁与辉能晶精炼而成的寒晶合剂，每份提供 55% 直接伤害与 75% 霜冻。获取：在炼药台用夜霜汁与辉能晶精炼获得（需容器盛装）。"})
+		"description": "夜霜汁与辉能晶精炼而成的寒晶合剂，每份提供 55% 伤害与 75% 霜冻。获取：在炼药台用夜霜汁与辉能晶精炼获得（需容器盛装）。"})
 	_register({"id": "flame_oil", "display_name": "烈焰油", "category": "consumable", "layer": 1,
 		"mass_kg": 0.32, "volume_units": 0.38, "color": Color("#ff6e24"), "shape_type": "bottle",
 		"is_consumable": true, "is_liquid": true, "effects": {"damage_strength": 0.35, "burning": 0.85, "flammable": 0.60},
-		"description": "跃迁燃料与火焰花瓣精炼出的高热火油，每份提供 35% 直接伤害、85% 燃烧与 60% 易燃。获取：在炼药台用跃迁燃料与火焰花瓣精炼获得（需容器盛装）。"})
+		"description": "跃迁燃料与火焰花瓣精炼出的高热火油，每份提供 35% 伤害、85% 燃烧与 60% 易燃。获取：在炼药台用跃迁燃料与火焰花瓣精炼获得（需容器盛装）。"})
 	_register({"id": "shadow_corrosion_liquid", "display_name": "暗影蚀液", "category": "consumable", "layer": 2,
 		"mass_kg": 0.34, "volume_units": 0.40, "color": Color("#5c2a86"), "shape_type": "bottle",
 		"is_consumable": true, "is_liquid": true, "effects": {"damage_strength": 0.65, "blind": 0.80},
-		"description": "暗影墨汁与辉能晶在炼药台精炼出的蚀影药液，每份提供 65% 直接伤害与 80% 失明。获取：在炼药台用暗影墨汁与辉能晶精炼获得（需容器盛装）。"})
+		"description": "暗影墨汁与辉能晶在炼药台精炼出的蚀影药液，每份提供 65% 伤害与 80% 失明。获取：在炼药台用暗影墨汁与辉能晶精炼获得（需容器盛装）。"})
 	_register({"id": "spore_toxin", "display_name": "孢子毒浆", "category": "consumable", "layer": 1,
 		"mass_kg": 0.35, "volume_units": 0.35, "max_stack": 1, "color": Color("#b53d5c"), "shape_type": "bottle",
 		"is_consumable": true, "is_liquid": true, "effects": {"damage_strength": 0.55, "adhesion": 0.70, "blind": 0.70},
@@ -315,7 +315,7 @@ static func ensure_init() -> void:
 		"is_consumable": true,
 		"effects": {"heal_fraction": 0.12},
 		"is_liquid": true,
-		"description": "饮用后持续恢复共 12 kg 质量，可在炼药台进一步精炼。获取：通过木碗、研钵或炼药台将凝胶果捣药获得（需容器盛装）。",
+		"description": "每份含 12% 恢复，饮用后逐渐补回 12 kg 质量。可在炼药台进一步精炼。获取：通过木碗、研钵或炼药台将凝胶果捣药获得（需容器盛装）。",
 	})
 	_register({
 		"id": "fuel",
@@ -334,7 +334,7 @@ static func ensure_init() -> void:
 	_register({"id": "magic_glycerin", "display_name": "魔能甘油", "category": "consumable",
 		"mass_kg": 0.30, "volume_units": 0.35, "color": Color("#ff6941"), "shape_type": "bottle",
 		"is_consumable": true, "is_liquid": true, "effects": {"damage_strength": 1.0, "burning": 1.0},
-		"description": "每份立即造成 100 点基础伤害，并施加满强度燃烧。获取：在炼药台用跃迁燃料与魔法棘藤精炼获得（需容器盛装）。"})
+		"description": "每份造成 100 点直接伤害，并施加满强度燃烧。获取：在炼药台用跃迁燃料与魔法棘藤精炼获得（需容器盛装）。"})
 	_register({
 		"id": "potion_jump",
 		"display_name": "轻跃药水",
@@ -361,7 +361,7 @@ static func ensure_init() -> void:
 		"is_consumable": true,
 		"effects": {"heal_fraction": 0.35},
 		"is_liquid": true,
-		"description": "高纯度恢复药剂，饮用后持续恢复共 35 kg 质量。获取：在炼药台用凝胶与水泡果精炼获得（需容器盛装）。",
+		"description": "每份含 35% 恢复，饮用后逐渐补回 35 kg 质量。获取：在炼药台用凝胶与水泡果精炼获得（需容器盛装）。",
 	})
 	_register({
 		"id": "test_liquid_gust",
@@ -615,7 +615,7 @@ static func ensure_init() -> void:
 		"shape_type": "sphere",
 		"is_container": false,
 		"effects": {"damage_strength": 0.15, "contraction": 0.5},
-		"description": "由甲虫壳与魔法棘藤制成的可重复使用远程投石武器。主手右键消耗背包内 1 颗碎石向光标抛射，命中造成 15 点基础石击伤害（自带 50% 收缩，默认溅射半径 1.25 米）。",
+		"description": "由甲虫壳与魔法棘藤制成的可重复使用远程投石武器。主手右键消耗背包内 1 颗碎石向光标抛射，命中造成 15 点直接伤害（自带 50% 收缩，默认溅射半径 1.25 米）。",
 	})
 	_register({
 		"id": "float_raft",
@@ -769,7 +769,7 @@ static func ensure_init() -> void:
 		],
 		"output_id": "crystal_slurry", "output_units": 1.0, "work_required": 95.0, "bowl_wear": 8.0,
 		"grade": "normal", "layer": 1,
-		"description": "辉能晶×1 + 碎石×1 → 1 份碎晶浆（45% 直接伤害，需容器盛装）",
+		"description": "辉能晶×1 + 碎石×1 → 1 份碎晶浆（45% 伤害，需容器盛装）",
 	})
 	_register_recipe(_mortar_recipes, "mortar", {
 		"id": "mortar_blind_juice", "name": "暗影墨汁（捣药）",
@@ -943,7 +943,7 @@ static func ensure_init() -> void:
 		"station_tier": 1,
 		"layer": 1,
 		"grade": "normal",
-		"description": "甲虫壳×2 + 魔法棘藤×1 + 朽木×1 → 投石包（远程投石武器，消耗碎石发射，基础伤害 15，收缩 50%）",
+		"description": "甲虫壳×2 + 魔法棘藤×1 + 朽木×1 → 投石包（远程投石武器，消耗碎石发射，直接伤害 15，收缩 50%）",
 	})
 	_register_recipe(_craft_recipes, "craft", {
 		"id": "craft_pipe_straight",
@@ -958,6 +958,20 @@ static func ensure_init() -> void:
 		"layer": 1,
 		"grade": "normal",
 		"description": "朽木×1 → 直通导液管×2（1×1 直通引液杖构件，可旋转装配）",
+	})
+	_register_recipe(_craft_recipes, "craft", {
+		"id": "craft_mod_delay_025",
+		"name": "延时管",
+		"inputs": [
+			{"item_id": "mat_wood", "count": 1},
+		],
+		"output_id": "mod_delay_025",
+		"output_count": 2,
+		"requires_workbench": true,
+		"station_tier": 1,
+		"layer": 1,
+		"grade": "normal",
+		"description": "朽木×1 → 延时管×2（1×1 发射延迟 0.25 秒，可旋转装配）",
 	})
 	_register_recipe(_craft_recipes, "craft", {
 		"id": "craft_pipe_elbow",
@@ -1001,7 +1015,7 @@ static func ensure_init() -> void:
 		"station_tier": 1,
 		"layer": 1,
 		"grade": "normal",
-		"description": "朽木×1 + 碎石×2 → 构件「十字汇流」×1（1×1 四向导液管，支持多路交叉分流与合流聚能）",
+		"description": "朽木×1 + 碎石×2 → 构件「十字汇流」×1。四个方向都能接管，可分流或合流。",
 	})
 	_register_recipe(_craft_recipes, "craft", {
 		"id": "craft_coupler_dual",
@@ -1017,7 +1031,7 @@ static func ensure_init() -> void:
 		"station_tier": 1,
 		"layer": 1,
 		"grade": "normal",
-		"description": "辉能晶×1 + 魔法棘藤×1 + 碎石×2 → 构件「双芯封装腔」×1（1×1 封装腔，主弹幕命中时释放上口内封药液）",
+		"description": "辉能晶×1 + 魔法棘藤×1 + 碎石×2 → 构件「双芯封装腔」×1。主弹命中时释放内封药液。默认左右是主路，上口接入另一路药液。",
 	})
 	_register_recipe(_craft_recipes, "craft", {
 		"id": "craft_mod_flame_burst",
@@ -1029,7 +1043,7 @@ static func ensure_init() -> void:
 		],
 		"output_id": "mod_flame_burst", "output_count": 1,
 		"requires_workbench": true, "station_tier": 1, "layer": 1, "grade": "normal",
-		"description": "炽焰花芯×2 + 导能树脂×2 + 辉能晶×1 → 构件「连发腔」。每隔 0.16 秒发射一股，共三股，每股剂量 60%，总耗液量为原来的 1.8 倍。",
+		"description": "炽焰花芯×2 + 导能树脂×2 + 辉能晶×1 → 构件「连发腔」。每隔 0.16 秒发射一发，共 3 发，每发流量减半。连续命中同一目标时，效力依次为 1 倍、1.5 倍、2 倍。",
 	})
 	_register_recipe(_craft_recipes, "craft", {
 		"id": "craft_mod_rhino_pressure",
@@ -1041,7 +1055,7 @@ static func ensure_init() -> void:
 		],
 		"output_id": "mod_rhino_pressure", "output_count": 1,
 		"requires_workbench": true, "station_tier": 1, "layer": 1, "grade": "normal",
-		"description": "重甲叉角×1 + 导能树脂×2 + 辉能晶×1 → 构件「增压腔」。单次释放量增加 75%，冷却时间延长 45%。",
+		"description": "重甲叉角×1 + 导能树脂×2 + 辉能晶×1 → 构件「增压腔」。流量提高 50%，施法冷却时间延长 30%。飞弹多穿透 1 个目标，每穿过一个目标，后续效力提高 30%。",
 	})
 	_register_recipe(_craft_recipes, "craft", {
 		"id": "craft_mod_tiger_accel",
@@ -1053,7 +1067,7 @@ static func ensure_init() -> void:
 		],
 		"output_id": "mod_tiger_accel", "output_count": 1,
 		"requires_workbench": true, "station_tier": 1, "layer": 1, "grade": "normal",
-		"description": "虎纹鞘翅×2 + 导能树脂×2 + 辉能晶×1 → 构件「加速腔」。弹速翻倍，冷却时间延长 30%。",
+		"description": "虎纹鞘翅×2 + 导能树脂×2 + 辉能晶×1 → 构件「加速腔」。飞弹速度翻倍，施法冷却时间延长 30%。射流不受速度加成影响。",
 	})
 	_register_recipe(_craft_recipes, "craft", {
 		"id": "craft_mod_spore_scatter",
@@ -1069,7 +1083,7 @@ static func ensure_init() -> void:
 		"station_tier": 1,
 		"layer": 1,
 		"grade": "normal",
-		"description": "高能孢囊×4 + 导能树脂×2 + 辉能晶×1 → 构件「孢囊散射腔」×1（将液流散射为 3 股 32° 扇形射流，每股 50% 剂量）",
+		"description": "高能孢囊×4 + 导能树脂×2 + 辉能晶×1 → 构件「孢囊散射腔」×1。主弹首次命中时，向四周发射 5 枚效力为 25% 的孢子。多消耗 50% 液体。孢子不会再分裂，同一路只生效一次。",
 	})
 	_register_recipe(_craft_recipes, "craft", {
 		"id": "craft_float_raft",
@@ -1159,7 +1173,7 @@ static func ensure_init() -> void:
 		"liquid_input": {"item_id": "gel_paste", "units": 1.0},
 		"output_id": "armor_elixir", "output_units": 1.0,
 		"layer": 2,
-		"description": "容器中凝胶 1 份 + 礁甲珊瑚 2 份 → 1 份坚甲药剂（100% 护甲 + 15 kg 恢复，装入容器）",
+		"description": "容器中凝胶 1 份 + 礁甲珊瑚 2 份 → 1 份坚甲药剂（100% 护甲 + 15% 恢复，装入容器）",
 	})
 	_register_recipe(_alchemy_recipes, "alchemy", {
 		"id": "alchemy_crystal_thorn_liquid", "name": "晶刺液（炼药台）",

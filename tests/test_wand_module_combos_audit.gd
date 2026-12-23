@@ -17,7 +17,7 @@ class _MockCaster extends CharacterBody3D:
 			"wet": 1.0,
 			"frost": 1.0,
 			"shock": 1.0,
-			"recovery": 1.0,
+			"heal_fraction": 1.0,
 		}
 
 	func apply_interaction(accepted: Dictionary, context: Dictionary) -> Variant:
@@ -295,12 +295,12 @@ func _test_area2_stacked_multipliers_and_partial_draw() -> void:
 	var d4: Array = ev4["cast_plan"]["deliveries"]
 	_check(d4.size() == 9, "2D: scatter + pulse_burst yields 9 deliveries (got %d)" % d4.size())
 	if d4.size() == 9:
-		_check(_approx(float(d4[0]["delay_s"]), 1.05, 0.005), "2D: delay[0] == 1.05 (0.25 + 0.80)")
-		_check(_approx(float(d4[1]["delay_s"]), 1.17, 0.005), "2D: delay[1] == 1.17")
-		_check(_approx(float(d4[2]["delay_s"]), 1.29, 0.005), "2D: delay[2] == 1.29")
-		_check(_approx(float(d4[3]["delay_s"]), 1.05, 0.005), "2D: delay[3] == 1.05")
-		_check(_approx(float(ev4["cast_plan"]["cooldown_mult"]), 0.6, 0.005),
-			"2D: multi-stream cast preserves mod_throttle cooldown_mult == 0.6 (got %.3f)" % float(ev4["cast_plan"]["cooldown_mult"]))
+		_check(_approx(float(d4[0]["delay_s"]), 0.25, 0.005), "2D: delay[0] == 0.25 (0.25 + 0.00)")
+		_check(_approx(float(d4[1]["delay_s"]), 0.37, 0.005), "2D: delay[1] == 0.37")
+		_check(_approx(float(d4[2]["delay_s"]), 0.49, 0.005), "2D: delay[2] == 0.49")
+		_check(_approx(float(d4[3]["delay_s"]), 0.25, 0.005), "2D: delay[3] == 0.25")
+		_check(_approx(float(ev4["cast_plan"]["cooldown_mult"]), 0.5, 0.005),
+			"2D: multi-stream cast preserves mod_throttle cooldown_mult == 0.5 (got %.3f)" % float(ev4["cast_plan"]["cooldown_mult"]))
 
 
 # =============================================================================
@@ -334,6 +334,7 @@ func _test_area3_stateful_valves_multi_branch() -> void:
 	var res2 := inv.take_wand_cast()
 	_check(bool(res2["ok"]) and (res2["streams"] as Array).size() == 2,
 		"3A: cast 2 fires BOTH Branch A (accumulator burst) and Branch B")
+	inv.free()
 
 	# 3B: Two mod_alternator in series (Bug #5)
 	# (0,1) alt1 (LEFT, RIGHT, UP):
@@ -582,7 +583,7 @@ func _test_area5_nutrient_reflux_and_effect_ops() -> void:
 		"5C: mod_purity_res BEFORE mod_nutrient_reflux reaches 60%% cap (consume == 0.04, got %.4f)" % float(d3["consume_dose_units"]))
 
 	# 5D: mod_cocktail_res BEFORE mod_nutrient_reflux on 3-prop vial (recovery 0.5, wet 0.5, frost 0.5) (Bug #8)
-	# cocktail_resonance: 3 props >= 0.15 -> mult = 1.6 -> recovery = 0.8 -> save = 0.40 -> consume = 0.06
+	# cocktail_resonance: 3 props >= 0.15 -> mult = 1.45 -> recovery = 0.725 -> save = 0.3625 -> consume = 0.06375
 	var w4 := _make_custom_wand(3, 1, [
 		{"id": "inlet_0", "row": 0, "col": 0, "side": "left", "bottle": null},
 	], [0])
@@ -592,8 +593,8 @@ func _test_area5_nutrient_reflux_and_effect_ops() -> void:
 	WandAssembly.set_inlet_bottle(w4, _make_distilled_vial({"recovery": 0.5, "wet": 0.5, "frost": 0.5}), 0)
 	var ev4 := WandAssembly.evaluate_circuit(w4)
 	var d4: Dictionary = ev4["cast_plan"]["deliveries"][0]
-	_check(_approx(float(d4["consume_dose_units"]), 0.06, 0.001),
-		"5D: mod_cocktail_res BEFORE mod_nutrient_reflux saves 40%% (consume == 0.06, got %.4f)" % float(d4["consume_dose_units"]))
+	_check(_approx(float(d4["consume_dose_units"]), 0.06375, 0.001),
+		"5D: mod_cocktail_res BEFORE mod_nutrient_reflux saves 36.25%% (consume == 0.06375, got %.4f)" % float(d4["consume_dose_units"]))
 
 	# 5E: mod_purify tie-breaking matches WandBolt (alphabetical: damage_strength < recovery) (Bug #9)
 	var w5 := _make_custom_wand(3, 1, [

@@ -30,45 +30,46 @@ func run() -> void:
 	quit(1 if failed > 0 else 0)
 
 func _test_pool_sizes_and_exclusions() -> void:
-	# Layer 1: 18 common + 12 uncommon + 4 rare = 34
+	# Layer 1: 17 common + 12 uncommon + 6 rare = 35
 	var c1: Array[String] = TreasureChestScript.get_loot_module_ids_for_rarity(WandModuleCatalog.RARITY_COMMON, 1)
 	var u1: Array[String] = TreasureChestScript.get_loot_module_ids_for_rarity(WandModuleCatalog.RARITY_UNCOMMON, 1)
 	var r1: Array[String] = TreasureChestScript.get_loot_module_ids_for_rarity(WandModuleCatalog.RARITY_RARE, 1)
 	var craftable_pool: Array[String] = TreasureChestScript.get_loot_module_ids_for_rarity(WandModuleCatalog.RARITY_CRAFTABLE, 4)
 
-	check(c1.size() == 18, "layer 1 common pool has 18 modules (got %d)" % c1.size())
+	check(c1.size() == 17, "layer 1 common pool has 17 modules (got %d)" % c1.size())
 	check(u1.size() == 12, "layer 1 uncommon pool has 12 modules (got %d)" % u1.size())
-	check(r1.size() == 4, "layer 1 rare pool has 4 modules (got %d)" % r1.size())
-	check(c1.size() + u1.size() + r1.size() == 34, "layer 1 total chest pool is 34 (got %d)" % (c1.size() + u1.size() + r1.size()))
+	check(r1.size() == 6, "layer 1 rare pool has 6 modules (got %d)" % r1.size())
+	check(c1.size() + u1.size() + r1.size() == 35, "layer 1 total chest pool is 35 (got %d)" % (c1.size() + u1.size() + r1.size()))
 	check(craftable_pool.is_empty(), "craftable rarity returns empty chest pool")
 
+	check("mod_delay_025" not in c1 and "mod_purity_res" in r1 and "mod_cocktail_res" in r1, "delay is crafted, both resonances accessible in layer one")
 	# Layer-gating checks: late-layer specialized modules must not leak into layer 1
 	check(not u1.has("mod_conv_burn_shock") and not u1.has("mod_hv_electrode") and not u1.has("mod_conv_agi_grav"),
 		"layer 1 uncommon excludes layer 2+ shock/gravity converters & electrode")
 	check(not r1.has("mod_homing") and not r1.has("mod_ash") and not r1.has("mod_chaos") and not r1.has("coupler_triple"),
 		"layer 1 rare excludes layer 3-4 specialized modules")
 
-	# Layer 2: 18 common + 15 uncommon + 6 rare = 39
+	# Layer 2: 17 common + 15 uncommon + 7 rare = 39
 	var u2: Array[String] = TreasureChestScript.get_loot_module_ids_for_rarity(WandModuleCatalog.RARITY_UNCOMMON, 2)
 	var r2: Array[String] = TreasureChestScript.get_loot_module_ids_for_rarity(WandModuleCatalog.RARITY_RARE, 2)
 	check(u2.size() == 15 and u2.has("mod_conv_burn_shock") and u2.has("mod_alternator") and u2.has("mod_pulse_burst"),
 		"layer 2 uncommon pool expands to 15 with alternator/pulse_burst/burn_shock (got %d)" % u2.size())
-	check(r2.size() == 6 and r2.has("coupler_splash") and r2.has("mod_purity_res"),
-		"layer 2 rare pool expands to 6 with coupler_splash/purity_res (got %d)" % r2.size())
+	check(r2.size() == 7 and r2.has("coupler_splash") and r2.has("mod_purity_res"),
+		"layer 2 rare pool expands to 7 with coupler_splash/purity_res (got %d)" % r2.size())
 
-	# Layer 3: 18 common + 18 uncommon + 9 rare = 45
+	# Layer 3: 17 common + 18 uncommon + 10 rare = 45
 	var u3: Array[String] = TreasureChestScript.get_loot_module_ids_for_rarity(WandModuleCatalog.RARITY_UNCOMMON, 3)
 	var r3: Array[String] = TreasureChestScript.get_loot_module_ids_for_rarity(WandModuleCatalog.RARITY_RARE, 3)
 	check(u3.size() == 18 and u3.has("mod_hv_electrode") and u3.has("mod_conv_agi_grav") and u3.has("mod_accumulator"),
 		"layer 3 uncommon pool expands to 18 with hv_electrode/agi_grav/accumulator (got %d)" % u3.size())
-	check(r3.size() == 9 and r3.has("mod_hyper_speed") and r3.has("coupler_triple") and r3.has("coupler_drip"),
-		"layer 3 rare pool expands to 9 with hyper_speed/triple/drip (got %d)" % r3.size())
+	check(r3.size() == 10 and r3.has("mod_hyper_speed") and r3.has("coupler_triple") and r3.has("coupler_drip"),
+		"layer 3 rare pool expands to 10 with hyper_speed/triple/drip (got %d)" % r3.size())
 
-	# Layer 4: full 49 non-craftable pool
+	# Layer 4: full 48 non-craftable pool
 	var c4: Array[String] = TreasureChestScript.get_loot_module_ids_for_rarity(WandModuleCatalog.RARITY_COMMON, 4)
 	var u4: Array[String] = TreasureChestScript.get_loot_module_ids_for_rarity(WandModuleCatalog.RARITY_UNCOMMON, 4)
 	var r4: Array[String] = TreasureChestScript.get_loot_module_ids_for_rarity(WandModuleCatalog.RARITY_RARE, 4)
-	check(c4.size() == 18 and u4.size() == 18 and r4.size() == 13, "layer 4 unlocks full 18/18/13 pool")
+	check(c4.size() == 17 and u4.size() == 18 and r4.size() == 13, "layer 4 unlocks full 17/18/13 pool")
 
 	var has_uncommon_nozzles := u1.has("nozzle_lob") and u1.has("nozzle_spray") and u1.has("nozzle_orb")
 	var has_rare_nozzles := r1.has("nozzle_jet") and r1.has("nozzle_nova")
@@ -78,7 +79,7 @@ func _test_pool_sizes_and_exclusions() -> void:
 	var all_ids := {}
 	for id in c4 + u4 + r4:
 		all_ids[id] = true
-	check(all_ids.size() == 49, "all 49 chest pool module IDs are distinct")
+	check(all_ids.size() == 48, "all 48 chest pool module IDs are distinct")
 
 	var no_craftables := true
 	for pipe_id in CRAFTABLE_PIPES:
@@ -97,7 +98,7 @@ func _test_monte_carlo_distribution_and_reachability() -> void:
 		for id in TreasureChestScript.get_loot_module_ids_for_rarity(rarity, 4):
 			expected_l4[id] = rarity
 
-	# Layer 1: common 60%, uncommon 30%, rare 10%, only layer 1 modules (34)
+	# Layer 1: common 60%, uncommon 30%, rare 10%, only layer 1 modules (35)
 	var rng1 := RandomNumberGenerator.new()
 	rng1.seed = 202601
 	var counts1 := {"common": 0, "uncommon": 0, "rare": 0}
@@ -118,9 +119,9 @@ func _test_monte_carlo_distribution_and_reachability() -> void:
 	check(p1_common >= 0.54 and p1_common <= 0.66, "layer 1 common rate ~60%% (got %.3f)" % p1_common)
 	check(p1_uncommon >= 0.24 and p1_uncommon <= 0.36, "layer 1 uncommon rate ~30%% (got %.3f)" % p1_uncommon)
 	check(p1_rare >= 0.06 and p1_rare <= 0.14, "layer 1 rare rate ~10%% (got %.3f)" % p1_rare)
-	check(seen1.size() == 34, "all 34 layer 1 modules are reachable in 2000 rolls (saw %d/34)" % seen1.size())
+	check(seen1.size() == 35, "all 35 layer 1 modules are reachable in 2000 rolls (saw %d/35)" % seen1.size())
 
-	# Layer 4: common 50%, uncommon 35%, rare 15%, full 49 pool reachable
+	# Layer 4: common 50%, uncommon 35%, rare 15%, full 48 pool reachable
 	var rng4 := RandomNumberGenerator.new()
 	rng4.seed = 202604
 	var counts4 := {"common": 0, "uncommon": 0, "rare": 0}
@@ -141,7 +142,7 @@ func _test_monte_carlo_distribution_and_reachability() -> void:
 	check(p4_common >= 0.44 and p4_common <= 0.56, "layer 4 common rate ~50%% (got %.3f)" % p4_common)
 	check(p4_uncommon >= 0.29 and p4_uncommon <= 0.41, "layer 4 uncommon rate ~35%% (got %.3f)" % p4_uncommon)
 	check(p4_rare >= 0.11 and p4_rare <= 0.19, "layer 4 rare rate ~15%% (got %.3f)" % p4_rare)
-	check(seen4.size() == 49, "all 49 modules are reachable in 2000 layer 4 rolls (saw %d/49)" % seen4.size())
+	check(seen4.size() == 48, "all 48 modules are reachable in 2000 layer 4 rolls (saw %d/48)" % seen4.size())
 
 func _test_enemy_module_rolls() -> void:
 	var rng := RandomNumberGenerator.new()

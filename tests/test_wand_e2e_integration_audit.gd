@@ -83,6 +83,8 @@ func _make_real_player(parent: Node) -> PlayerController:
 	var player := PlayerControllerScript.new()
 	player.slime_stats = stats
 	player.inventory = inv
+	parent.add_child(stats)
+	parent.add_child(inv)
 	parent.add_child(player)
 	player.global_position = Vector3(0.0, 0.5, 0.0)
 	return player
@@ -185,6 +187,8 @@ func _test_mod_accumulator_cycle_via_inventory() -> void:
 	_check(not bool(r3.get("accumulator_skipped", false)), "accumulator cast 3 fires")
 	var spent := ItemInstance.Mixture.total(r3.get("sample", {}))
 	_check(spent > 0.20, "accumulator cast 3 spends 2.5x burst dose (got %.3f)" % spent)
+
+	inv.free()
 
 	# Verify game_root handles accumulator_skipped with toast & SFX and guards paralysis
 	var game_root_src := FileAccess.get_file_as_string("res://scripts/main/game_root.gd")

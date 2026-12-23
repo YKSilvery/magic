@@ -1745,7 +1745,7 @@ func _hover_recipe(control: Control, recipe: Dictionary, reason := "") -> void:
 	if not reason.is_empty():
 		lines.append(reason)
 	_recipe_hover_info = {
-		"title": "%s · 每份性质" % product.display_name,
+		"title": product.display_name,
 		"property_entries": ItemInstance.describe_component_entries(effects),
 		"body": "每批产出 %s 份 · 可用 / 所需\n" % ItemInstance.format_units(units) + "\n".join(lines),
 		"accent": _UIPanelStyle.GOLD if preview else _UIPanelStyle.MINT,
@@ -1763,7 +1763,7 @@ func _hover_selected_product(ctrl: Control) -> void:
 		_hovered_control = ctrl
 		_hovered_item_id = ""
 		_recipe_hover_info = {
-			"title": "自由混合 · 每份性质",
+			"title": "自由混合",
 			"property_entries": ItemInstance.describe_component_entries(_active_plan.expected_effects),
 		}
 		_update_item_tooltip()
@@ -1816,6 +1816,7 @@ func _build_item_tooltip_info(item_id: String, have: int, need: int) -> Dictiona
 	var accent := _UIPanelStyle.GOLD if need <= 0 else (Color("#78e692") if have >= need else Color("#f08070"))
 	return {
 		"title": title,
+		"summary": def.description if def != null else "",
 		"body": "\n".join(lines),
 		"accent": accent,
 	}
@@ -1828,12 +1829,12 @@ func _update_item_tooltip() -> void:
 		return
 	var cursor := get_viewport().get_mouse_position() if is_inside_tree() else Vector2.ZERO
 	if not _recipe_hover_info.is_empty():
-		_item_tooltip.show_info(_recipe_hover_info, true, cursor)
-		# Keep the reference list readable when comparing adjacent recipes.
+		var bounds := get_viewport_rect()
 		if _recipe_drawer_list.is_ancestor_of(_hovered_control):
-			var left := _recipe_drawer_panel.get_global_rect().position.x - _item_tooltip.size.x - 8.0
-			if left >= 8.0:
-				_item_tooltip.position.x = left
+			var left := _recipe_drawer_panel.get_global_rect().position.x - 8.0
+			if left >= 360:
+				bounds.size.x = left
+		_item_tooltip.show_info(_recipe_hover_info, true, cursor, null, bounds)
 		return
 	if _hovered_item_id.is_empty():
 		_item_tooltip.hide_tooltip(true)

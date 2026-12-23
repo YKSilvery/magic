@@ -1173,6 +1173,7 @@ func _physics_process(delta: float) -> void:
 	_update_movement_facing()
 
 	gravity_motion.slide(self)
+	_external_knockback = AlchemicalForces.resolve_wall_impact(self, _external_knockback)
 	if state == MoveState.AIRBORNE and velocity.y > maxf(pre_slide_vy, 0.0):
 		velocity.y = maxf(pre_slide_vy, 0.0)
 	if state == MoveState.MOVING and get_slide_collision_count() > 0:

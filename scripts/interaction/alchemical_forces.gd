@@ -87,6 +87,31 @@ static func apply_gust_impulse(target: Node, direction: Vector3, strength: float
 		return true
 	return false
 
+# Only the normal component of a forced slide into solid scenery can cause damage.
+# Remove that component on contact so holding against a wall cannot deal repeated hits.
+static func resolve_wall_impact(body: CharacterBody3D, knockback: Vector3) -> Vector3:
+	if knockback.length_squared() < 16.0:
+		return knockback
+	var strongest := 0.0
+	for i in body.get_slide_collision_count():
+		var collision := body.get_slide_collision(i)
+		if not collision.get_collider() is StaticBody3D:
+			continue
+		var normal := collision.get_normal()
+		if absf(normal.y) > 0.45:
+			continue
+		normal.y = 0.0
+		normal = normal.normalized()
+		var impact := -knockback.dot(normal)
+		if impact > 0.0:
+			strongest = maxf(strongest, impact)
+			knockback = knockback.slide(normal)
+	if strongest > 4.0:
+		var points := minf(20.0, (strongest - 4.0) * 2.0)
+		InteractionResolver.apply_damage_points(body, points, {"source": "撞击", "direct": true})
+	return knockback
+
+
 static func wand_dose_scale(raw_amount: float, reference_dose: float = 0.10, max_scale: float = 2.5) -> float:
 	if not is_finite(raw_amount) or raw_amount <= 0.0001 or reference_dose <= 0.0001:
 		return 0.0

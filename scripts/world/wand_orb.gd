@@ -37,6 +37,7 @@ var gravity_motion := AlchemicalForces.GravityMotion.new()
 var _vfx: Dictionary = {}
 var _tick_effects: Dictionary = {}
 var _triggers: Dictionary = {}
+var _hit_meta: Dictionary = {}
 var _trigger_callback: Callable = Callable()
 var _triggers_fired: Dictionary = {}
 var _drip_interval_s := 0.0
@@ -99,6 +100,7 @@ func launch(
 	add_to_group("gravity_projectiles")
 
 	_triggers = stream_meta.get("triggers", {}) if stream_meta.get("triggers") is Dictionary else {}
+	_hit_meta = stream_meta
 	var cb: Variant = stream_meta.get("_trigger_callback", Callable())
 	_trigger_callback = cb if cb is Callable else Callable()
 	_triggers_fired.clear()
@@ -269,7 +271,7 @@ func _execute_orb_tick() -> void:
 			continue
 
 		var orb_ctx := _DeliveryCommon.build_resolve_context("法杖驻留体", true, _hv_wet_max_mult, {"hit_from": origin})
-		InteractionResolver.resolve(target, _tick_effects, orb_ctx)
+		_DeliveryCommon.resolve_hit(_hit_meta, target, _tick_effects, orb_ctx)
 		var out_dir := Vector3(dx, 0.0, dz)
 		out_dir = out_dir.normalized() if out_dir.length_squared() > 0.0001 else _dir
 		if _gust_per_tick > 0.001:

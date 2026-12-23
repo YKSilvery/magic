@@ -915,10 +915,12 @@ func _ground_move(delta: float) -> void:
 		velocity.z *= h_damp
 		_knockback_airborne = false
 		gravity_motion.slide(self)
+		_knockback_velocity = AlchemicalForces.resolve_wall_impact(self, _knockback_velocity)
 		return
 	if _knockback_airborne:
 		velocity.y -= GameConfig.GRAVITY * delta
 		gravity_motion.slide(self)
+		_knockback_velocity = AlchemicalForces.resolve_wall_impact(self, _knockback_velocity)
 		if is_on_wall():
 			_knockback_velocity = Vector3.ZERO
 		if is_on_floor() and velocity.y <= 0.0:
@@ -926,6 +928,7 @@ func _ground_move(delta: float) -> void:
 		return
 	velocity.y = -0.45 if is_on_floor() else velocity.y - GameConfig.GRAVITY * delta
 	gravity_motion.slide(self)
+	_knockback_velocity = AlchemicalForces.resolve_wall_impact(self, _knockback_velocity)
 	if kb_active:
 		if is_on_wall():
 			_knockback_velocity = Vector3.ZERO
@@ -1543,6 +1546,9 @@ func apply_interaction(accepted: Dictionary, context: Dictionary) -> Dictionary:
 
 func _drop_rewards() -> void:
 	get_tree().call_group("world_loot_spawners", "spawn_burst_loot", "mat_beetle_shell", 1, global_position)
+	_drop_variant_rewards()
+
+func _drop_variant_rewards() -> void:
 	_drop_back_bottle()
 	get_tree().call_group("world_controller", "notify_giant_beetle_killed")
 

@@ -313,7 +313,7 @@ func _test_wand_assembly_ui_audit() -> void:
 		var txt := _WandAssemblyUI._format_coupler_ports(triple_spec, rot)
 		var up_rot := String(_WandAssemblyUI.PORT_DIR_NAMES[WandAssembly.rotate_dir(WandAssembly.DIR_UP, rot)])
 		var down_rot := String(_WandAssemblyUI.PORT_DIR_NAMES[WandAssembly.rotate_dir(WandAssembly.DIR_DOWN, rot)])
-		_check(txt.contains("%s（命中）" % up_rot) and txt.contains("%s（结束）" % down_rot),
+		_check(txt.contains("%s（命中）" % up_rot) and txt.contains("%s（消散）" % down_rot),
 			"coupler_triple rot=%d tooltip has %s(on_hit) & %s(on_expire) (got %s)" % [rot, up_rot, down_rot, txt])
 
 	var fc_spec := _WandAssemblyUI._get_ui_module_spec("mod_flame_core")
@@ -484,8 +484,8 @@ func _test_developer_console_test_modules() -> void:
 
 	# Verify exact rarity counts from WandModuleCatalog + STARTER_IDS (matching _test_modules_command logic)
 	var expected_counts := {
-		"craftable": 5,
-		"common": 18,
+		"craftable": 6,
+		"common": 17,
 		"uncommon": 22,
 		"rare": 13,
 		"all": 58,
@@ -517,11 +517,11 @@ func _test_developer_console_test_modules() -> void:
 		_check(out.contains("共 %d 件" % exp_n) and out.contains("背包 %d 件" % exp_n),
 			"console.execute(test_modules %s) reports 共 %d 件 & 背包 %d 件 (got %s)" % [rarity, exp_n, exp_n, out])
 
-	# Default (no arg) -> common (18)
+	# Default (no arg) -> common (17)
 	g.inventory.reset()
 	var out_def := console.execute(PackedStringArray(["test_modules"]))
-	_check(out_def.contains("共 18 件") and out_def.contains("背包 18 件"),
-		"console.execute(test_modules) defaults to common 18 (got %s)" % out_def)
+	_check(out_def.contains("共 17 件") and out_def.contains("背包 17 件"),
+		"console.execute(test_modules) defaults to common 17 (got %s)" % out_def)
 
 	# Case-insensitive
 	g.inventory.reset()

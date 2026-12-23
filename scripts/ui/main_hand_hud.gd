@@ -27,13 +27,18 @@ const BROKEN_BAR_COLOR := Color(0.82, 0.28, 0.22, 0.95)
 var inventory: Inventory
 var inventory_mode: bool = false
 var _hotbar_row: HBoxContainer
+var _slot_tip: HoverTooltip
+var _inventory_drag_source: ItemInstance
+var _tip_slot := -1
+var _tip_info := {}
+var _tip_crack_seconds: Array[int] = []
+var _last_charge := 0.0
 var _slot_nodes: Array[Dictionary] = []
 var _menu := VBoxContainer.new()
 var _use := Button.new()
 var _mortar := Button.new()
 var _assemble := Button.new()
 var _shown_item: ItemInstance
-var _liquid_drag_source: ItemInstance = null
 
 var _drag_press_active: bool = false
 var _drag_active: bool = false
@@ -74,6 +79,9 @@ func _ready() -> void:
 	_mortar.text = "捣药"
 	_assemble.text = "装配"
 	_menu.hide()
+	_slot_tip = HoverTooltip.new()
+	_slot_tip.top_level = true
+	add_child(_slot_tip)
 
 	visibility_changed.connect(func():
 		_menu.hide()
@@ -147,6 +155,8 @@ func _rebuild_slot_nodes(count: int) -> void:
 	_hotbar_row.offset_right = total_w * 0.5
 
 func set_inventory_mode(enabled: bool) -> void:
+	if inventory_mode == enabled:
+		return
 	inventory_mode = enabled
 	if enabled:
 		_menu.hide()
@@ -161,8 +171,8 @@ func hotbar_slot_at(global_pos: Vector2) -> int:
 			return int(entry["slot_index"])
 	return -1
 
-func set_liquid_drag_source(source: ItemInstance) -> void:
-	_liquid_drag_source = source if Grid.is_liquid_drag_source(source) else null
+func set_inventory_drag_source(source: ItemInstance) -> void:
+	_inventory_drag_source = source
 	refresh()
 
 func set_drag_ghost_hint(symbol_id: String, border_color: Color = Color(0, 0, 0, 0), snap_center: Vector2 = Vector2(-1, -1)) -> void:
@@ -334,6 +344,7 @@ func get_slot_count() -> int:
 	return _slot_nodes.size()
 
 func refresh() -> void:
+	_tip_slot = -1
 	if _hotbar_row == null:
 		return
 	var slot_count := inventory.get_hotbar_size() if inventory != null else 1
@@ -373,7 +384,7 @@ func refresh() -> void:
 
 		var bg := SLOT_BACKGROUND if is_active else INACTIVE_BACKGROUND
 		var edge := SELECTED_EDGE if is_active else INACTIVE_EDGE
-		if Grid.is_compatible_liquid_target(_liquid_drag_source, item):
+		if Grid.is_compatible_liquid_target(_inventory_drag_source, item):
 			var hl_col := Grid.LIQUID_HIGHLIGHT_WAND_COLOR if (def != null and (def.is_wand() or def.is_chargeable_weapon())) else Grid.LIQUID_HIGHLIGHT_COLOR
 			bg = bg.lerp(hl_col, 0.22)
 			edge = hl_col
@@ -396,7 +407,7 @@ func refresh() -> void:
 		else:
 			panel.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 
-		panel.tooltip_text = _build_slot_tooltip(item, def, slot_idx, is_active, slot_count)
+		panel.accessibility_name = def.display_name if def != null else "空槽位"
 		inner.queue_redraw()
 
 func _build_slot_tooltip(item: ItemInstance, def: ItemDefinition, slot_idx: int, is_active: bool, slot_count: int) -> String:
@@ -415,11 +426,40 @@ func _build_slot_tooltip(item: ItemInstance, def: ItemDefinition, slot_idx: int,
 			lines.append("点击敌人追击并横扫")
 			if def.is_chargeable_weapon():
 				lines.append(item.get_inspection_contents())
-		elif not is_active:
-			lines.append(def.display_name)
+		else:
+			lines.append(def.description)
 	if slot_count > 1 and not is_active:
 		lines.append("点击或按 %d 切换至主手" % (slot_idx + 1))
 	return "\n".join(lines)
+
+func _process(_dt: float) -> void:
+	if inventory != null and inventory.manual_charge != _last_charge:
+		_last_charge = inventory.manual_charge
+		_redraw_charge()
+	if is_visible_in_tree() and inventory != null and not _menu.visible and not _drag_press_active and _inventory_drag_source == null:
+		var hovered := get_viewport().gui_get_hovered_control()
+		for entry in _slot_nodes:
+			if entry.panel != hovered:
+				continue
+			var item := inventory.get_hotbar_item(entry.slot_index)
+			if item != null and item.get_def() != null:
+				# Re-evaluate the circuit only on inventory changes or a visible timer tick.
+				var seconds := ItemInstance.get_crack_seconds(item)
+				if _tip_slot != entry.slot_index or seconds != _tip_crack_seconds:
+					_tip_slot = entry.slot_index
+					_tip_crack_seconds = seconds
+					_tip_info = {
+						"title": item.get_def().display_name,
+						"body": _build_slot_tooltip(item, item.get_def(), _tip_slot, _tip_slot == inventory.active_hotbar_index, _slot_nodes.size()),
+						"property_entries": ItemInstance.describe_component_entries(item.get_contents_unit_effects()),
+					}
+				var bounds := get_viewport_rect()
+				bounds.end.y = _hotbar_row.get_global_rect().position.y - 6
+				var anchor := hovered.get_global_rect().get_center()
+				_slot_tip.show_info(_tip_info, true, anchor, null, bounds)
+				return
+	if _slot_tip.visible:
+		_slot_tip.hide_tooltip()
 
 func _redraw_charge() -> void:
 	if inventory.active_hotbar_index < _slot_nodes.size() and inventory.active_hotbar_index >= 0:
@@ -436,6 +476,10 @@ func _draw_indicators(slot_idx: int) -> void:
 		return
 	var inner: Control = _slot_nodes[slot_idx]["inner"]
 	var is_active := slot_idx == inventory.active_hotbar_index
+	if is_active and def.is_wand() and inventory.manual_charge > 0.0:
+		var charge_width := inner.size.x - 12.0
+		inner.draw_rect(Rect2(6, 3, charge_width, 4), Color("#393338"))
+		inner.draw_rect(Rect2(6, 3, charge_width * inventory.manual_charge, 4), Color("#ffda70") if inventory.manual_charge < 1.0 else Color.WHITE)
 	if is_active and def.is_wand() and inventory.is_wand_charged() and not item.is_broken():
 		var assembly: Dictionary = item.states.get(WandAssembly.STATE_KEY, {})
 		for part in assembly.get("modules", []):

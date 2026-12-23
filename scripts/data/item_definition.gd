@@ -77,7 +77,7 @@ func get_inspection_properties() -> PackedStringArray:
 	if is_mortar_tool:
 		result.append("可捣药 · 效率 %d%%" % roundi(mortar_efficiency * 100.0))
 	if is_melee():
-		result.append("近战横扫 · 伤害 %s · 点击敌人攻击" % String.num(InteractionResolver.damage_points(float(actions.get("damage_strength", 0.0))), 2))
+		result.append("近战横扫 · 直接伤害 %s · 点击敌人攻击" % String.num(InteractionResolver.damage_points(float(actions.get("damage_strength", 0.0))), 2))
 	if is_wand():
 		result.append("法杖 · 主手右键向光标发射")
 		result.append("装配: 引液回路（弹匣装瓶）")

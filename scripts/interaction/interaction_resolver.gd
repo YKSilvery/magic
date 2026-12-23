@@ -104,7 +104,7 @@ static func dose_effects(sample: Dictionary, context: Dictionary) -> Dictionary:
 		var total_units := Mixture.total(sample)
 		if not is_finite(total_units) or total_units <= 0.0:
 			return {}
-		var override: Dictionary = context[ItemInstance.DISTILLED_EFFECTS_STATE]
+		var override := Mixture.canonical_properties(context[ItemInstance.DISTILLED_EFFECTS_STATE])
 		var distilled := {}
 		for channel in override:
 			var amount := float(override[channel]) * total_units

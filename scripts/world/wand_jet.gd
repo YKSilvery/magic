@@ -15,6 +15,7 @@ const HOMING_STEP_LEN := 0.45
 var _caster: CollisionObject3D
 var _effects: Dictionary = {}
 var _triggers: Dictionary = {}
+var _hit_meta: Dictionary = {}
 var _trigger_callback: Callable = Callable()
 var _triggers_fired: Dictionary = {}
 var _hv_wet_max_mult := 1.0
@@ -36,6 +37,7 @@ func launch(
 	var profile: Dictionary = WAND_BOLT.cast_profile(sample, ancient, effect_context, stream_meta)
 	_effects = InteractionResolver.actor_effects(profile.effects)
 	_triggers = stream_meta.get("triggers", {}) if stream_meta.get("triggers") is Dictionary else {}
+	_hit_meta = stream_meta
 	var cb: Variant = stream_meta.get("_trigger_callback", Callable())
 	_trigger_callback = cb if cb is Callable else Callable()
 	_triggers_fired.clear()
@@ -195,7 +197,7 @@ func _raycast_env_wall(space: PhysicsDirectSpaceState3D, from: Vector3, to: Vect
 
 func _apply_jet_hit(enemy: Node3D, start: Vector3, hit_dir: Vector3, push_strength: float, gust_strength: float) -> void:
 	var jet_ctx := _DeliveryCommon.build_resolve_context("法杖高压射流", true, _hv_wet_max_mult, {"hit_from": start})
-	InteractionResolver.resolve(enemy, _effects, jet_ctx)
+	_DeliveryCommon.resolve_hit(_hit_meta, enemy, _effects, jet_ctx)
 	if gust_strength > 0.01:
 		ALCHEMICAL_FORCES.apply_gust_impulse(enemy, hit_dir, gust_strength, false)
 	var flat_dir := Vector3(hit_dir.x, 0.0, hit_dir.z)

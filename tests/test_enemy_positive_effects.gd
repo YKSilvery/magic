@@ -51,6 +51,8 @@ func _run() -> void:
 		enemy.set_physics_process(false)
 		enemy.set_process(false)
 		arena.add_child(enemy)
+		if ename == "AncientPatroller":
+			enemy.call("setup")
 		# Unseal AncientLaserPillar if sealed by default
 		if ename == "AncientLaserPillar" and enemy.has_method("unseal"):
 			enemy.call("unseal")
@@ -90,7 +92,7 @@ func _run() -> void:
 		_check(healed_hp > max_hp * 0.70 and healed_hp <= max_hp + 0.01,
 			"%s: tick_status_effects heals HP from heal_fraction (%.2f -> %.2f / %.2f)" % [ename, max_hp * 0.5, healed_hp, max_hp])
 
-		# 4. recovery channel (from mod_loan / mod_conv_heal_dmg) also heals enemy
+		# 4. Legacy recovery input still heals enemies
 		enemy.get("effects").call("reset")
 		enemy.set("hp", max_hp * 0.4)
 		InteractionResolver.resolve(enemy, {"recovery": 0.30}, {"source": "测试", "direct": true})
@@ -138,7 +140,7 @@ func _run() -> void:
 		"mod_loan lethal burst kills enemy without reviving or queueing recovery")
 	beetle.queue_free()
 
-	# 7. Player SlimeStats also accepts recovery channel (so mod_loan / mod_conv_heal_dmg can heal allies/self)
+	# 7. Player SlimeStats also accepts legacy recovery input
 	var stats := SlimeStatsScript.new()
 	stats.mass = 60.0
 	InteractionResolver.resolve(stats, {"recovery": 0.20}, {"source": "法杖奶枪", "direct": true})
@@ -146,6 +148,8 @@ func _run() -> void:
 	for _t in range(12):
 		stats.tick(1.0)
 	_check(stats.mass > 78.0, "SlimeStats heals mass from recovery channel (60.0 -> %.2f)" % stats.mass)
+
+	stats.free()
 
 	# 8. TrainingDummy accepts positive recovery
 	var dummy: Node3D = TrainingDummyScene.instantiate()

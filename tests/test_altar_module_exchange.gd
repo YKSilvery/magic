@@ -1,7 +1,7 @@
 extends SceneTree
 
 const CRYSTAL := "cognition_crystal"
-const SOURCE := "mod_delay_025"
+const SOURCE := "mod_extend"
 
 var failures := 0
 
@@ -19,7 +19,7 @@ func _initialize() -> void:
 	quit(int(failures > 0))
 
 func _test_catalog(inv: Inventory) -> void:
-	for id in ["pipe_straight", "pipe_elbow", "pipe_tee", "pipe_cross", "coupler_dual"]:
+	for id in ["pipe_straight", "pipe_elbow", "pipe_tee", "pipe_cross", "coupler_dual", "mod_delay_025"]:
 		inv.reset()
 		inv.add_item(id, 1)
 		inv.add_item(CRYSTAL, 1)

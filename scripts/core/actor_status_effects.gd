@@ -38,18 +38,18 @@ const PROPERTY_ALIASES := {
 	InteractionResolver.SHOCK: PARALYZE,
 }
 const DISPLAY := {
-	RECOVERY: ["持续恢复", "剩余恢复比例按标准质量换算，基础速度为每秒恢复 2 kg。", "buff_recovery"],
-	AGILITY: ["敏捷", "提升移动速度、跳跃距离和高度。", "buff_agility"],
-	ADHESION: ["黏附", "降低移动和跳跃能力，并减缓其他状态的衰减。", "buff_adhesion"],
-	WET: ["潮湿", "体表附着水分，可缩短燃烧时间并延缓霜冻消退。", "buff_wet"],
-	BURNING: ["燃烧", "燃烧强度随时间衰退，易燃与潮湿会改变持续时间。", "buff_burning"],
-	FROST: ["霜冻", "体表凝结寒霜，大幅降低移动速度并持续造成冻伤；潮湿会延缓消退，燃烧会加速融化。", "buff_frost"],
-	FLAMMABLE: ["易燃", "体表附着燃料，可延长燃烧时间。", "category_fuel"],
-	BRITTLE: ["脆蚀", "受到的所有伤害按浓度提高，满浓度时最高提升至 1.5 倍。", "buff_brittle"],
-	ARMOR: ["护甲", "受到的所有伤害按浓度降低，满浓度时最低降至 0.6 倍。", "buff_armor"],
-	BLIND: ["失明", "大幅遮蔽视野并缩小感知范围。", "buff_blind"],
-	GRAVITY: ["重力", "降低移速与跳跃，吸引附近的生物、物品和弹幕。逆着引力仍可移动。", "buff_gravity"],
-	PARALYZE: ["麻痹", "受电击麻痹，暂时完全无法移动或行动。", "buff_paralyze"],
+	RECOVERY: ["恢复", "逐渐恢复质量，基础速度为每秒 2 kg。黏附会减慢恢复速度。", "buff_recovery"],
+	AGILITY: ["敏捷", "跑得更快，跳得更远、更高。", "buff_agility"],
+	ADHESION: ["黏附", "跑得更慢，跳得更近、更低。身上的其他状态消退得更慢。", "buff_adhesion"],
+	WET: ["潮湿", "缩短燃烧时间，让霜冻持续更久。", "buff_wet"],
+	BURNING: ["燃烧", "持续灼伤目标。易燃让火烧得更久，潮湿和霜冻会加快灭火。", "buff_burning"],
+	FROST: ["霜冻", "持续冻伤目标，减慢移动并削弱跳跃。潮湿让霜冻持续更久，燃烧会加快解冻。", "buff_frost"],
+	FLAMMABLE: ["易燃", "被点燃后，燃烧持续更久。", "category_fuel"],
+	BRITTLE: ["脆蚀", "受到的伤害增加，最多增加 50%。", "buff_brittle"],
+	ARMOR: ["护甲", "受到的伤害减少，最多减少 40%。", "buff_armor"],
+	BLIND: ["失明", "缩小玩家的视野，让敌人更难发现远处的目标。", "buff_blind"],
+	GRAVITY: ["重力", "减慢移动，削弱跳跃，把附近的生物、物品和飞弹吸向自己。", "buff_gravity"],
+	PARALYZE: ["麻痹", "暂时无法移动、跳跃或攻击。", "buff_paralyze"],
 }
 const MOVEMENT := "movement"
 const JUMP_HORIZONTAL := "jump_horizontal"
@@ -338,7 +338,7 @@ func get_effective_jump_ability() -> float:
 func describe() -> String:
 	var lines := PackedStringArray()
 	if _recovery > 0.0:
-		lines.append("持续恢复 %.1f%% · 剩余 %.1f 秒" % [_recovery * 100.0, get_seconds_remaining(RECOVERY)])
+		lines.append("还可恢复 %.1f%% · 剩余 %.1f 秒" % [_recovery * 100.0, get_seconds_remaining(RECOVERY)])
 	var agility := get_strength(AGILITY)
 	if agility > 0.0:
 		lines.append("敏捷 %.0f%% · 剩余 %.1f 秒" % [agility * 100.0, get_seconds_remaining(AGILITY)])

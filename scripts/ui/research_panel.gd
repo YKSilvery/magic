@@ -40,7 +40,7 @@ func _ready() -> void:
 	var row := HBoxContainer.new()
 	column.add_child(row)
 	_heading = Workshop.label(row, "构件转换", 18, Style.INK)
-	var tip := Workshop.label(row, "按住 Shift 查看性质", 15, Style.MUTED)
+	var tip := Workshop.label(row, "悬停查看性质", 15, Style.MUTED)
 	tip.size_flags_horizontal = SIZE_EXPAND_FILL
 	tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_board = Control.new()

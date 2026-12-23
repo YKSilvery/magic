@@ -116,7 +116,9 @@ func _test_harvestable_prop_leaf_cache_and_sound() -> void:
 	tree.queue_free()
 
 func _test_game_root_prewarm_references() -> void:
-	var src := FileAccess.get_file_as_string("res://scripts/main/game_root.gd")
+	var game := FileAccess.get_file_as_string("res://scripts/main/game_root.gd")
+	_assert(game.contains("PipelineWarmup.prepare("), "GameRoot invokes the runtime prewarm pass")
+	var src := FileAccess.get_file_as_string("res://scripts/visual/runtime_pipeline_warmup.gd")
 	_assert(src.contains("HarvestableProp.get_shared_leaf_material()"), "GameRoot prewarms HarvestableProp shared leaf material")
 	_assert(src.contains("HarvestableProp.get_leaf_quad_mesh()"), "GameRoot prewarms HarvestableProp shared leaf mesh")
 	_assert(src.contains("impact_dust.gdshader"), "GameRoot prewarms WorldParticles impact_dust MultiMesh shader")

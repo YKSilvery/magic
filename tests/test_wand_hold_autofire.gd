@@ -149,6 +149,20 @@ func _run() -> void:
 	game.inventory_ui.close_panel()
 	await _frames(2)
 
+	# The same RMB must wait for release only when a connected charge tube is present.
+	await _wait_ms(350)
+	WandAssembly.remove_module_at(wand, 2, 1)
+	WandAssembly.place_module(wand, "mod_charge", 2, 1, 0)
+	var before_charge := _get_cast_counter(wand)
+	_aim_and_right_button(true)
+	await _frames(100)
+	_check(game.inventory.manual_charge == 1.0 and _get_cast_counter(wand) == before_charge, "Held charge reaches the cap without firing")
+	_aim_and_right_button(false)
+	await _frames(2)
+	_check(game.inventory.manual_charge == 0.0 and _get_cast_counter(wand) == before_charge + 1, "Releasing fires once and resets charge")
+	WandAssembly.remove_module_at(wand, 2, 1)
+	WandAssembly.place_module(wand, "pipe_straight", 2, 1, 0)
+
 	# 5. Switching hotbar slot away from wand stops autofiring
 	var axe := ItemInstance.new("crude_axe", 1)
 	game.inventory.add_instance(axe)

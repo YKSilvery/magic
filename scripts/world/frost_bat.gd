@@ -986,6 +986,7 @@ func _physics_process(delta: float) -> void:
 		var prev_vel := velocity
 		velocity = _knockback_velocity
 		move_and_slide()
+		_knockback_velocity = AlchemicalForces.resolve_wall_impact(self, _knockback_velocity)
 		_enforce_above_water()
 		velocity = prev_vel
 		_knockback_velocity = _knockback_velocity.move_toward(Vector3.ZERO, 14.0 * delta)

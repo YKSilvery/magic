@@ -30,6 +30,7 @@ func _run_all() -> void:
 	_test_batch1_effect_ops()
 	_test_batch1_assembly_and_consumption()
 	_test_purify_routing()
+	_test_unified_recovery()
 
 	print("test_wand_modules_catalog_and_batch1: checks=%d failures=%d" % [_checks, _failures])
 	quit(1 if _failures > 0 else 0)
@@ -164,8 +165,8 @@ func _test_catalog_and_database_integrity() -> void:
 		elif r == _WandModuleCatalog.RARITY_RARE:
 			rare_ids.append(id)
 
-	_check(int(rarity_counts[_WandModuleCatalog.RARITY_CRAFTABLE]) == 5, "5 craftable modules (got %d)" % int(rarity_counts[_WandModuleCatalog.RARITY_CRAFTABLE]))
-	_check(int(rarity_counts[_WandModuleCatalog.RARITY_COMMON]) == 18, "18 common modules (got %d)" % int(rarity_counts[_WandModuleCatalog.RARITY_COMMON]))
+	_check(int(rarity_counts[_WandModuleCatalog.RARITY_CRAFTABLE]) == 6, "6 craftable modules (got %d)" % int(rarity_counts[_WandModuleCatalog.RARITY_CRAFTABLE]))
+	_check(int(rarity_counts[_WandModuleCatalog.RARITY_COMMON]) == 17, "17 common modules (got %d)" % int(rarity_counts[_WandModuleCatalog.RARITY_COMMON]))
 	_check(int(rarity_counts[_WandModuleCatalog.RARITY_UNCOMMON]) == 22, "22 uncommon modules (got %d)" % int(rarity_counts[_WandModuleCatalog.RARITY_UNCOMMON]))
 	_check(int(rarity_counts[_WandModuleCatalog.RARITY_RARE]) == 13, "13 rare modules (got %d)" % int(rarity_counts[_WandModuleCatalog.RARITY_RARE]))
 
@@ -225,18 +226,18 @@ func _test_batch1_effect_ops() -> void:
 		"mod_concentrate scales burning by 1.5x")
 
 	# mod_purify: keeps only highest concentration channel
-	var mix_sample := {"bubble_water": 0.10} # wet: 0.50, damage_strength: 0.20, adhesion: 0.20
+	var mix_sample := {"bubble_water": 0.10} # wet: 0.50, damage_strength: 0.35, adhesion: 0.20
 	var purified := _WandBolt.cast_profile(mix_sample, false, {}, {"effect_ops": _spec_ops("mod_purify")})
 	_check(purified.effects.size() == 1 and purified.effects.has("wet"),
 		"mod_purify keeps only highest concentration channel (wet)")
-	_check(_approx(float(purified.effects.get("wet", 0.0)), 0.05),
-		"mod_purify preserves wet magnitude (0.05)")
+	_check(_approx(float(purified.effects.get("wet", 0.0)), 0.072),
+		"mod_purify reclaims 40% into wet magnitude (0.072)")
 
 	# mod_loan: +50% damage + +100% recovery directly, even on plain water
 	var loan_water := _WandBolt.cast_profile(water_sample, false, {}, {"effect_ops": _spec_ops("mod_loan")})
 	_check(_approx(float(loan_water.effects.get("damage_strength", 0.0)), 0.5 * 0.10 * _WandBolt.DIRECT_DAMAGE_MULTIPLIER),
 		"mod_loan adds +50% damage_strength on plain water (with direct damage mult)")
-	_check(_approx(float(loan_water.effects.get("recovery", 0.0)), 1.0 * 0.10),
+	_check(_approx(float(loan_water.effects.get("heal_fraction", 0.0)), 1.0 * 0.10),
 		"mod_loan adds +100% recovery on plain water")
 
 	# mod_chaos: adds +50% of a valid alchemical property
@@ -270,7 +271,7 @@ func _test_batch1_effect_ops() -> void:
 	_check(_approx(float(purity_fail.effects.get("frost", 0.0)), 0.80 * 0.10),
 		"mod_purity_res applies 1.0x when 2 properties >= 1%")
 
-	# mod_cocktail_res: +20% per property >= 15%; ignores <15% trace so 1% spike cannot exploit
+	# mod_cocktail_res: +15% per property >= 15%; ignores <15% trace so 1% spike cannot exploit
 	var cocktail_ctx := {ItemInstance.DISTILLED_EFFECTS_STATE: {
 		"frost": 0.40,
 		"burning": 0.30,
@@ -279,14 +280,14 @@ func _test_batch1_effect_ops() -> void:
 		"shock": 0.10,
 	}}
 	var cocktail_prof := _WandBolt.cast_profile(water_sample, false, cocktail_ctx, {"effect_ops": _spec_ops("mod_cocktail_res")})
-	# Exactly 3 properties >= 15% => 1.0 + 3 * 0.20 = 1.60x
-	_check(_approx(float(cocktail_prof.effects.get("frost", 0.0)), 0.40 * 0.10 * 1.60),
-		"mod_cocktail_res gives 1.60x for 3 properties >= 15% and ignores 1%/10% traces")
+	# Exactly 3 properties >= 15% => 1.0 + 3 * 0.15 = 1.45x
+	_check(_approx(float(cocktail_prof.effects.get("frost", 0.0)), 0.40 * 0.10 * 1.45),
+		"mod_cocktail_res gives 1.45x for 3 properties >= 15% and ignores 1%/10% traces")
 	var cocktail_trace_only_ctx := {ItemInstance.DISTILLED_EFFECTS_STATE: {"frost": 0.50, "wet": 0.01}}
 	var cocktail_one := _WandBolt.cast_profile(water_sample, false, cocktail_trace_only_ctx, {"effect_ops": _spec_ops("mod_cocktail_res")})
-	# Only 1 property >= 15% => 1.20x (not 1.40x)
-	_check(_approx(float(cocktail_one.effects.get("frost", 0.0)), 0.50 * 0.10 * 1.20),
-		"mod_cocktail_res ignores 1% spike (1.20x, not 1.40x)")
+	# Only 1 property >= 15% => 1.15x (not 1.30x)
+	_check(_approx(float(cocktail_one.effects.get("frost", 0.0)), 0.50 * 0.10 * 1.15),
+		"mod_cocktail_res ignores 1% spike (1.15x, not 1.30x)")
 
 	# Conversions
 	# mod_conv_wet_frost: wet -> frost
@@ -297,20 +298,20 @@ func _test_batch1_effect_ops() -> void:
 	# mod_conv_adh_flam: adhesion -> flammable
 	var adh_sample := {"adhesion_juice": 0.10}
 	var c_af := _WandBolt.cast_profile(adh_sample, false, {}, {"effect_ops": _spec_ops("mod_conv_adh_flam")})
-	_check(not c_af.effects.has("adhesion") and _approx(float(c_af.effects.get("flammable", 0.0)), 0.10),
+	_check(_approx(c_af.effects.adhesion, 0.05) and _approx(float(c_af.effects.get("flammable", 0.0)), 0.115),
 		"mod_conv_adh_flam converts adhesion -> flammable")
 
 	# mod_conv_flam_burn: flammable -> burning
 	var flam_sample := {"fuel": 0.10}
 	var c_fb := _WandBolt.cast_profile(flam_sample, false, {}, {"effect_ops": _spec_ops("mod_conv_flam_burn")})
-	_check(not c_fb.effects.has("flammable") and _approx(float(c_fb.effects.get("burning", 0.0)), 0.10),
+	_check(not c_fb.effects.has("flammable") and _approx(float(c_fb.effects.get("burning", 0.0)), 0.16),
 		"mod_conv_flam_burn converts flammable -> burning")
 	_check(bool(c_fb.fire), "mod_conv_flam_burn sets profile.fire = true")
 
 	# Chained conversion: adhesion -> flammable -> burning
 	var chained_ops := _spec_ops("mod_conv_adh_flam") + _spec_ops("mod_conv_flam_burn")
 	var c_chain := _WandBolt.cast_profile(adh_sample, false, {}, {"effect_ops": chained_ops})
-	_check(not c_chain.effects.has("adhesion") and not c_chain.effects.has("flammable") and _approx(float(c_chain.effects.get("burning", 0.0)), 0.10),
+	_check(_approx(c_chain.effects.adhesion, 0.05) and not c_chain.effects.has("flammable") and _approx(float(c_chain.effects.get("burning", 0.0)), 0.1825),
 		"chained mod_conv_adh_flam + mod_conv_flam_burn converts adhesion -> flammable -> burning")
 
 	# mod_conv_burn_shock: burning -> shock
@@ -322,7 +323,7 @@ func _test_batch1_effect_ops() -> void:
 	# mod_conv_heal_dmg: recovery <-> damage_strength swap
 	var swap_ctx := {ItemInstance.DISTILLED_EFFECTS_STATE: {"recovery": 0.80, "damage_strength": 0.30}}
 	var c_swap := _WandBolt.cast_profile(water_sample, false, swap_ctx, {"effect_ops": _spec_ops("mod_conv_heal_dmg")})
-	_check(_approx(float(c_swap.effects.get("recovery", 0.0)), 0.30 * 0.10),
+	_check(_approx(float(c_swap.effects.get("heal_fraction", 0.0)), 0.30 * 0.10),
 		"mod_conv_heal_dmg swaps damage_strength -> recovery")
 	_check(_approx(float(c_swap.effects.get("damage_strength", 0.0)), 0.80 * 0.10 * _WandBolt.DIRECT_DAMAGE_MULTIPLIER),
 		"mod_conv_heal_dmg swaps recovery -> damage_strength")
@@ -399,30 +400,30 @@ func _test_batch1_assembly_and_consumption() -> void:
 	_check(_approx(float(d_hf["dose_units"]), 0.20), "mod_high_flow doubles dose_units (0.10 -> 0.20)")
 	_check(_approx(float(d_hf["kinematics"]["speed_mult"]), 0.5), "mod_high_flow halves speed_mult (0.5)")
 
-	# --- mod_throttle: 0.6x cd, 0.65x dose, 0.75x range ---
+	# --- mod_throttle: 0.5x cd, 0.55x dose, 1.0x range ---
 	var eval_th := WandAssembly.evaluate_circuit(_make_single_inlet_wand(["mod_throttle"]))
 	var plan_th: Dictionary = eval_th["cast_plan"]
 	var d_th: Dictionary = (plan_th["deliveries"] as Array)[0]
-	_check(_approx(float(plan_th["cooldown_mult"]), 0.6), "mod_throttle sets cooldown_mult == 0.6")
-	_check(_approx(float(d_th["dose_units"]), 0.065), "mod_throttle sets dose_units == 0.065")
-	_check(_approx(float(d_th["kinematics"]["range_mult"]), 0.75), "mod_throttle sets range_mult == 0.75")
+	_check(_approx(float(plan_th["cooldown_mult"]), 0.5), "mod_throttle sets cooldown_mult == 0.5")
+	_check(_approx(float(d_th["dose_units"]), 0.055), "mod_throttle sets dose_units == 0.055")
+	_check(_approx(float(d_th["kinematics"]["range_mult"]), 1.0), "mod_throttle sets range_mult == 1.0")
 
 	# --- mod_delay_025: +0.25s delay ---
 	var eval_del := WandAssembly.evaluate_circuit(_make_single_inlet_wand(["mod_delay_025"]))
 	var d_del: Dictionary = (eval_del["cast_plan"]["deliveries"] as Array)[0]
 	_check(_approx(float(d_del["delay_s"]), 0.25), "mod_delay_025 sets delay_s == 0.25")
 
-	# --- mod_charge: +0.8s delay, 0.75x speed, 1.45x potency ---
+	# --- mod_charge: +0.0s delay, 1.0x speed, 1.0x potency ---
 	var eval_chg := WandAssembly.evaluate_circuit(_make_single_inlet_wand(["mod_charge"]))
 	var d_chg: Dictionary = (eval_chg["cast_plan"]["deliveries"] as Array)[0]
-	_check(_approx(float(d_chg["delay_s"]), 0.8), "mod_charge sets delay_s == 0.8")
-	_check(_approx(float(d_chg["kinematics"]["speed_mult"]), 0.75), "mod_charge sets speed_mult == 0.75")
-	_check(_approx(float(d_chg["potency_mult"]), 1.45), "mod_charge sets potency_mult == 1.45")
+	_check(_approx(float(d_chg["delay_s"]), 0.0), "mod_charge sets delay_s == 0.0")
+	_check(_approx(float(d_chg["kinematics"]["speed_mult"]), 1.0), "mod_charge sets speed_mult == 1.0")
+	_check(_approx(float(d_chg["potency_mult"]), 1.0), "mod_charge sets potency_mult == 1.0")
 
-	# --- mod_heavy_hit: 0.4x speed, +100% gust, 1.5x damage ---
+	# --- mod_heavy_hit: 0.65x speed, +100% gust, 1.5x damage ---
 	var eval_hh := WandAssembly.evaluate_circuit(_make_single_inlet_wand(["mod_heavy_hit"], {"magic_glycerin": 1.0}))
 	var d_hh: Dictionary = (eval_hh["cast_plan"]["deliveries"] as Array)[0]
-	_check(_approx(float(d_hh["kinematics"]["speed_mult"]), 0.4), "mod_heavy_hit sets speed_mult == 0.4")
+	_check(_approx(float(d_hh["kinematics"]["speed_mult"]), 0.65), "mod_heavy_hit sets speed_mult == 0.65")
 	var hh_prof := _WandBolt.cast_profile({"magic_glycerin": 0.10}, false, {}, d_hh)
 	var base_mg := _WandBolt.cast_profile({"magic_glycerin": 0.10}, false)
 	_check(_approx(float(hh_prof.effects.get("gust", 0.0)), 1.0 * 0.10), "mod_heavy_hit adds +100% gust")
@@ -516,7 +517,7 @@ func _test_batch1_assembly_and_consumption() -> void:
 	_check(_approx(before_rf - after_rf, 0.05), "mod_nutrient_reflux bottle actually loses 0.05 units")
 	var payload_rf := WandAssembly.build_delivery_payload(d_ref_full, consumed_rf["samples_by_inlet"], consumed_rf["contexts_by_inlet"])
 	var prof_rf := _WandBolt.cast_profile(payload_rf["sample"], false, payload_rf["effect_context"], d_ref_full)
-	_check(not prof_rf.effects.has("recovery"), "mod_nutrient_reflux erases recovery from delivered effects")
+	_check(not prof_rf.effects.has("heal_fraction") and not prof_rf.effects.has("recovery"), "mod_nutrient_reflux erases recovery from delivered effects")
 	_check(_approx(float(prof_rf.effects.get("frost", 0.0)), 0.5 * 0.10), "mod_nutrient_reflux preserves other effects (frost) at 100%")
 
 	var w_ref_trace := _make_single_inlet_wand(["mod_nutrient_reflux"], {"water": 1.0}, {"recovery": 0.01, "frost": 0.5})
@@ -588,9 +589,9 @@ func _test_batch1_assembly_and_consumption() -> void:
 	_check(salvo.cast_plan.deliveries.size() == 3, "Flame chamber produces three shots")
 	for i in salvo.cast_plan.deliveries.size():
 		var shot: Dictionary = salvo.cast_plan.deliveries[i]
-		_check(_approx(shot.delay_s, i * 0.16) and _approx(shot.consume_dose_units, standard * 0.60), "Staggered shots consume 60% each")
+		_check(_approx(shot.delay_s, i * 0.16) and _approx(shot.consume_dose_units, standard * 0.50), "Staggered shots consume 50% each")
 	var pressure := WandAssembly.evaluate_circuit(_make_single_inlet_wand(["mod_rhino_pressure"]))
-	_check(_approx(pressure.cast_plan.deliveries[0].dose_units, standard * 1.75) and _approx(pressure.cast_plan.cooldown_mult, 1.45), "Pressure chamber increases flow and cooldown")
+	_check(_approx(pressure.cast_plan.deliveries[0].dose_units, standard * 1.5) and _approx(pressure.cast_plan.cooldown_mult, 1.3), "Pressure chamber increases flow and cooldown")
 	var tiger := WandAssembly.evaluate_circuit(_make_single_inlet_wand(["mod_tiger_accel"]))
 	_check(_approx(tiger.cast_plan.deliveries[0].kinematics.speed_mult, 2.0), "Tiger chamber doubles bolt speed")
 	_check(_approx(tiger.cast_plan.cooldown_mult, 1.30), "Tiger chamber increases cooldown by 30%")
@@ -598,8 +599,8 @@ func _test_batch1_assembly_and_consumption() -> void:
 	_check(_approx(float((eval_v1["cast_plan"]["deliveries"] as Array)[0]["kinematics"]["speed_mult"]), 1.25),
 		"mod_speed_up sets speed_mult == 1.25")
 	var eval_v2 := WandAssembly.evaluate_circuit(_make_single_inlet_wand(["mod_high_speed"]))
-	_check(_approx(float((eval_v2["cast_plan"]["deliveries"] as Array)[0]["kinematics"]["speed_mult"]), 1.6),
-		"mod_high_speed sets speed_mult == 1.6")
+	_check(_approx(float((eval_v2["cast_plan"]["deliveries"] as Array)[0]["kinematics"]["speed_mult"]), 1.25),
+		"mod_high_speed sets speed_mult == 1.25")
 	var eval_v3 := WandAssembly.evaluate_circuit(_make_single_inlet_wand(["mod_hyper_speed"]))
 	_check(_approx(float((eval_v3["cast_plan"]["deliveries"] as Array)[0]["kinematics"]["speed_mult"]), 2.6),
 		"mod_hyper_speed sets speed_mult == 2.6")
@@ -612,3 +613,46 @@ func _test_batch1_assembly_and_consumption() -> void:
 	var kin_ex2: Dictionary = (eval_ex2["cast_plan"]["deliveries"] as Array)[0]["kinematics"]
 	_check(_approx(float(kin_ex2["range_mult"]), 1.5) and _approx(float(kin_ex2["scale_mult"]), 1.5),
 		"mod_extend_adv sets range_mult == 1.5 and scale_mult == 1.5")
+
+func _test_unified_recovery() -> void:
+	var gel := {"gel_paste": 0.1}
+	var loan := _spec_ops("mod_loan")
+	var swap := _spec_ops("mod_conv_heal_dmg")
+	var combined := _WandBolt.cast_profile(gel, false, {}, {"effect_ops": loan})
+	_check(_approx(combined.effects.heal_fraction, 0.112) and not combined.effects.has("recovery"),
+		"Gel and loan add up to one 112% recovery property")
+	var converted := _WandBolt.cast_profile(gel, false, {}, {"effect_ops": swap})
+	_check(converted.effects.size() == 1 and _approx(converted.effects.damage_strength, 0.036),
+		"Gel alone converts to 12% damage before the wand multiplier")
+	var swapped := _WandBolt.cast_profile(gel, false, {}, {"effect_ops": loan + swap})
+	_check(_approx(swapped.effects.damage_strength, 0.336) and _approx(swapped.effects.heal_fraction, 0.05),
+		"Swap uses all 112% recovery and converts loan damage back to recovery")
+	var pure := _WandBolt.cast_profile(gel, false, {}, {"effect_ops": swap + swap + _spec_ops("mod_purity_res")})
+	_check(pure.effects.size() == 1 and _approx(pure.effects.heal_fraction, 0.012 * 1.65),
+		"Double swap returns gel to one property for purity resonance")
+	var legacy := {"heal_fraction": 0.12, "recovery": 0.40}
+	var entries := ItemInstance.describe_component_entries(legacy)
+	_check(entries.size() == 1 and entries[0].label == "恢复" and entries[0].value_text == "52%" and legacy.size() == 2,
+		"Both old keys produce one recovery line without mutating the input")
+	var old_sample := {'solution:[0.45,{"recovery":0.12}]': 1.0}
+	_check(InteractionResolver.dose_effects(old_sample, {}) == {"heal_fraction": 0.12},
+		"Legacy bottled solution uses the same property as gel")
+	for sample in [
+		[["mod_nutrient_reflux"], {"gel_paste": 1.0}, {}, 0.094, 0.0],
+		[["mod_loan", "mod_nutrient_reflux"], {"gel_paste": 1.0}, {}, 0.044, 0.0],
+		[["mod_nutrient_reflux", "mod_loan"], {"gel_paste": 1.0}, {}, 0.094, 0.10],
+		[["mod_loan", "mod_nutrient_reflux"], {"potion_heal": 1.0}, {}, 0.04, 0.0],
+		[["mod_nutrient_reflux"], {"water": 1.0}, legacy, 0.074, 0.0],
+	]:
+		var modules: Array[String] = []
+		modules.assign(sample[0])
+		var wand := _make_single_inlet_wand(modules, sample[1], sample[2])
+		var plan: Dictionary = WandAssembly.evaluate_circuit(wand).cast_plan
+		var delivery: Dictionary = plan.deliveries[0]
+		var consumed := WandAssembly.consume_plan_from_bottles(wand, plan)
+		var payload := WandAssembly.build_delivery_payload(delivery, consumed.samples_by_inlet, consumed.contexts_by_inlet)
+		var profile := _WandBolt.cast_profile(payload.sample, false, payload.effect_context, delivery)
+		_check(_approx(plan.total_dose_per_shot, sample[3], 0.00001) and _approx(1.0 - WandAssembly.get_total_liquid_units(wand), sample[3], 0.00001),
+			"Reflux plan and actual draw agree for %s (%s)" % [modules, sample[3]])
+		_check(not profile.effects.has("recovery") and _approx(profile.effects.get("heal_fraction", 0.0), sample[4], 0.00001),
+			"Only recovery added downstream of reflux survives for %s" % [modules])

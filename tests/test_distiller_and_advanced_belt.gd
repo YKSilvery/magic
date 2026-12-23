@@ -196,5 +196,7 @@ func _run() -> void:
 
 	holder.queue_free()
 	ui.queue_free()
+	inv.free()
+	stats.free()
 	print("Summary: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures > 0 else 0)

@@ -657,7 +657,6 @@ func _build_item_tooltip_info(item_id: String, have: int, need: int) -> Dictiona
 	var title := def.display_name if def != null else item_id
 	if need > 0:
 		title += "  (%d / %d)" % [have, need]
-		# Only the title is visible before Shift is held.
 		if item_id == "mat_parts" and have < need and RecipeUnlockManager.current_layer == 1:
 			title += "\n还缺 %d 个 · 拆残骸或夜战石柱" % (need - have)
 	var lines := PackedStringArray()
@@ -679,6 +678,7 @@ func _build_item_tooltip_info(item_id: String, have: int, need: int) -> Dictiona
 		lines.insert(0, _hovered_extra_note)
 	return {
 		"title": title,
+		"summary": def.description if def != null else "\n".join(lines),
 		"body": "\n".join(lines),
 		"accent": accent,
 	}

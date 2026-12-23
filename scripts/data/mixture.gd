@@ -6,6 +6,20 @@ const PROFILE := "solution:"
 static var _profiles := {}
 static var _standards := {}
 
+# Liquid and wand effects use heal_fraction. Older solutions can carry an
+# additional recovery component. Actor status/save data keeps its own timer.
+static func canonical_properties(effects: Dictionary) -> Dictionary:
+	if not effects.has("recovery"):
+		return effects
+	var result := effects.duplicate()
+	var fraction := float(result.get("heal_fraction", 0.0)) + float(result["recovery"])
+	result.erase("recovery")
+	if fraction == 0.0:
+		result.erase("heal_fraction")
+	else:
+		result["heal_fraction"] = fraction
+	return result
+
 static func same_properties(a: Dictionary, b: Dictionary) -> bool:
 	for key in a:
 		var value := float(a[key])
@@ -19,6 +33,7 @@ static func same_properties(a: Dictionary, b: Dictionary) -> bool:
 static func solution(effects: Dictionary, units: float, density: float) -> Dictionary:
 	if units <= 0.0:
 		return {}
+	effects = canonical_properties(effects)
 	if _standards.is_empty():
 		for id in ItemDatabase.get_liquid_ids_for_layer(999):
 			var def := ItemDatabase.get_item(id)
@@ -46,7 +61,7 @@ static func substance(key: String) -> ItemDefinition:
 	def.is_liquid = true
 	def.is_consumable = true
 	def.mass_kg = data[0]
-	def.effects = data[1]
+	def.effects = canonical_properties(data[1])
 	def.color = LiquidNamer.get_visual_palette(def.effects).get("primary", Color.WHITE)
 	if _profiles.size() >= 512:
 		_profiles.clear()

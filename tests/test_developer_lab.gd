@@ -23,10 +23,20 @@ func _key(code: Key) -> void:
 	key.pressed = false
 	root.push_input(key)
 
-func _click(point: Vector2, button := MOUSE_BUTTON_LEFT) -> void:
+func _set_shift(pressed: bool) -> void:
+	var shift := InputEventKey.new()
+	shift.keycode = KEY_SHIFT
+	shift.pressed = pressed
+	Input.parse_input_event(shift)
+	Input.flush_buffered_events()
+
+func _move(point: Vector2) -> void:
 	var motion := InputEventMouseMotion.new()
 	motion.position = point
 	root.push_input(motion, true)
+
+func _click(point: Vector2, button := MOUSE_BUTTON_LEFT) -> void:
+	_move(point)
 	for down in [true, false]:
 		var click := InputEventMouseButton.new()
 		click.position = point
@@ -96,6 +106,62 @@ func _run() -> void:
 	_check(lab.arena.hits == 1 and lab.arena.total_damage > 0 and target.effects.get_strength("frost") > 0, "real wand projectile hits dummy with damage and frost")
 	_check(WandAssembly.get_cast_counter(wand) == 1, "free casting still advances circuit")
 	_check(wand.durability == 100 and wand.get_contents_total_units() == 9, "unlimited mode preserves durability and liquid")
+	var hotbar := game.main_hand_hud
+	var slot_center: Vector2 = hotbar._slot_nodes[inv.active_hotbar_index].panel.get_global_rect().get_center()
+	_move(slot_center)
+	await process_frame
+	await process_frame
+	_check(hotbar._slot_tip.visible and not hotbar._slot_tip._notes.visible and "每次施法消耗液体" in hotbar._slot_tip._body_lbl.text, "Hotbar states liquid use without a note")
+	await _capture("terms-hotbar-compact")
+	game.hover_tooltip.show_info(target.get_hover_info(true), true, Vector2(340, 100), target)
+	game.hover_tooltip.pin_current()
+	_set_shift(true)
+	_move(slot_center)
+	await process_frame
+	await process_frame
+	_check(hotbar._slot_tip.visible and not hotbar._slot_tip._notes.ids.has("cost") and hotbar._slot_tip._notes.ids.has("frost") and not game.hover_tooltip.visible, "Hotbar shows the loaded wand and suppresses world hover")
+	_check(game.hover_tooltip.is_pinned(), "UI inspection preserves the world pin")
+	var row := hotbar._hotbar_row.get_global_rect()
+	var clear_row := not row.intersects(hotbar._slot_tip.get_global_rect())
+	for card in hotbar._slot_tip._notes.cards:
+		clear_row = clear_row and not row.intersects(card.get_global_rect())
+	_check(clear_row, "Hotbar notes stay above all slots")
+	_check(absf(hotbar._slot_tip.get_global_rect().get_center().x - slot_center.x) < 1.0, "Main inspection anchors to the hovered slot")
+	await _capture("terms-hotbar")
+	_move(Vector2(340, 240))
+	await process_frame
+	await process_frame
+	_check(game.hover_tooltip.visible and game.hover_tooltip.get_pinned_target() == target and not hotbar._slot_tip.visible, "Leaving the hotbar restores the same pin")
+	_set_shift(false)
+	_click(slot_center)
+	await process_frame
+	await process_frame
+	_check(hotbar._menu.visible and not hotbar._slot_tip.visible, "Hotbar actions take priority over notes")
+	_click(slot_center)
+	_move(Vector2(4, 4))
+	var bag := game.inventory_ui
+	bag.open_panel()
+	for i in 18:
+		await process_frame
+	_click(slot_center)
+	_move(Vector2(4, 4))
+	await process_frame
+	_check(bag._preview_desc_lbl.is_visible_in_tree() and bag._preview_desc_lbl.text.contains("每次施法消耗液体") and bag._preview_props_panel.visible, "Backpack paper shows wand consumption and displays its properties")
+	await _capture("terms-backpack")
+	_move(bag._preview_frame.get_global_rect().get_center())
+	_check(bag._item_tooltip.visible and not bag._item_tooltip._notes.visible and "每次施法消耗液体" in bag._item_tooltip._body_lbl.text, "Backpack preview shows the loaded wand without notes")
+	var grid_cell := bag._grid_widget._grid.get_child(1) as Control
+	_set_shift(true)
+	_move(grid_cell.get_global_rect().get_center())
+	_check(bag._item_tooltip.visible and bag._item_tooltip._notes.ids.is_empty() and "让药液直行" in bag._item_tooltip._body_lbl.get_parsed_text(), "Grid hover shows a plain pipe with no stale notes")
+	_set_shift(false)
+	bag._on_grid_item_drag_started({"inst": grid_cell.get_meta("_item_instance")})
+	_move(slot_center)
+	await process_frame
+	await process_frame
+	_check(not hotbar._slot_tip.visible and not bag._item_tooltip.visible, "Dragging a solid item over the hotbar hides both inspections")
+	bag._on_grid_item_drag_ended()
+	bag.close_panel(false)
 	_key(KEY_L)
 	_check(paused, "L reopens mixer")
 	lab._set_mix({})
@@ -110,6 +176,42 @@ func _run() -> void:
 		await process_frame
 	await _capture("assembly")
 	_check(not paused and game.wand_assembly_ui.get_active_wand() == wand, "opens normal assembly workspace")
+	var assembly := game.wand_assembly_ui
+	var board := assembly._board
+	board._compute_layout()
+	var inlet := board.get_global_transform() * board._inlet_rects[0].get_center()
+	_move(inlet)
+	await process_frame
+	await process_frame
+	var tip := assembly._item_tooltip
+	_check(tip.visible and not tip._notes.visible and tip._properties_lbl.get_parsed_text().contains("伤害 125%"), "Assembly inlet shows concentrations alone on pointer entry")
+	_set_shift(true)
+	await process_frame
+	await process_frame
+	_check(tip._notes.ids.has("homing") and tip._notes.ids.has("concentration"), "Shift expands the inlet notes without moving the pointer")
+	await _capture("terms-assembly")
+	var cell: Rect2 = board._cell_rects[Vector2i(1, 1)]
+	_move(board.get_global_transform() * cell.get_center())
+	await process_frame
+	_check(tip.visible and tip._notes.ids.is_empty() and "让药液直行" in tip._body_lbl.get_parsed_text() and not tip._properties_lbl.visible, "Installed pipe replaces all inlet notes")
+	assembly.set_external_drag_preview(sample, inlet)
+	await process_frame
+	await process_frame
+	_check(not tip.visible, "Dragging from the backpack suppresses assembly notes")
+	assembly.clear_external_drag_preview()
+	_move(assembly._val_dose_lbl.get_global_rect().get_center())
+	await process_frame
+	_check(tip.visible and tip._notes.ids.is_empty() and "消耗液体" in tip._title_lbl.get_parsed_text(), "Assembly consumption readout explains the real deduction")
+	_move(assembly._props_panel.get_global_rect().get_center())
+	await process_frame
+	_check(tip.visible and tip._notes.ids.has("concentration") and tip._notes.ids.has("frost"), "Assembly property bars inspect the installed liquid")
+	_set_shift(false)
+	await process_frame
+	await process_frame
+	_check(tip.visible and not tip._notes.visible and tip._properties_lbl.visible, "Releasing Shift hides only the notes without moving the pointer")
+	_move(Vector2(4, 4))
+	await process_frame
+	_check(not tip.visible, "Assembly clears notes on exit")
 	_key(KEY_L)
 	_check(paused, "mixer can be reopened directly from assembly")
 	lab._clear()

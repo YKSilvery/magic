@@ -159,15 +159,18 @@ func test_rhino() -> void:
 func rewards(actor: Script, key: String, item: String, count: int, module: String, spy: Node) -> void:
 	var recipe := ItemDatabase.get_recipe("craft_" + module)
 	check(not RecipeUnlockManager.is_unlocked(recipe.id), "Locked " + module)
-	spy.drops.clear()
+	var expected := {item: count}
+	if key == "rhino_beetle":
+		expected["mat_beetle_shell"] = 1
 	for i in 2:
+		spy.drops.clear()
 		var enemy: Node3D = actor.new()
 		arena.add_child(enemy)
 		enemy.setup()
 		for hit in 2:
 			InteractionResolver.apply_damage_points(enemy, 500)
 		await process_frame
-	check(spy.drops.size() == 2 and spy.drops.all(func(drop): return drop.item_id == item and drop.count == count), "Exactly one payout per kill " + item)
+		check(spy.totals() == expected, "%s drops %s on kill %d" % [key, expected, i + 1])
 	check(RecipeUnlockManager.first_win_ids().has(key) and RecipeUnlockManager.is_unlocked(recipe.id), "Learns " + module)
 	var inventory := Inventory.new()
 	inventory.add_item(item, count)

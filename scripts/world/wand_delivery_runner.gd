@@ -97,6 +97,8 @@ static func _schedule_or_spawn(
 		return null
 	var delay_s := maxf(0.0, float(spec.get("delay_s", 0.0)))
 	if delay_s > 0.001:
+		# A piercing parent may update subsequent impact damage before this timer expires.
+		spec = spec.duplicate()
 		var delayed := _DelayedDelivery.new(delay_s, func():
 			if not is_instance_valid(parent) or parent.is_queued_for_deletion():
 				return
@@ -179,6 +181,17 @@ static func _spawn_delivery(
 
 	var runtime_spec := spec.duplicate(true)
 	runtime_spec["_trigger_depth"] = depth
+	var traits: Dictionary = spec.get("traits", {})
+	if spec.has("burst_index") and (traits.has("pulse") or traits.has("streak")):
+		var prefix := slot_key.left(slot_key.rfind(":") + 1)
+		var sequence_key := "burst:" + prefix + str(int(slot_key.substr(prefix.length())) - int(spec.burst_index))
+		var sequence: WandDeliveryCommon.BurstHits = budget.get(sequence_key)
+		if sequence == null:
+			sequence = WandDeliveryCommon.BurstHits.new()
+			sequence.streak = traits.has("streak")
+			sequence.pulse = traits.has("pulse")
+			budget[sequence_key] = sequence
+		runtime_spec["_burst_hits"] = sequence
 	if spec.has("effect_ops"):
 		runtime_spec["effect_ops"] = (spec["effect_ops"] as Array).duplicate(true) if spec["effect_ops"] is Array else []
 	if spec.has("hv_electrode") and spec["hv_electrode"] is Dictionary:
@@ -222,6 +235,12 @@ static func _spawn_delivery(
 		var rotated_offset := offset_xz.rotated(Vector3.UP, angle_rad)
 		runtime_spec["_aim_point"] = Vector3(start.x + rotated_offset.x, raw_aim.y, start.z + rotated_offset.z)
 	if depth < MAX_TRIGGER_DEPTH:
+		var spores := {}
+		if traits.has("spores"):
+			var triggers: Dictionary = runtime_spec.triggers
+			if not triggers.has("on_hit"):
+				triggers.on_hit = []
+			triggers.on_hit.append({"spore_split": true})
 		runtime_spec["_trigger_callback"] = func(mode: String, child_specs: Array, pos: Vector3, dir: Vector3, hit_actor: Object):
 			if not is_instance_valid(parent) or parent.is_queued_for_deletion():
 				return
@@ -237,6 +256,11 @@ static func _spawn_delivery(
 			for c_idx in range(child_specs.size()):
 				var c_raw: Variant = child_specs[c_idx]
 				if c_raw is Dictionary:
+					if c_raw.has("spore_split"):
+						if spores.is_empty():
+							spores["spent"] = true
+							_spawn_spores(parent, live_caster, spec, payload_bundle, child_ctx, depth, budget, slot_key)
+						continue
 					var child_slot := "%s/%s:%d" % [slot_key, mode, c_idx]
 					var ctx := child_ctx
 					if mode == "on_drip" and c_raw.get("form") == WandAssembly.FORM_LOB:
@@ -255,6 +279,29 @@ static func _spawn_delivery(
 
 	var delivery_script: Variant = _resolve_form_script(form)
 	return _spawn_delivery_node(delivery_script, parent, caster, runtime_spec, payload, start, stream_dir, aim_ctx)
+
+
+static func _spawn_spores(parent: Node, caster: CollisionObject3D, main: Dictionary,
+		bundle: Dictionary, ctx: Dictionary, depth: int, budget: Dictionary, slot: String) -> void:
+	var spore := main.duplicate()
+	spore.form = WandAssembly.FORM_BOLT
+	spore["is_spore"] = true
+	spore.triggers = {}
+	spore.traits = {}
+	spore.delay_s = 0.0
+	spore.lateral_offset = 0.0
+	spore.self_leak_dose = 0.0
+	spore.pierce_count = 0
+	spore.power_scale = float(main.power_scale) * 0.25
+	spore.kinematics = main.kinematics.duplicate()
+	spore.kinematics.scale_mult *= 0.65
+	var spawn_ctx := ctx.duplicate()
+	var heading: Vector3 = ctx.direction
+	heading.y = 0.0
+	spawn_ctx.direction = heading.normalized() if not heading.is_zero_approx() else Vector3.FORWARD
+	for index in 5:
+		spore.angle_offset_deg = float(index * 72)
+		_spawn_delivery(parent, caster, spore, bundle, spawn_ctx, depth + 1, budget, slot + "/spore")
 
 
 static func _resolve_form_script(form: String) -> Variant:

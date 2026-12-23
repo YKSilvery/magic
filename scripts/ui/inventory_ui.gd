@@ -6,7 +6,6 @@ const _UIPanelStyle = preload("res://scripts/ui/ui_panel_style.gd")
 const _InventoryGridWidget = preload("res://scripts/ui/inventory_grid_widget.gd")
 const Workshop = preload("res://scripts/ui/workshop_ui.gd")
 const _Icons = preload("res://scripts/ui/pixel_icons.gd")
-const _CrackedVial = preload("res://scripts/data/cracked_vial.gd")
 const CATEGORIES := {"all": "全部物品", "material": "材料", "consumable": "可食用", "tool": "工具", "weapon": "武器", "container": "容器", "station": "设施", "fuel": "燃料", "knowledge": "知识"}
 
 signal drop_requested(stack_index: int, count: int)
@@ -74,11 +73,11 @@ var _preview_icon: TextureRect
 var _preview_type_icon: TextureRect
 var _preview_name_lbl: Label
 var _preview_dur_bar: ProgressBar
-var _preview_desc_lbl: Label
+var _preview_desc_lbl: RichTextLabel
 var _preview_props_panel: PanelContainer
 var _preview_props_title_lbl: Label
 var _preview_props_rows: VBoxContainer
-var _preview_footer_lbl: Label
+var _preview_footer_lbl: RichTextLabel
 var _wand_assemble_btn: Button
 var _selected_wand: ItemInstance = null
 var _actions_box: GridContainer
@@ -157,7 +156,7 @@ func _process(_delta: float) -> void:
 		if not _hovered_tooltip_info.is_empty() or (_item_tooltip != null and _item_tooltip.visible):
 			_clear_item_hover()
 		return
-	if _right_mode == "details" and _get_crack_seconds(_selected_info.get("inst")) != _displayed_crack_seconds:
+	if _right_mode == "details" and ItemInstance.get_crack_seconds(_selected_info.get("inst")) != _displayed_crack_seconds:
 		_update_detail_panel(_selected_info)
 	if _hovered_tooltip_info.is_empty():
 		if _item_tooltip != null and _item_tooltip.visible:
@@ -802,8 +801,7 @@ func _build_ui() -> void:
 	_preview_dur_bar.mouse_filter = Control.MOUSE_FILTER_STOP
 	rv.add_child(_preview_dur_bar)
 
-	_preview_desc_lbl = _label("", 15, _UIPanelStyle.MUTED)
-	_preview_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_preview_desc_lbl = HoverTooltip.rich_label(15, _UIPanelStyle.INK)
 	rv.add_child(_preview_desc_lbl)
 
 	_preview_props_panel = PanelContainer.new()
@@ -828,8 +826,7 @@ func _build_ui() -> void:
 	_preview_props_rows.add_theme_constant_override("separation", 5)
 	props_vbox.add_child(_preview_props_rows)
 
-	_preview_footer_lbl = _label("", 15, _UIPanelStyle.MUTED)
-	_preview_footer_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_preview_footer_lbl = HoverTooltip.rich_label(15, _UIPanelStyle.INK)
 	_preview_footer_lbl.visible = false
 	rv.add_child(_preview_footer_lbl)
 
@@ -1362,12 +1359,12 @@ func set_liquid_drag_source(source: ItemInstance) -> void:
 	if _grid_widget != null:
 		_grid_widget.set_liquid_drag_source(_liquid_drag_source)
 	if _main_hand_hud != null:
-		_main_hand_hud.set_liquid_drag_source(_liquid_drag_source)
+		_main_hand_hud.set_inventory_drag_source(source)
 
 func clear_liquid_drag_highlights() -> void:
 	if _liquid_drag_source == null and (_grid_widget == null or _grid_widget.get_highlighted_liquid_targets().is_empty()):
 		if _main_hand_hud != null:
-			_main_hand_hud.set_liquid_drag_source(null)
+			_main_hand_hud.set_inventory_drag_source(null)
 		return
 	set_liquid_drag_source(null)
 
@@ -1434,6 +1431,7 @@ func _build_item_tooltip_info(info: Dictionary) -> Dictionary:
 		title += "\n" + EMPTY_WAND_HINT
 
 	var lines := PackedStringArray()
+	var contents_text := ""
 	var dur_label := def.get_durability_label() if def != null else "耐久"
 	var dur_prefix := "单件%s" % dur_label if is_unit else ("%s" % dur_label if cnt <= 1 else "平均%s" % dur_label)
 	var is_broken_weapon := inst != null and inst.is_broken() and def != null and def.category == "weapon"
@@ -1451,7 +1449,8 @@ func _build_item_tooltip_info(info: Dictionary) -> Dictionary:
 		for w_line in ItemInstance.get_inspection_weights(def, cnt, total_mass, contents_mass):
 			lines.append(w_line)
 		if inst != null and (def.is_container or def.is_chargeable_weapon() or def.is_wand()):
-			lines.append(inst.get_inspection_contents())
+			contents_text = inst.get_inspection_contents()
+			lines.append(contents_text)
 			if inst.has_method("get_inspection_mixture_properties"):
 				var mix_props: String = inst.get_inspection_mixture_properties()
 				if not mix_props.is_empty():
@@ -1472,11 +1471,12 @@ func _build_item_tooltip_info(info: Dictionary) -> Dictionary:
 		accent = _InventoryGridWidget.LIQUID_HIGHLIGHT_WAND_COLOR
 	elif def != null and def.is_container and inst != null and not inst.contents.is_empty():
 		accent = _InventoryGridWidget.LIQUID_HIGHLIGHT_COLOR
-	return {
-		"title": title,
-		"body": "\n".join(lines),
-		"accent": accent,
-	}
+	var result := {"title": title, "body": "\n".join(lines), "accent": accent}
+	if inst != null:
+		inst.add_hover_summary(result, contents_text)
+	elif def != null:
+		result.summary = def.description
+	return result
 
 func _update_item_tooltip() -> void:
 	if _item_tooltip == null or _hovered_tooltip_info.is_empty():
@@ -1489,25 +1489,11 @@ func _update_item_tooltip() -> void:
 	_item_tooltip.show_info(tip_info, detailed, cursor)
 
 # ── Details Panel & Actions ─────────────────────────────────────────────────
-static func _get_crack_seconds(inst: ItemInstance) -> Array[int]:
-	var seconds: Array[int] = []
-	if inst == null or inst.count <= 0:
-		return seconds
-	if inst.is_cracked_vial():
-		seconds.append(ceili(_CrackedVial.get_remaining(inst.states)))
-	elif inst.states.has(WandAssembly.STATE_KEY):
-		var assembly: Dictionary = inst.states[WandAssembly.STATE_KEY]
-		for inlet in assembly.get("inlets", []):
-			var bottle: Variant = inlet.get("bottle")
-			if bottle is Dictionary and _CrackedVial.is_cracked_id(String(bottle.get("item_id", ""))):
-				seconds.append(ceili(_CrackedVial.get_remaining(bottle.get("states", {}))))
-	return seconds
-
 func _update_detail_panel(info: Dictionary) -> void:
 	if _preview_name_lbl == null:
 		return
 	var inst: ItemInstance = info.get("inst", null)
-	_displayed_crack_seconds = _get_crack_seconds(inst)
+	_displayed_crack_seconds = ItemInstance.get_crack_seconds(inst)
 	var item_id := String(info.get("item_id", ""))
 	if item_id.is_empty():
 		_preview_icon.texture = null
@@ -1611,16 +1597,16 @@ func _update_detail_panel(info: Dictionary) -> void:
 	if _preview_props_panel != null:
 		_preview_props_panel.visible = has_prop_bars
 	if has_prop_bars:
-		_preview_desc_lbl.text = "\n".join(prop_lines)
+		_preview_desc_lbl.text = HoverTooltip.Terms.highlight("\n".join(prop_lines), [], true)
 		if _preview_footer_lbl != null:
-			_preview_footer_lbl.text = "\n".join(footer_lines)
+			_preview_footer_lbl.text = HoverTooltip.Terms.highlight("\n".join(footer_lines), [], true)
 			_preview_footer_lbl.visible = not footer_lines.is_empty()
 	else:
 		if not footer_lines.is_empty():
 			if not prop_lines.is_empty():
 				prop_lines.append("")
 			prop_lines.append_array(footer_lines)
-		_preview_desc_lbl.text = "\n".join(prop_lines)
+		_preview_desc_lbl.text = HoverTooltip.Terms.highlight("\n".join(prop_lines), [], true)
 		if _preview_footer_lbl != null:
 			_preview_footer_lbl.text = ""
 			_preview_footer_lbl.visible = false

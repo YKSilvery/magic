@@ -1139,6 +1139,7 @@ func _apply_physics_and_water(delta: float) -> void:
 		_knockback_velocity = _knockback_velocity.move_toward(Vector3.ZERO, kb_decay * delta)
 
 	gravity_motion.slide(self)
+	_knockback_velocity = AlchemicalForces.resolve_wall_impact(self, _knockback_velocity)
 
 	if kb_active:
 		if is_on_wall():

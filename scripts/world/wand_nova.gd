@@ -27,6 +27,7 @@ var _elapsed := 0.0
 var _expanded_done := false
 var _hit_targets: Dictionary = {}
 var _triggers: Dictionary = {}
+var _hit_meta: Dictionary = {}
 var _trigger_callback: Callable = Callable()
 var _triggers_fired: Dictionary = {}
 var _hv_wet_max_mult := 1.0
@@ -46,7 +47,7 @@ func launch(
 	var profile: Dictionary = WAND_BOLT.cast_profile(sample, ancient, effect_context, stream_meta)
 	_effects = InteractionResolver.actor_effects(profile.effects)
 	if stream_meta.has("resolved_damage"):
-		_effects[InteractionResolver.DAMAGE_STRENGTH] = stream_meta["resolved_damage"]
+		_effects[InteractionResolver.DAMAGE_STRENGTH] = float(stream_meta["resolved_damage"]) * float(stream_meta.get("power_scale", 1.0))
 	_origin = start
 	_direction = direction.normalized() if direction.length_squared() > 0.000001 else Vector3.FORWARD
 	_explosive = bool(profile.get("explosive", false))
@@ -59,6 +60,7 @@ func launch(
 	_expanded_done = false
 	_hit_targets.clear()
 	_triggers = stream_meta.get("triggers", {}) if stream_meta.get("triggers") is Dictionary else {}
+	_hit_meta = stream_meta
 	var cb: Variant = stream_meta.get("_trigger_callback", Callable())
 	_trigger_callback = cb if cb is Callable else Callable()
 	_triggers_fired.clear()
@@ -125,7 +127,7 @@ func _check_ring_hits(current_radius: float) -> void:
 		if dx * dx + dz * dz <= max_r * max_r:
 			_hit_targets[enemy] = true
 			var nova_ctx := _DeliveryCommon.build_resolve_context("法杖汽化场", true, _hv_wet_max_mult, {"hit_from": _origin})
-			InteractionResolver.resolve(enemy, _effects, nova_ctx)
+			_DeliveryCommon.resolve_hit(_hit_meta, enemy, _effects, nova_ctx)
 			if _explosive and _is_creature_target(enemy):
 				_trigger_mini_explosion(center)
 			var out_dir := center - _origin

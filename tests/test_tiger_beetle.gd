@@ -101,6 +101,7 @@ func run() -> void:
 	var recipe := ItemDatabase.get_recipe("craft_mod_tiger_accel")
 	check(not RecipeUnlockManager.is_unlocked(recipe.id), "Locked before victory")
 	for i in 2:
+		spy.drops.clear()
 		var bug := Tiger.new()
 		arena.add_child(bug)
 		bug.setup()
@@ -108,7 +109,7 @@ func run() -> void:
 		for hit in 2:
 			InteractionResolver.apply_damage_points(bug, 500, {"direct": false})
 		await process_frame
-	check(spy.drops.size() == 2 and spy.drops[0].item_id == "mat_tiger_elytron" and spy.drops[0].count == 2, "One pair per kill, no duplicate reward")
+		check(spy.totals() == {"mat_beetle_shell": 1, "mat_tiger_elytron": 2}, "One shell and two wing cases on kill %d" % (i + 1))
 	check(RecipeUnlockManager.is_unlocked(recipe.id) and RecipeUnlockManager.first_win_ids() == ["tiger_beetle"], "One first win grants chamber")
 	var inventory := Inventory.new()
 	for item in recipe.inputs:

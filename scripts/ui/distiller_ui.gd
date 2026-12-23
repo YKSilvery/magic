@@ -30,6 +30,7 @@ var _progress: ProgressBar
 var _progress_text: Label
 var _item_tooltip: HoverTooltip
 var _hovered_slot: DistillerSlot
+var _hovered_channel: Control
 var _esc_menu: Node
 var _layout: VBoxContainer
 var _repair_panel: CenterContainer
@@ -153,7 +154,7 @@ func _process(delta: float) -> void:
 	if _elapsed >= REFRESH_INTERVAL:
 		_elapsed = fmod(_elapsed, REFRESH_INTERVAL)
 		_refresh_all()
-	if _hovered_slot != null:
+	if _hovered_slot != null or is_instance_valid(_hovered_channel):
 		_update_item_tooltip()
 
 
@@ -386,7 +387,7 @@ func _build_readout(parent: Control) -> void:
 	_volume = Workshop.label(box, "", 30, Style.INK)
 	_volume.mouse_filter = Control.MOUSE_FILTER_STOP
 	box.add_child(HSeparator.new())
-	Workshop.label(box, "每份药效", 16, Style.INK)
+	Workshop.label(box, "药液浓度", 16, Style.INK)
 	_empty_effects = Workshop.label(box, "", 15, Style.MUTED)
 	_empty_effects.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var scroll := ScrollContainer.new()
@@ -463,6 +464,7 @@ func _refresh_all() -> void:
 
 func _refresh_channels(unit_effects: Dictionary) -> void:
 	_displayed_channels.clear()
+	unit_effects = ItemInstance.Mixture.canonical_properties(unit_effects)
 	for key in unit_effects:
 		if float(unit_effects[key]) > 0.0005:
 			_displayed_channels[key] = unit_effects[key]
@@ -472,16 +474,21 @@ func _refresh_channels(unit_effects: Dictionary) -> void:
 	for key in _displayed_channels:
 		if not entries.any(func(entry: Dictionary): return entry.id == key):
 			var value := float(_displayed_channels[key])
-			entries.append({"id": key, "label": "恢复" if key == "recovery" else key, "ratio": value, "value_text": "%.1f%%" % (value * 100.0)})
+			entries.append({"id": key, "label": key, "ratio": value, "value_text": "%.1f%%" % (value * 100.0)})
 	# Reuse the rows while concentrations change, preserving scroll position.
 	while _effects.get_child_count() > entries.size():
 		var old := _effects.get_child(-1)
+		if old == _hovered_channel:
+			_clear_item_hover()
 		_effects.remove_child(old)
 		old.queue_free()
 	for i in entries.size():
 		var entry := entries[i]
 		if i == _effects.get_child_count():
 			var row := HBoxContainer.new()
+			row.mouse_filter = Control.MOUSE_FILTER_PASS
+			row.mouse_entered.connect(func(): _hovered_channel = row)
+			row.mouse_exited.connect(_clear_item_hover)
 			row.add_theme_constant_override("separation", 6)
 			_effects.add_child(row)
 			var prop := Workshop.label(row, "", 14, Style.INK)
@@ -501,7 +508,7 @@ func _refresh_channels(unit_effects: Dictionary) -> void:
 		value_label.text = entry.value_text
 		value_label.add_theme_color_override("font_color", Style.GOLD if entry.ratio > 1.001 else Style.INK)
 		var limit := "浓缩无上限" if entry.id in ItemInstance.UNBOUNDED_CONCENTRATION_CHANNELS else ("已封顶" if entry.ratio >= 0.999 else "上限 100%")
-		line.tooltip_text = "%s %s · %s" % [entry.label, entry.value_text, limit]
+		line.accessibility_name = "%s浓度 %s · %s" % [entry.label, entry.value_text, limit]
 
 
 func _on_slot_hovered(slot: DistillerSlot) -> void:
@@ -511,15 +518,19 @@ func _on_slot_hovered(slot: DistillerSlot) -> void:
 
 func _clear_item_hover() -> void:
 	_hovered_slot = null
+	_hovered_channel = null
 	if _item_tooltip != null:
 		_item_tooltip.hide_tooltip(true)
 
 
 func _update_item_tooltip() -> void:
+	if is_instance_valid(_hovered_channel):
+		_item_tooltip.show_info({"title": _hovered_channel.accessibility_name}, true, get_viewport().get_mouse_position())
+		return
 	var slot := _hovered_slot
 	var inst := slot.vessel
 	var title := slot.caption + " · 空"
-	var body := "放入装有药液的容器，蒸馏可浓缩每份药效。" if slot.is_liquid else "需要仅含易燃 100% 的纯燃料。"
+	var body := "放入装有药液的容器，蒸馏可提高药液浓度。" if slot.is_liquid else "需要仅含易燃 100% 的纯燃料。"
 	var detailed := Input.is_key_pressed(KEY_SHIFT) or (is_instance_valid(_esc_menu) and bool(_esc_menu.get("always_detailed_tooltip")))
 	if inst != null:
 		var def := inst.get_def()
@@ -539,7 +550,10 @@ func _update_item_tooltip() -> void:
 				lines.append("\n" + def.description)
 			body = "\n".join(lines)
 	var accent := InventoryGridWidget.LIQUID_HIGHLIGHT_COLOR if slot.is_liquid else Style.EMBER
-	_item_tooltip.show_info({"title": title, "body": body, "accent": accent}, detailed, get_viewport().get_mouse_position())
+	var info := {"title": title, "body": body, "accent": accent}
+	if inst != null and not detailed:
+		inst.add_hover_summary(info)
+	_item_tooltip.show_info(info, detailed or inst == null, get_viewport().get_mouse_position())
 
 
 class DistillerSlot extends Button:

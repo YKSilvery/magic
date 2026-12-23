@@ -102,14 +102,14 @@ func _begin_attack() -> void:
 	_strike_current_player(32.0, _attack_dir * 10.0 + Vector3.UP * 6.5, "重型独角仙顶击")
 	_shake(0.55)
 
-func _drop_rewards() -> void:
+func _drop_variant_rewards() -> void:
 	RecipeUnlockManager.claim_first_win("rhino_beetle")
 	get_tree().call_group("world_loot_spawners", "spawn_burst_loot", "mat_rhino_horn", 1, global_position)
 
 func get_hover_info(detailed: bool) -> Dictionary:
 	var body := "正面重甲，转身缓慢"
 	if detailed:
-		body = "生命 %.0f / %.0f\n正面甲壳抵消 90%% 直击伤害。正面靠近会立刻被顶飞，趁它转身或收招时绕到橙色腹节处反击。\n掉落重甲叉角 ×1。首胜学会制作增压腔。" % [hp, _max_hp]
+		body = "生命 %.0f / %.0f\n正面甲壳抵消 90%% 直击伤害。正面靠近会立刻被顶飞，趁它转身或收招时绕到橙色腹节处反击。\n掉落甲虫壳 ×1、重甲叉角 ×1。首胜学会制作增压腔。" % [hp, _max_hp]
 		if not effects.describe().is_empty():
 			body += "\n" + effects.describe()
 	return {"title": "重型独角仙", "body": body, "accent": PLATE}

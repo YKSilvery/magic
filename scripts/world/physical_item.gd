@@ -442,7 +442,7 @@ func get_hover_info(detailed: bool) -> Dictionary:
 		title += " ×%d" % count
 
 	var chargeable := def != null and def.is_chargeable_weapon()
-	var container := to_item_instance() if def != null and (def.is_container or chargeable) else null
+	var container := to_item_instance() if def != null and (def.is_container or chargeable or def.is_wand()) else null
 	if not detailed:
 		var body := "%s · %s %d%%" % [prompt, condition, roundi(durability)]
 		if container != null:
@@ -450,7 +450,12 @@ func get_hover_info(detailed: bool) -> Dictionary:
 			body += " · " + ("充能 %s" % summary if chargeable else "盛装 %s" % summary)
 			if container.is_cracked_vial():
 				body += " · %s 后碎裂" % CrackedVial.short_status(states)
-		return {"title": title, "body": body, "accent": accent}
+		var info := {"title": title, "body": body, "accent": accent}
+		if container != null:
+			container.add_hover_summary(info)
+		elif def != null:
+			info.summary = def.description
+		return info
 
 	var lines := PackedStringArray([prompt, "%s %.1f%%" % [condition, durability]])
 	if def != null:
@@ -460,7 +465,7 @@ func get_hover_info(detailed: bool) -> Dictionary:
 			var mix_props := container.get_inspection_mixture_properties()
 			if not mix_props.is_empty():
 				lines.append(mix_props)
-			if not chargeable:
+			if not chargeable and not def.is_wand():
 				var effects := container.get_inspection_drink(ItemInstance.BACKPACK_DRINK_UNITS)
 				if not effects.is_empty():
 					lines.append("收入背包后 · " + effects)
